@@ -18,7 +18,9 @@
 
 namespace voidfall {
 
-bool available();  // the pack was found and read
+bool available();          // the pack of the painted tileset in use was found and read (Voidfall's under Retrowave)
+bool available(int look);  // (0.88.0) 0 Voidfall, 1 Cosmic Hatred, 2 Artificial
+int look();                // the look of the painted tileset in use (its battles, New Game): 0 Voidfall, 1 Cosmic Hatred, 2 Artificial
 // Draws the tile centred at (cx, cy) with corner radius `size` (game units).
 void draw(Canvas& c, const retro::Tile& t, float cx, float cy, float size, uint32_t now, int alpha = 255);
 

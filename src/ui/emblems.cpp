@@ -25,6 +25,9 @@ const Key kKeys[] = {
     {"ember", "Ember emblem", -1},
     // (0.85.2) the Blue Reverie leagues
     {"forge", "Living Forge emblem", -1},    {"superweapon", "Superweapon emblem", -1}, {"pyramid", "Black Pyramid emblem", 2},
+    {"spearhead", "Spearhead emblem", 1},  // (0.87.0)
+    {"eye", "Starlit Eye emblem", 2},      // (0.88.0)
+    {"concord", "Concord emblem", 2},      // (0.88.6: the hidden Reverie Concord)
 };
 const Key* keyOf(const std::string& k) {
     for (const Key& e : kKeys)
@@ -273,6 +276,58 @@ void symbol(const Pen& p, const std::string& k, uint32_t sym, uint32_t field, ui
         const float g = now ? 0.55f + 0.45f * std::sin(float(now % 2800) / 2800.f * 2.f * kPi) : 0.8f;
         p.circle(0.f, 0.29f, 0.13f, rgb(255, 145, 4), int(90.f * g));
         p.poly({-0.05f, 0.36f, 0.05f, 0.36f, 0.05f, 0.22f, -0.05f, 0.22f}, rgb(255, 160, 30), int(150.f + 100.f * g));
+    } else if (k == "spearhead") {  // (0.87.0 Tempest Vanguard - the Qhet) a crimson spearhead striking up out of two rank chevrons
+        for (int i = 0; i < 2; ++i) {
+            const float y = 0.12f + float(i) * 0.16f;
+            p.poly({-0.36f, y, 0.f, y + 0.16f, 0.36f, y, 0.36f, y + 0.09f, 0.f, y + 0.25f, -0.36f, y + 0.09f}, sym);
+        }
+        const float lunge = now ? 0.03f * std::sin(float(now % 1600) / 1600.f * 2.f * kPi) : 0.f;
+        const uint32_t red = rgb(220, 52, 44);
+        p.poly({0.f, -0.5f + lunge, 0.24f, -0.12f + lunge, 0.08f, -0.17f + lunge, 0.08f, 0.1f + lunge, -0.08f, 0.1f + lunge, -0.08f, -0.17f + lunge,
+                -0.24f, -0.12f + lunge},
+               red);
+        p.poly({0.f, -0.44f + lunge, 0.03f, -0.17f + lunge, 0.03f, 0.08f + lunge, 0.f, 0.08f + lunge}, rgb(255, 170, 150), 200);
+    } else if (k == "eye") {  // (0.88.0 Starlit Pilgrimage - the Uydai) a crescent moon cradling an open eye, a star for its pupil
+        p.circle(0.f, 0.06f, 0.46f, sym);
+        p.circle(0.f, -0.08f, 0.41f, field);  // (the crescent: the field cuts the moon)
+        std::vector<float> lid;
+        for (int i = 0; i <= 12; ++i) {
+            const float t = float(i) / 6.f - 1.f;
+            lid.push_back(t * 0.34f), lid.push_back(-0.06f - 0.17f * (1.f - t * t));
+        }
+        for (int i = 11; i >= 1; --i) {
+            const float t = float(i) / 6.f - 1.f;
+            lid.push_back(t * 0.34f), lid.push_back(-0.06f + 0.17f * (1.f - t * t));
+        }
+        p.poly(lid, mix(sym, rgb(255, 255, 255), 90));
+        p.circle(0.f, -0.06f, 0.12f, rgb(40, 110, 170));
+        const float tw = now ? 0.75f + 0.25f * std::sin(float(now % 2200) / 2200.f * 2.f * kPi) : 0.9f;
+        p.poly(star(4, 0.1f * tw, 0.03f, 0.f, -0.06f), rgb(235, 250, 255));
+        for (int i = 0; i < 3; ++i) p.circle(-0.16f + 0.12f * float(i), 0.38f - 0.07f * float(i), 0.035f - 0.006f * float(i), rgb(150, 215, 245));  // the path
+    } else if (k == "concord") {  // (0.88.6 Reverie Concord - all five Blue Reverie factions) five lights on a ring, joined at a star
+        // the five, clockwise from the top: Atokera (living metal), Belkosea (the superweapon's red), Pharad'n (the pyramid's amber),
+        // Qhet (violet), Uydai (starlight)
+        const uint32_t five[5] = {rgb(90, 220, 150), rgb(255, 96, 64), rgb(255, 168, 40), rgb(176, 120, 244), rgb(150, 215, 245)};
+        float u[5], v[5];
+        for (int i = 0; i < 5; ++i) {
+            const float a = -kPi / 2.f + float(i) * 2.f * kPi / 5.f;
+            u[i] = std::cos(a) * 0.36f, v[i] = std::sin(a) * 0.36f + 0.02f;
+        }
+        p.ring(0.f, 0.02f, 0.36f, 0.03f, sym, 200);
+        for (int i = 0; i < 5; ++i)  // each light joined to the heart (a pentagram read as occult - spokes instead)
+            p.line(u[i], v[i], 0.f, 0.02f, 0.024f, mix(five[i], sym, 120), 190);
+        const float beat = now ? 0.5f + 0.5f * std::sin(float(now % 3000) / 3000.f * 2.f * kPi) : 0.7f;
+        p.circle(0.f, 0.02f, 0.13f + 0.03f * beat, mix(colour, rgb(255, 255, 255), 110), int(60.f + 60.f * beat));
+        p.poly(star(5, 0.12f, 0.05f, 0.f, 0.02f), rgb(235, 245, 255));
+        for (int i = 0; i < 5; ++i) {
+            p.circle(u[i], v[i], 0.085f, mix(five[i], rgb(10, 12, 24), 70));
+            p.circle(u[i], v[i], 0.06f, five[i]);
+            p.circle(u[i] - 0.02f, v[i] - 0.02f, 0.02f, rgb(255, 255, 255), 200);
+        }
+        if (now) {  // a light running round the ring from one to the next
+            const float ph = float(now % 2500) / 2500.f * 2.f * kPi - kPi / 2.f;
+            p.circle(std::cos(ph) * 0.36f, std::sin(ph) * 0.36f + 0.02f, 0.035f, rgb(255, 255, 255), 210);
+        }
     }
 }
 

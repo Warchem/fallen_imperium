@@ -20,7 +20,6 @@ constexpr float kSqrt3 = 1.7320508f;
 constexpr uint32_t kSlide = 280;   // a portrait sliding in
 constexpr uint32_t kSecond = 160;  // the defender's portrait comes in this much later
 constexpr uint32_t kStartA = 600;  // the attacker starts talking
-constexpr uint32_t kPause = 900;   // after the attacker's last word, before the defender answers
 constexpr uint32_t kLinger = 1500; // after the defender's last word
 constexpr uint32_t kFade = 450;
 constexpr uint32_t kSwap = 160;    // the box changes speaker
@@ -51,7 +50,7 @@ void Talk::start(const Side& a, const Side& b, uint32_t now, uint32_t seed) {
     laidW_ = laidH_ = -1;
     t0_ = now;
     seed_ = seed;
-    startB_ = kStartA + uint32_t(a.line.size()) * 1000U / 55U + kPause;  // (until the lines are laid out)
+    startB_ = kStartA + uint32_t(a.line.size()) * 1000U / 55U + speech::replyPause(int(a.line.size()));  // (until the lines are laid out)
     on_ = true;
     said_[0] = said_[1] = false;
 }
@@ -81,7 +80,7 @@ void Talk::layoutLines(int textW, int textH) {
     for (int k = 0; k < 2; ++k)
         if (!s_[k].line.empty())
             sp_[k] = speech::layoutFit(s_[k].faction, s_[k].line, textW, textH, s_[k].col, rgb(238, 234, 240), seed_ >> (3 * k));
-    startB_ = kStartA + typeMs(sp_[0]) + kPause;
+    startB_ = kStartA + typeMs(sp_[0]) + speech::replyPause(sp_[0].chars);  // (0.89.92: longer lines, longer to read)
 }
 
 void Talk::draw(Canvas& c, Rect area, int bottom, uint32_t now) {

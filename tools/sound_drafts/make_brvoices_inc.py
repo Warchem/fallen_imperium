@@ -25,19 +25,20 @@ def body(name):
 out = ["""// The Blue Reverie voices (0.86.0, owner 2026-11-24 16:05-16:08: Pharad'n kept, Atokera v2 "more crystalline" and Belkosea v2
 // "a higher British tone" kept) - included by synth.cpp inside its namespace, after grim2.inc. MADE by
 // tools/sound_drafts/make_brvoices_inc.py from tools/sound_drafts/draft10.cpp + draft11.cpp, exactly as he approved them
-// (the round-10 Atokera / Belkosea recipes he replaced stay in, unused). Same maths rule as synth.cpp.
+// (the round-10 Atokera / Belkosea recipes he replaced stay in, unused). 0.87.0: + draft12.cpp, the Qhet (on the sound page to
+// mark); 0.88.0: + draft13.cpp, the Uydai. Same maths rule as synth.cpp.
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"
 #pragma GCC diagnostic ignored "-Wunused-variable"
 #pragma GCC diagnostic ignored "-Wunused-parameter"
 """]
-for d in ("draft10", "draft11"):
+for d in ("draft10", "draft11", "draft12", "draft13"):  # (0.87.0: draft12 = the Qhet; 0.88.0: draft13 = the Uydai - in the game while the owner marks them on the sound page)
     out.append(body(d))
 out.append("""// ------------------------------------------------------------------ the table
-// the Blue Reverie factions' places in kFactions (65..69) and their voices; none yet for a faction still to come
+// the Blue Reverie factions' places in kFactions (65..69) and their voices
 struct BrVoice { const char* key; std::vector<float> (*make)(); };
 const BrVoice kBrVoices[] = {
-    {"uydai", nullptr}, {"pharadn", pharadnVoice}, {"qhet", nullptr}, {"atokera", atokeraVoice2}, {"belkosea", belkoseaVoice2},
+    {"uydai", uydaiVoice}, {"pharadn", pharadnVoice}, {"qhet", qhetVoice}, {"atokera", atokeraVoice2}, {"belkosea", belkoseaVoice2},
 };
 constexpr int kBrVoiceFirst = 65;
 std::vector<int16_t> brVoiceSound(int f) {

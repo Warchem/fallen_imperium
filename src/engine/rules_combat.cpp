@@ -168,7 +168,10 @@ void Rules::assignHitsCore(int victim, int sys, int planet, int hits, int mask, 
         if (hits > 0) neutralHits(sys, planet, hits, mask, why, attacker);
         return;
     }
-    hits = tellurian(victim, sys, planet, hits, mask);  // Titans agent
+    const bool nos = hitsNoSustain_;  // (0.87.0) hits that cannot be canceled (Qhet): no SUSTAIN DAMAGE, no Tellurian
+    hitsNoSustain_ = false;            // (not for hits these units' losses bring about)
+    if (!nos) hits = tellurian(victim, sys, planet, hits, mask);  // Titans agent
+    if (!nos && hits > 0 && monumentsOn() && tfOn()) hits = tfmCancelHits(victim, sys, planet, hits, mask);  // (0.89.88) Aura Vault
     if (hits <= 0) return;
     // Eidolon Maximum (0.43.0 T8f): it can't be assigned hits from unit abilities (space cannon, barrage,
     // bombardment...) - only combat rolls ("space combat" / "ground combat") reach it
@@ -182,7 +185,7 @@ void Rules::assignHitsCore(int victim, int sys, int planet, int hits, int mask, 
         ~HitsGuard() { f = was; }
     } hitsGuard{byHits_, byHits_};
     byHits_ = true;
-    int maxAbs = maxAbsorbableHits(G, victim, sys, planet, mask);
+    int maxAbs = maxAbsorbableHits(G, victim, sys, planet, mask, nos);
     if (maxAbs <= 0) return;
     Force& f = planet >= 0 ? G.planets[planet].units[victim] : G.systems[sys].space[victim];
     if (hits >= maxAbs) {
@@ -193,7 +196,7 @@ void Rules::assignHitsCore(int victim, int sys, int planet, int hits, int mask, 
         // Sustain Damage abilities to cancel hits" - also when the rest destroys them. With something to gain from it (Rear
         // Admiral Farran: a trade good; Valkyrie Exoskeleton: a hit back) every unit that can sustain does, then all go.
         std::vector<int> sus;
-        if (G.fixes >= 26 && victim < G.numPlayers &&
+        if (G.fixes >= 26 && victim < G.numPlayers && !nos &&
             (commanderUsable(G, victim, "letnev") || (inGroundCombat_ && planet >= 0 && fac(victim, "sardakk") && mechAbilities(G))))
             for (int t = 0; t < kUnitTypes; ++t) {
                 if ((mask && !((mask >> t) & 1)) || !unitSustainsAt(G, victim, UnitType(t), sys, planet)) continue;
@@ -230,9 +233,10 @@ void Rules::assignHitsCore(int victim, int sys, int planet, int hits, int mask, 
     d.hits = hits;
     d.hitMask = mask;
     d.targetPlayer = attacker;
+    d.noSustain = nos;
     const Game* gp = &G;
-    d.validate = [gp, victim, sys, planet, hits, mask](const Answer& a) {
-        return checkHits(*gp, victim, sys, planet, hits, mask, a.data);
+    d.validate = [gp, victim, sys, planet, hits, mask, nos](const Answer& a) {
+        return checkHits(*gp, victim, sys, planet, hits, mask, a.data, nos);
     };
     Answer a = E.ask(std::move(d));
     // (fixes 29, the Nivyn review) Suldhan Wraeg may stop one of the units about to use Sustain Damage: the hit destroys it instead
@@ -278,7 +282,7 @@ void Rules::assignHitsCore(int victim, int sys, int planet, int hits, int mask, 
     // Rear Admiral Farran, Valkyrie Exoskeleton
     for (int t : sustainedTypes) sustained(victim, attacker, sys, planet, t);
     // Direct Hit / Reflective Shielding: after a ship uses Sustain Damage (Wild, Wild Galaxy: Direct Hit on mechs too)
-    const bool wildDH = eventOn(G, kEvWild);
+    const bool wildDH = eventOn(G, kEvWild) || tfOn();  // (0.89.0: Spark - "another player's unit uses SUSTAIN DAMAGE")
     if (planet < 0 || wildDH)
         for (int t : sustainedTypes) {
             if (f.dmg[t] == 0) continue;
@@ -413,6 +417,7 @@ void Rules::doRetreat(int p, int from, int to) {
     if (!noRetreatToken_ && !kado) placeTokenFromReinforcements(p, to, "Retreating places a command token in the system you retreat to.");
     removeExcessCapacity(p, to);
     enforceFleetLimit(p);
+    if (tfOn()) tfRetreated(p, from, to);  // (0.89.0) Linkship
     // A retreat through the ion storm's wormhole flips it too (owner, RULES-CHECK 0.5.0 #2).
     if (ionStormStep(G, from, to)) ionStormUsed(G.ionStorm);
     checkNexus(to);  // LRR 100.2: units moving into the nexus activate it
@@ -422,6 +427,7 @@ void Rules::doRetreat(int p, int from, int to) {
 }
 
 void Rules::combatStart(int att, int def, int sys, int planet) {
+    tfSingUsed_ = 0;  // (0.89.0) Twilight's Fall's singularity tokens: once per combat
     if (sys == G.mecatol())  // Rickar Rickani unlock
         for (int x : {att, def})
             if (x >= 0 && x < G.numPlayers) G.players[size_t(x)].mecatolCombat = true;
@@ -459,10 +465,12 @@ void Rules::combatWon(int winner, int loser, int sys, bool space) {
     E.emit(e);
     edictWon(winner, loser);  // Mahact
     btWonCombat(winner, loser, sys);  // N'orr Supremacy (Thunder's Edge)
+    if (tfOn() && !space) tfWonGround(winner, sys);  // (0.89.0) Analyzer
     if (G.modules & kModThundersEdge) reapingWin(winner, loser, sys);  // The Reaping (Obsidian breakthrough; fixes 25)
     if ((G.modules & kModDiscordant) && breakthroughsOn(G)) dsbtWonCombat(winner, loser, sys, space);  // (0.43.0)
     if (G.modules & kModDiscordant) dsWonCombat(winner, loser, sys, space);  // Discordant Stars
     if (monumentsOn()) monCombatWon(winner, loser, sys);  // (0.82.4) Krotas Bannerhall (Kjalengard monument)
+    if (brOn()) qhetWonCombat(winner, loser, sys);  // (0.87.0) Black Ops, Ghaist Asmora, Tvor Khage (Qhet)
     int maxVp = 0;
     for (const Player& pl : G.players) maxVp = std::max<int>(maxVp, pl.vp);
     if (loser < G.numPlayers && G.players[loser].vp == maxVp) actionSecret(winner, "sar");
@@ -548,6 +556,7 @@ void Rules::groundCombat(int att, int def, int planet) {
     ++combatDepth_;
     groundCombatRun(att, def, planet);
     --combatDepth_;
+    if (monumentsOn() && tfOn()) tfmGroundCombatOver(planet);  // (0.89.88) a Serrated Throne deployed by a player who lost there
     combatSecretsFlush(mark);
 }
 void Rules::combatSecretsFlush(size_t mark) {
@@ -580,12 +589,17 @@ void Rules::spaceCombatRun(int att, int def, int sys) {
     // those
     if (G.fixes >= 27) nekroCombatStart(att, def, sys);
     if ((G.modules & kModDiscordant) && breakthroughsOn(G)) dsbtSpaceCombatStart(att, def, sys);  // Mirage Craft (0.43.0)
-    if (G.modules & kModThundersEdge) phantomCombat(att, def, sys);  // Homesick Phantom (Crimson hero)
+    // Homesick Phantom (Crimson hero); (0.89.88, fixes 46) Twilight's Fall's Dimensional Reflection without the Thunder's Edge module too
+    if ((G.modules & kModThundersEdge) || (tfOn() && G.fixes >= 46)) phantomCombat(att, def, sys);
     SystemState& s = G.systems[sys];
     inSpaceCombat_ = true;
     combatDraw_ = false;
     if (monumentsOn()) rhodunCombatStart(att, def, sys);  // (0.82.4) Reliquat Unleashed: back to the Vault ("at any time")
     if (monumentsOn()) hoardMark();  // (0.82.3) Aylor Raider Hoard (Vaylerian monument): trade goods spent from now on
+    if (G.tf.veiled) {  // (0.89.1) the Veiled Heart variant: reveal face-down cards before the fight
+        tfReveal(att, "the start of a space combat");
+        tfReveal(def, "the start of a space combat");
+    }
     {
         WinCtx w;
         w.w = Win::CombatStart;
@@ -790,7 +804,7 @@ void Rules::spaceCombatRun(int att, int def, int sys) {
                 if (fac(side, "argent")) {
                     for (int t : kShipIdx)
                         if (s.space[other].n[t] > s.space[other].dmg[t] && unitSustains(G, other, UnitType(t))) argentUse = true;
-                    if (s.space[other].count(UnitType::Infantry) && !std::strcmp(unitDef(G, side, UnitType::Destroyer).key, "argent_destroyer2"))
+                    if (s.space[other].count(UnitType::Infantry) && (!std::strcmp(unitDef(G, side, UnitType::Destroyer).key, "argent_destroyer2") || tfHasUp(G, side, tfu::StrikeWingAlpha)))
                         argentUse = true;
                 }
                 bool waylay = false;
@@ -868,6 +882,10 @@ void Rules::spaceCombatRun(int att, int def, int sys) {
         }
         if (rd) say(def, pn(def) + " announces a retreat.", sys);
         if (ra && !routed) say(att, pn(att) + " announces a retreat.", sys);
+        if ((rd || ra) && tfOn() && tfFeint(rd ? def : att, rd ? att : def, sys)) {  // (0.89.0) Feint: at once, no token
+            retreater = rd ? def : att;
+            break;
+        }
         dsRetreating_ = rd ? def : ra ? att : -1;  // (Jack Hallard, Discordant Stars)
         if ((rd || ra) && (G.modules & kModDiscordant) && breakthroughsOn(G) && dsbtQuickRetreat(rd ? def : att, sys)) {  // Raiding Parties
             retreater = rd ? def : att;
@@ -906,23 +924,28 @@ void Rules::spaceCombatRun(int att, int def, int sys) {
             reportRoll(att, sys, "Combat round " + std::to_string(round), rA);
             reportRoll(def, sys, "Combat round " + std::to_string(round), rD);
             afterCombatRolls(att, def, sys, rA, rD, munitions);  // Munitions Reserves, War Funding, Wrath of Kenara
+            if (brOn()) uydaiSage(att, def, sys, rA, rD);  // (0.88.0) Desert Sage (Uydai flagship)
             if (!thundarian(att, def, sys, rA.hits, rD.hits)) break;  // The Thundarian: roll again
         }
         if (G.modules & kModDiscordant) dsAfterCombatRolls(att, def, sys, -1, rA, rD);  // Verrisus Ypru, Zhrgar Stimulants
         confusedSage(att, def, sys, rA);  // Uncharted Space (0.33.0)
         confusedSage(def, att, sys, rD);
         Force beforeA = s.space[att], beforeD = s.space[def];
+        // (0.87.0) hits that cannot be canceled (the Khage, Alloy Shipments - Qhet): no cards cancel them, no SUSTAIN DAMAGE
+        const int qkA = brOn() ? qhetUncancellable(att, rA, RollKind::Combat) : 0, qkD = brOn() ? qhetUncancellable(def, rD, RollKind::Combat) : 0;
         // Shields Holding: cancel up to 2 hits before assigning them.
         auto shields = [&](int victim, int& hits) {
-            if (hits <= 0) return;
+            const int keep = victim == def ? qkA : qkD;
+            if (hits - keep <= 0) return;
             WinCtx w;
             w.w = Win::BeforeSpaceHits;
             w.a = victim;
             w.b = victim == att ? def : att;
             w.sys = sys;
             w.value = hits;
-            if (cardHas(window(w), "sh")) {
-                int c = std::min(2, hits);
+            const std::vector<Played> pl2 = window(w);
+            if (cardHas(pl2, "sh") || cardHas(pl2, "tf-hardlight")) {  // (0.89.0: Hardlight)
+                int c = std::min(2, hits - keep);
                 hits -= c;
                 say(victim, pn(victim) + " cancels " + std::to_string(c) + " hit" + (c > 1 ? "s" : "") + ".", sys);
             }
@@ -937,6 +960,8 @@ void Rules::spaceCombatRun(int att, int def, int sys) {
             rA.hits = std::max(keepA, dsCancelHits(def, att, sys, -1, rA.hits));
             rD.hits = std::max(keepD, dsCancelHits(att, def, sys, -1, rD.hits));
         }
+        if (qkA) rA.hits = std::max(qkA, rA.hits);
+        if (qkD) rD.hits = std::max(qkD, rD.hits);
         for (int side = 0; side < 2; ++side) {
             const int victim = side == 0 ? def : att, shooter = side == 0 ? att : def;
             const RollResult& r = side == 0 ? rA : rD;
@@ -948,6 +973,14 @@ void Rules::spaceCombatRun(int att, int def, int sys) {
                 const int ftr = s.space[victim].count(UnitType::Fighter);
                 if (ftr) destroyUnits(victim, UnitType::Fighter, std::min(fOnly, ftr), sys, -1, shooter, "anti-fighter barrage (Ciphus Gault)");
                 total -= fOnly;
+            }
+            // (0.87.0) the hits that cannot be canceled go first, without SUSTAIN DAMAGE (Qhet)
+            const int qk = std::min(total, side == 0 ? qkA : qkD);
+            if (qk > 0) {
+                hitsNoSustain_ = true;
+                assignHits(victim, sys, -1, qk, fmask(victim), "space combat - cannot be canceled", shooter);
+                hitsNoSustain_ = false;
+                total -= qk;
             }
             // [0.0.1] (L1Z1X flagship): hits by it and its dreadnoughts go to non-fighter ships if able
             int restricted = std::min(restrictedHits(shooter, sys, r) + ((G.modules & kModDiscordant) ? dsRestrictedHits(shooter, victim, sys, r) : 0),
@@ -1125,7 +1158,7 @@ void Rules::groundCombatRun(int att, int def, int planet) {
     // structures do too (combat value 7)
     const bool kapokoA = kapokoShips(att, sys), panoA = panoplyOn(att), panoD = panoplyOn(def);
     auto mask = [&](int p) {
-        return kGroundMask | (fightersLand(p, sys) ? (1 << int(UnitType::Fighter)) : 0) | (fac(p, "titans") ? (1 << int(UnitType::PDS)) : 0) |
+        return kGroundMask | (fightersLand(p, sys) ? (1 << int(UnitType::Fighter)) : 0) | (helTitans(G, p) ? (1 << int(UnitType::PDS)) : 0) |
                ((p == att ? sleepA : p == def ? sleepD : false) ? (1 << int(UnitType::Monument)) : 0) |
                (p == att && kapokoA ? kShipMaskAll : 0) |
                ((p == att ? panoA : p == def ? panoD : false) ? ((1 << int(UnitType::PDS)) | (1 << int(UnitType::SpaceDock)) | (1 << int(UnitType::Monument))) : 0);
@@ -1150,6 +1183,11 @@ void Rules::groundCombatRun(int att, int def, int planet) {
     } planetFlag{G.groundCombatPlanet};
     G.groundCombatPlanet = int16_t(planet);
     if (monumentsOn()) monGroundCombatStart(att, def, planet);  // (0.82.2) Twilight Throne (Edyn): "At any time" - a mech here first
+    if (monumentsOn() && tfOn()) tfmGroundCombatStart(att, def, planet);  // (0.89.88) The Serrated Throne, The Crown of Thorns
+    if (G.tf.veiled) {  // (0.89.1) the Veiled Heart variant
+        tfReveal(att, "the start of a ground combat");
+        tfReveal(def, "the start of a ground combat");
+    }
     {
         WinCtx w;
         w.w = Win::CombatStart;
@@ -1275,6 +1313,7 @@ void Rules::groundCombatRun(int att, int def, int planet) {
         if (G.modules & kModDiscordant) dsAfterCombatRolls(att, def, sys, planet, rA, rD);  // Zhrgar Stimulants
         if (!magen) confusedSage(att, def, sys, rA);  // Uncharted Space (0.33.0)
         confusedSage(def, att, sys, rD);
+        if (brOn()) uydaiSage(att, def, sys, rA, rD);  // (0.88.0) Desert Sage (Uydai flagship)
         if (brOn()) {  // (0.84.0) Uzean Wardog (Belkosea mech): a commodity per hit
             brWardog(att, rA, sys);
             brWardog(def, rD, sys);
@@ -1300,10 +1339,14 @@ void Rules::groundCombatRun(int att, int def, int planet) {
                 say(def, pn(def) + vpwLine, sys);
             }
         }
+        // (0.87.0) hits that cannot be canceled (Alloy Shipments - Qhet): no cards cancel them, no SUSTAIN DAMAGE
+        const int gkA = brOn() && !magen ? std::min(rA.hits, qhetUncancellable(att, rA, RollKind::Combat)) : 0;
+        const int gkD = brOn() ? std::min(rD.hits, qhetUncancellable(def, rD, RollKind::Combat)) : 0;
         // Carapace Plating (Uncharted Space): cancel up to 2 hits; Shields Holding too (Wild, Wild Galaxy)
         for (int side : {att, def}) {
             int& hits = side == att ? rD.hits : rA.hits;
-            if (hits <= 0 || (!(G.modules & kModUncharted) && !eventOn(G, kEvWild))) continue;
+            const int keep = side == att ? gkD : gkA;
+            if (hits - keep <= 0 || (!(G.modules & kModUncharted) && !eventOn(G, kEvWild) && !tfOn())) continue;  // (0.89.0: Hardlight)
             WinCtx w;
             w.w = Win::GroundHits;
             w.a = side;
@@ -1314,21 +1357,33 @@ void Rules::groundCombatRun(int att, int def, int planet) {
             w.value = hits;
             const std::vector<Played> played = window(w);
             if (cardHas(played, "carapace_plating")) {
-                hits = std::max(0, hits - 2);
+                hits = std::max(keep, hits - 2);
                 say(side, pn(side) + " cancels up to 2 hits (Carapace Plating).", sys);
             }
             if (cardHas(played, "sh")) {
-                hits = std::max(0, hits - 2);
+                hits = std::max(keep, hits - 2);
                 say(side, pn(side) + " cancels up to 2 hits (Shields Holding).", sys);
+            }
+            if (cardHas(played, "tf-hardlight")) {
+                hits = std::max(keep, hits - 2);
+                say(side, pn(side) + " cancels up to 2 hits (Hardlight).", sys);
             }
         }
         if (G.modules & kModDiscordant) {  // Queen Lorena, Spc. Phquaiset
             rA.hits = dsCancelHits(def, att, sys, planet, rA.hits);
             rD.hits = dsCancelHits(att, def, sys, planet, rD.hits);
         }
+        if (gkA) rA.hits = std::max(gkA, rA.hits);
+        if (gkD) rD.hits = std::max(gkD, rD.hits);
         Force beforeA = pl.units[att], beforeD = pl.units[def];
-        assignHits(def, sys, planet, rA.hits, mask(def), "ground combat", att);
-        assignHits(att, sys, planet, rD.hits, mask(att), "ground combat", def);
+        if (gkA || gkD) {  // (0.87.0) the hits that cannot be canceled first, without SUSTAIN DAMAGE
+            hitsNoSustain_ = true;
+            if (gkA) assignHits(def, sys, planet, gkA, mask(def), "ground combat - cannot be canceled", att);
+            if (gkD) assignHits(att, sys, planet, gkD, mask(att), "ground combat - cannot be canceled", def);
+            hitsNoSustain_ = false;
+        }
+        assignHits(def, sys, planet, rA.hits - gkA, mask(def), "ground combat", att);
+        assignHits(att, sys, planet, rD.hits - gkD, mask(att), "ground combat", def);
         for (int q : {att, def})
             if (owns(q, "da")) {
                 const int t = duranium(q, pl.units[q], q == att ? beforeA : beforeD);

@@ -66,18 +66,21 @@ bool hasMech(const Game& G, int p, int sys) {
 // ------------------------------------------------------------------ Nomad agents, leaders
 bool Rules::canUseNomadAgent(int who, int nth) const {
     if (who < 0 || who >= G.numPlayers || G.players[who].eliminated) return false;
+    if (tfOn()) return tfGenomeReady(who, "nomad", nth);  // (0.89.0) the Deployment / Temporal / Investment Genomes
     if (fac(who, "nomad")) return agentReady(G, who, nth);
     // Ssruu (Yssaril agent) has the text of every other agent
     return fac(who, "yssaril") && agentReady(G, who) && playerOfFaction(G, "nomad") >= 0;
 }
 
-void Rules::spendNomadAgent(int who, int nth) {
+bool Rules::spendNomadAgent(int who, int nth) {
+    if (tfOn()) return tfExhaustGenome(who, "nomad", nth);  // (0.89.1: false = Shatter)
     if (fac(who, "nomad")) {
         exhaustAgent(who, nth);
-        return;
+        return true;
     }
     exhaustAgent(who);
     say(who, pn(who) + " uses Ssruu as " + pn(playerOfFaction(G, "nomad")) + "'s agent.");
+    return true;
 }
 
 void Rules::readyAgent(int p, int index) {
@@ -182,7 +185,7 @@ void Rules::addDice(RollResult& r, int n, int need, int unit) {
 
 void Rules::raidFormation(int p, int o, int sys, int excess) {
     // Raid Formation (Argent): barrage hits beyond the fighters damage ships that have Sustain Damage
-    if (!fac(p, "argent") || excess <= 0 || o < 0) return;
+    if (!tfab(p, "argent", tfa::RaidFormation) || excess <= 0 || o < 0) return;
     Force& f = G.systems[sys].space[o];
     for (int i = 0; i < excess; ++i) {
         std::vector<Option> opts;
@@ -209,7 +212,7 @@ void Rules::raidFormation(int p, int o, int sys, int excess) {
 
 void Rules::strikeWingAlpha(int p, int o, int sys, const RollResult& r) {
     // Strike Wing Alpha II (Argent destroyer): barrage 9s and 10s also destroy infantry in space
-    if (o < 0 || std::strcmp(unitDef(G, p, UnitType::Destroyer).key, "argent_destroyer2") != 0) return;
+    if (o < 0 || (std::strcmp(unitDef(G, p, UnitType::Destroyer).key, "argent_destroyer2") != 0 && !tfHasUp(G, p, tfu::StrikeWingAlpha))) return;
     int n = 0;
     for (size_t i = 0; i < r.dice.size() && i < r.unit.size(); ++i)
         if (r.unit[i] == int(UnitType::Destroyer) && r.dice[i] >= 9) ++n;
@@ -323,7 +326,7 @@ bool Rules::jaeMirKan(int q, bool ask) {
     int s = fpick(q, Ab::MahactAgent, "Jae Mir Kan: remove one of " + pn(a) + "'s command tokens from the board to pay instead?", opts,
                   leaderText(findLeader("mahactagent")), true);
     if (s < 0) return false;
-    spendAgent(q, "mahact");
+    if (!spendAgent(q, "mahact")) return false;  // (Shatter: the token is not removed - the cost is paid as usual)
     G.systems[s].tokens = uint16_t(G.systems[s].tokens & ~(1u << a));
     say(q, pn(q) + " uses " + pn(a) + "'s command token from " + sysName(s) + " (Jae Mir Kan).", s);
     return true;
@@ -470,8 +473,7 @@ void Rules::garvGunn27(int p) {
         opts.push_back({-1, "Don't explore", ""});
         const int x = fpick(p, Ab::NaazAgent, "Exhaust Garv and Gunn to explore one of your planets?", opts, text, false, true);
         if (x < 0) return;
-        spendAgent(p, "naaz");
-        explorePlanet(p, x);
+        if (spendAgent(p, "naaz")) explorePlanet(p, x);  // (Shatter)
         return;
     }
     int user = -1;
@@ -491,7 +493,7 @@ void Rules::garvGunn27(int p) {
         break;
     }
     if (user < 0) return;
-    spendAgent(user, "naaz");
+    if (!spendAgent(user, "naaz")) return;  // (Shatter)
     agentDone(user, p);
     const int x = fpick(p, Ab::NaazAgent, "Garv and Gunn (" + pn(user) + "): explore which of your planets?", opts, text, false, true);
     if (x >= 0) explorePlanet(p, x);
@@ -509,10 +511,7 @@ void Rules::endOfTurn4(int p) {
             opts.push_back({-1, "Don't explore", ""});
             int x = fpick(p, Ab::NaazAgent, "Exhaust Garv and Gunn to explore one of your planets?", opts, leaderText(findLeader("naazagent")),
                           false, true);
-            if (x >= 0) {
-                spendAgent(p, "naaz");
-                explorePlanet(p, x);
-            }
+            if (x >= 0 && spendAgent(p, "naaz")) explorePlanet(p, x);  // (Shatter)
         }
     }
     // Field Marshal Mercer (Nomad agent): move up to 2 ground forces onto your planets in the active system
@@ -547,7 +546,7 @@ void Rules::endOfTurn4(int p) {
     std::vector<int> picks = fpickMany(p, Ab::NomadMercer, "Field Marshal Mercer: which ground forces?", units, 1,
                                        std::min<int>(2, int(units.size())));
     int to = dest.size() == 1 ? dest[0].id : fpick(p, Ab::NomadMercer, "Field Marshal Mercer: onto which planet?", dest, "", false, true);
-    spendNomadAgent(p, 0);
+    if (!spendNomadAgent(p, 0)) return;  // (Shatter)
     std::vector<int> touched;
     for (int id : picks) {
         int loc = id / 64;
@@ -615,7 +614,7 @@ void Rules::mercer26(int p, int sys) {
         }
     }
     if (user < 0) return;
-    spendNomadAgent(user, 0);
+    if (!spendNomadAgent(user, 0)) return;  // (Shatter)
     if (user != p) agentDone(user, p);
     const int cvWas = curValue_;
     curValue_ = sys;
@@ -764,6 +763,10 @@ void Rules::unitDestroyed4(int p, UnitType t, int k, int sys, int planet) {
         say(p, pn(p) + "'s Crimson Legionnaires leave commodities behind.");
         if (!std::strcmp(unitDef(G, p, UnitType::Infantry).key, "mahact_infantry2")) m.infantryOnCard = int8_t(m.infantryOnCard + k);
     }
+    if (tfOn()) {  // (0.89.0) Twilight's Fall: Amalgamation, the Vortexer (rules_tf2.cpp)
+        if (!isStructure(t)) tfCaptureDestroyed(p, t, k, sys, planet);
+        return;
+    }
     // Vuil'raith captures
     const int c = playerOfFaction(G, "cabal");
     if (c < 0 || isStructure(t)) return;
@@ -800,7 +803,7 @@ void Rules::combatMods4(int p, int opp, int sys, int planet, bool space, RollMod
         m.extraDice[int(UnitType::Mech)] += mechs;
     }
     // Z-Grav Eidolon: combat 8 in space (Eidolon Maximum, Thunder's Edge: always combat 4)
-    if (space && zgrav_[p] && p < G.numPlayers && !G.players[size_t(p)].eidolonMax) m.perType[int(UnitType::Mech)] -= 2;
+    if (space && zgrav_[p] && p < G.numPlayers && !G.players[size_t(p)].eidolonMax && !tfKingIs(G, p, "purpletf")) m.perType[int(UnitType::Mech)] -= 2;
 }
 
 void Rules::combatRoundStart4(int att, int def, int sys, int planet, bool space, RollMods mods[2]) {
@@ -828,7 +831,7 @@ bool Rules::thundarian(int att, int def, int sys, int hitsA, int hitsD) {
                         "You rolled " + std::to_string(mine) + " hit" + (mine == 1 ? "" : "s") + ", your opponent " + std::to_string(theirs) + ".");
         curValue_ = 0;
         if (!use) continue;
-        spendNomadAgent(p, 1);
+        if (!spendNomadAgent(p, 1)) return false;  // (Shatter: the hits stand)
         abilityEvent4(E, p, "The Thundarian", pn(p) + " calls on The Thundarian: no hits; both sides roll again.", sys);
         return true;
     }
@@ -854,7 +857,7 @@ bool Rules::thundarian(int att, int def, int sys, int hitsA, int hitsD) {
         curFor_ = -1;
         if (c == 3) thundarianQuiet_[o] = int16_t(G.round);
         if (c != 1) continue;
-        spendNomadAgent(o, 1);
+        if (!spendNomadAgent(o, 1)) return false;  // (Shatter)
         if (ben >= 0) agentDone(o, ben);
         abilityEvent4(E, o, "The Thundarian", pn(o) + " calls on The Thundarian: no hits; both sides roll again.", sys);
         return true;
@@ -985,6 +988,8 @@ void Rules::zgravFlip(int p, int sys) {
     if (p < G.numPlayers && G.players[size_t(p)].eidolonMax && breakthroughIs(G, p, "naaz") && G.systems[sys].space[p].count(UnitType::Mech) > 0)
         zgrav_[p] = true;
     // (fixes 27) for the query layer (unitSustainsAt: the Z-Grav side has no Sustain Damage)
+    // (0.89.0) Starlancer XI (Il Na Viroset's mech): "This unit participates in space combat as if it were a ship."
+    if (tfKingIs(G, p, "purpletf") && G.systems[sys].space[p].count(UnitType::Mech) > 0 && mechAbilities(G)) zgrav_[p] = true;
     if (zgrav_[p]) G.zgrav = uint16_t(G.zgrav | (1u << p));
     else G.zgrav = uint16_t(G.zgrav & ~(1u << p));
 }
@@ -1040,7 +1045,7 @@ int Rules::tellurian(int victim, int sys, int planet, int hits, int mask) {
     curValue_ = 0;
     curFor_ = -1;
     if (!use) return hits;
-    spendAgent(u, "titans");
+    if (!spendAgent(u, "titans")) return hits;  // (Shatter)
     agentDone(u, victim);
     say(victim, pn(victim) + " cancels a hit (Tellurian).", sys);
     return hits - 1;
@@ -1077,7 +1082,7 @@ int Rules::tellurian27(int victim, int sys, int planet, int hits, int mask) {
     }
     curValue_ = 0;
     if (u < 0) return hits;
-    spendAgent(u, "titans");
+    if (!spendAgent(u, "titans")) return hits;  // (Shatter)
     agentDone(u, victim);
     say(victim, pn(victim) + " cancels a hit (Tellurian).", sys);
     return hits - 1;
@@ -1126,7 +1131,7 @@ void Rules::afterProduction4(int p, int sys, const Force& made, int gfPlanet) {
         }
     }
     if (user < 0) return;
-    spendAgent(user, "argent");
+    if (!spendAgent(user, "argent")) return;  // (Shatter)
     if (user != p) {
         agentDone(user, p);
         say(p, pn(p) + " may place the new ground forces nearby (" + pn(user) + "'s Trilossa Aun Mirik).", sys);
@@ -1156,7 +1161,7 @@ void Rules::afterProduction4(int p, int sys, const Force& made, int gfPlanet) {
 
 int Rules::amalgamation(int p, int sys, const int counts[kUnitTypes]) {
     // Amalgamation (Vuil'raith): give back captured units to produce units of that type for free
-    if (!fac(p, "cabal") || G.players[p].captured.empty()) return 0;
+    if (!tfab(p, "cabal", tfa::Amalgamation) || G.players[p].captured.empty()) return 0;
     int freeK[kUnitTypes] = {}, best[kUnitTypes] = {}, must[kUnitTypes] = {};
     bool any = false;
     for (int t = 0; t < kUnitTypes; ++t) {
@@ -1203,7 +1208,11 @@ bool Rules::riftmeld(int p, int tech) {
 
 void Rules::replenished4(int p) {
     // The Stillness of Stars (Vuil'raith agent)
-    const int c = playerOfFaction(G, "cabal");
+    int c = playerOfFaction(G, "cabal");
+    // (0.89.88, fixes 46 - the Twilight's Fall debug pass) the Ravenous Genome: its holder (nobody is the Vuil'raith) - it was never offered
+    if (tfOn() && G.fixes >= 46)
+        for (int q = 0; q < G.numPlayers && c < 0; ++q)
+            if (q != p && canUseAgent(q, "cabal")) c = q;
     if (c < 0 || c == p || !canUseAgent(c, "cabal") || G.players[p].eliminated) return;
     Player& v = G.players[p];
     const int value = commodityValue(G, v);
@@ -1218,7 +1227,7 @@ void Rules::replenished4(int p) {
     opts.push_back({-1, "Don't use it", ""});
     int t = fpick(c, Ab::CabalAgent, "Exhaust The Stillness of Stars on " + pn(p) + "?", opts, leaderText(findLeader("cabalagent")));
     if (t < 0) return;
-    spendAgent(c, "cabal");
+    if (!spendAgent(c, "cabal")) return;  // (Shatter)
     const int k = v.commodities;
     v.commodities = 0;
     if (G.fixes >= 27) {  // (fixes 27, the Mentak review) trade goods gained (Pillage), as every other conversion
@@ -1252,7 +1261,7 @@ std::vector<Option> Rules::factionActionOptions4(int p) {
             if (relicFragments(G, p, t) >= 2) return true;
         return false;
     };
-    if (fac(p, "naaz") && (twoSame() || (fragmentCount(G, p) > 0 && reinforcementTokens(p) > 0)))
+    if (tfab(p, "naaz", tfa::Fabrication) && (twoSame() || (fragmentCount(G, p) > 0 && reinforcementTokens(p) > 0)))
         add(Ab::Fabrication, "Fabrication", abilityText(pl.faction, 1));  // (the Naaz-Rokha review: the card's words)
     for (int16_t n : pl.notes) {
         const int owner = noteOwner(n);
@@ -1544,7 +1553,20 @@ bool Rules::factionAction4(int p, Ab ab) {
             return true;
         }
         case Ab::TitansHero: {
-            const int x = planetByKey(G, "elysium");
+            int x = planetByKey(G, "elysium");
+            // (0.89.88, fixes 46) Twilight's Fall's Awakening: "Ready a planet you control and attach this card to it." (it looked for
+            // Elysium)
+            if (tfOn() && G.fixes >= 46) {
+                std::vector<Option> o;
+                for (int y : controlledPlanets(G, p))
+                    if (!G.planets[size_t(y)].destroyed && !G.planets[size_t(y)].ulHero && !isStation(G, y))
+                        o.push_back({y, planetName(y), std::to_string(planetResources(G, y)) + " res / " + std::to_string(planetInfluence(G, y)) + " inf" +
+                                                           (G.planets[size_t(y)].exhausted ? ", exhausted" : "")});
+                if (o.empty()) return false;
+                o.push_back({-1, "Cancel", ""});
+                x = fpick(p, Ab::TitansHero, "Awakening: ready which planet and attach the card to it?", o,
+                          "+3 resources, +3 influence and SPACE CANNON 5 (x3) as if it were a unit.", false, true);
+            }
             if (x < 0) return false;
             // (fixes 27, the Titans review - owner 2026-11-13) "attach this card to it": off the faction sheet, but not
             // purged - no "when a player purges" effects (Aggressive Broker, Soul Cage, Erasure Corps)
@@ -1556,7 +1578,7 @@ bool Rules::factionAction4(int p, Ab ab) {
             }
             G.planets[x].exhausted = false;
             G.planets[x].ulHero = true;
-            heroEvent4(E, G, p, pn(p) + " uses Ul the Progenitor: Elysium awakens (+3/+3, Space Cannon 5 x3).");
+            heroEvent4(E, G, p, pn(p) + " uses Ul the Progenitor: " + planetName(x) + " awakens (+3/+3, Space Cannon 5 x3).");
             return true;
         }
         case Ab::CabalHero: {

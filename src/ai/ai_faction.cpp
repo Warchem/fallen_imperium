@@ -331,6 +331,7 @@ float aiFactionComponentValue(const Game& g, int p, int option) {
     const Player& me = g.players[p];
     const Ab ab = Ab(option >= 6000 ? option - 6000 : option - 700);
     if (float tv = 0.f; option >= 6000 && aiTeComponentValue(g, p, int(ab), tv)) return tv;  // breakthroughs (ai_te.cpp)
+    if (float bv = 0.f; option >= 6000 && aiQhetComponentValue(g, p, int(ab), bv)) return bv;  // (0.87.0) the Qhet (ai_br4.cpp)
     if (float bv = 0.f; option >= 6000 && aiPharComponentValue(g, p, int(ab), bv)) return bv;  // (0.85.0) the Pharad'n (ai_br3.cpp)
     if (float bv = 0.f; option >= 6000 && aiBrComponentValue(g, p, int(ab), bv)) return bv;  // (0.84.0) Blue Reverie (ai_br.cpp)
     if (float dv = 0.f; option >= 6000 && aiDsComponentValue(g, p, int(ab), dv)) return dv;  // Discordant Stars (ai_ds.cpp)
@@ -420,7 +421,24 @@ float aiFactionComponentValue(const Game& g, int p, int option) {
             return late ? 0.8f : 0.f;
         }
         // batch 2
-        case Ab::ArborecAgent: return aiAgentPromisedTo(g, p) >= 0 ? 2.5f : 0.8f;  // a free upgrade (rules 28: a promised one)
+        case Ab::ArborecAgent: {  // a free upgrade (rules 28: a promised one)
+            // (0.89.88, found by a Twilight's Fall simulation with a person's seat answered by the bot: it took the action, found
+            // no ship of its own to upgrade at the question and backed out - over and over) only when there is one to upgrade
+            const int who = aiAgentPromisedTo(g, p) >= 0 ? aiAgentPromisedTo(g, p) : p;
+            bool any = g.fixes < 26;  // (the old version picks among its own options)
+            for (size_t s = 0; s < g.systems.size() && !any; ++s) {
+                const Force& f = g.systems[s].space[size_t(who)];
+                for (int t : kShipIdx) {
+                    if (!f.n[t] || t == int(UnitType::Fighter)) continue;
+                    for (int u : kShipIdx)
+                        if (u != t && u != int(UnitType::Fighter) && unitsAvailable(g, who, UnitType(u)) > 0 &&
+                            unitCost2(g, who, UnitType(u)) <= unitCost2(g, who, UnitType(t)) + 4 && unitCost2(g, who, UnitType(u)) > unitCost2(g, who, UnitType(t)))
+                            any = true;
+                }
+            }
+            if (!any) return 0.f;
+            return aiAgentPromisedTo(g, p) >= 0 ? 2.5f : 0.8f;
+        }
         case Ab::ArborecHero:
             // (the Arborec review, checkpoint 2 - test knob arbhero) it was used with 8 resources that the objective
             // reserve then kept back: in sims it often built nothing at all, or 2 infantry. With the knob: only with 8
@@ -563,6 +581,7 @@ float aiFactionComponentValue(const Game& g, int p, int option) {
         }
         case Ab::NaazHero: return g.round >= 3 ? 1.2f : 0.f;
         case Ab::TitansHero: {
+            if (tfOn(g) && g.fixes >= 46) return g.round >= 3 && !controlledPlanets(g, p).empty() ? 1.0f : 0.f;  // (Awakening: any planet)
             int d = findPlanet("elysium");
             for (int x : controlledPlanets(g, p))
                 if (g.planets[x].def == d) return g.round >= 3 ? 1.0f : 0.f;
@@ -626,10 +645,29 @@ bool aiFactionAnswer(const Game& g, const Decision& d, Rng& rng, Answer& out) {
     const Player& me = g.players[p];
     const Ab ab = Ab(d.ability);
     const bool yn = yesNo(d);
+    if (aiTfAnswer(g, d, out)) return true;  // (0.89.0) Twilight's Fall (ai_tf.cpp)
     if (aiTeAnswer(g, d, out)) return true;  // Thunder's Edge (ai_te.cpp)
+    if (aiUydaiAnswer(g, d, out)) return true;  // (0.88.0) the Uydai (ai_br5.cpp)
+    if (aiQhetAnswer(g, d, out)) return true;  // (0.87.0) the Qhet (ai_br4.cpp)
     if (aiPharAnswer(g, d, out)) return true;  // (0.85.0) the Pharad'n (ai_br3.cpp)
     if (aiBrAnswer(g, d, out)) return true;  // (0.83.0) Blue Reverie (ai_br.cpp)
     if (aiDsAnswer(g, d, rng, out)) return true;  // Discordant Stars (ai_ds.cpp)
+    // (0.89.88) Twilight's Fall's Awakening: the planet with the best resources + influence, an exhausted one first (it is readied)
+    if (ab == Ab::TitansHero && d.kind == DecisionKind::Pick && !yn && !d.options.empty()) {
+        int best = -1;
+        float bv = -1.f;
+        for (const Option& o : d.options) {
+            if (o.id < 0 || o.id >= int(g.planets.size())) continue;
+            const float v = float(planetResources(g, o.id) + planetInfluence(g, o.id)) + (g.planets[size_t(o.id)].exhausted ? 2.5f : 0.f) +
+                            (isHomePlanet(g, o.id) ? 0.f : 0.5f);
+            if (v > bv) bv = v, best = o.id;
+        }
+        if (best >= 0) {
+            out = Answer();
+            out.picks = {best};
+            return true;
+        }
+    }
     switch (ab) {
         case Ab::OrbitalDrop:
         case Ab::MilitarySupport:
@@ -2066,6 +2104,14 @@ bool aiFactionAnswer(const Game& g, const Decision& d, Rng& rng, Answer& out) {
                 close = theirs >= 2 || theirs * 10 >= mine * 5;
             }
             out = yes(close);
+            return true;
+        }
+        case Ab::TemporalCommand: {
+            // (0.89.1) Twilight's Fall's Temporal Command Suite has no exhaust: 3 influence for one of our own genomes again - never for
+            // the Diplomatic Genome (it readies a planet: it would pay for itself - a loop that goes nowhere), and only with influence to spare
+            if (!tfOn(g) || (d.targetPlayer >= 0 && d.targetPlayer != p)) break;
+            const bool diplomatic = d.prompt.find("Diplomatic Genome") != std::string::npos;
+            out = yes(!diplomatic && spendable(g, p, true) >= 6);
             return true;
         }
         case Ab::NomadMercer: {

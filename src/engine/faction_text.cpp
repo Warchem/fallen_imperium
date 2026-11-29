@@ -39,7 +39,9 @@ const char* kDone[] = {"sol", "letnev", "hacan", "jolnar", "sardakk", "xxcha",  
                        "veldyr", "lizho", "mirveda", "ghoti",                                 // Discordant Stars batch 6 (0.42.0)
                        "atokera",                                                             // Blue Reverie 1 (0.83.0)
                        "belkosea",                                                            // Blue Reverie 2 (0.84.0)
-                       "pharadn"};                                                            // Blue Reverie 3 (0.85.0)
+                       "pharadn",                                                             // Blue Reverie 3 (0.85.0)
+                       "qhet",                                                                // Blue Reverie 4 (0.87.0)
+                       "uydai"};                                                              // Blue Reverie 5 (0.88.0)
 
 // Faction abilities, keyed by their name.
 const KT kAbility[] = {
@@ -352,6 +354,14 @@ const KT kAbility[] = {
     {"Ancient Empire", "During setup, place 1 tomb token on each of up to 14 planets. When you gain control of a planet that contains a tomb token, purge that token to capture 2 infantry from the supply."},
     {"Dark Purpose", "When you score an objective: Gain 1 command token."},
     {"Mark of Pharad'n", "Abilities that would allow you to place infantry on the game board instead allow you to produce those units. When you produce infantry, you must return 1 of your captured infantry to produce each of those units, instead of spending resources."},
+    // the Qhet Republic (Blue Reverie, 0.87.0)
+    {"Data Recovery", "Once per action, after 1 or more of your units is destroyed, you may place 1 of the active player's control tokens on your faction sheet."},
+    {"Black Ops", "After you win a combat as the attacker: You may remove 3 of your opponent's control tokens from your faction sheet to gain 1 command token, draw 2 action cards, or draw 1 secret objective."},
+    {"Tempest Squads", "While you are the active player, 2 infantry in the active system do not count against your ships' capacity."},
+    // the Uydai Conclave (Blue Reverie, 0.88.0; the plan cards: Tactical Action, Component Action, Strategic Action, Pass)
+    {"Prescience", "At the end of your turn, if you have not passed, place 1 of the plan cards on your faction sheet, face down. At the start of your turn, reveal and resolve the plan card on your faction sheet, if able"},
+    {"The Starlit Path", "At the end of your turn: You may spend 5 path tokens to resolve the secondary ability of any strategy card, or 8 path tokens to do so without spending a command token."},
+    {"Narrow Way", "At any time: You may spend 1 path token to redistribute 1 of your command tokens and move 2 of your infantry on the game board onto a planet you control."},
     {"Spawning Grounds", "During setup, gain and ready the Ghoti planet card (3/3) and its planet ability card; you cannot lose those cards. The ability: When you move 1 or more ships into a system that contains no planets, gain 1 commodity. You may score objectives if your home system contains no planets."},
 };
 
@@ -641,6 +651,12 @@ const KT kLeaderText[] = {
     {"pharadnagent", "At any time: Exhaust this card to allow a player to destroy all their infantry on 1 planet they control. For each infantry destroyed, that player gains 1 commodity. Then, that player converts all of their commodities to trade goods."},
     {"pharadncommander", "At the start of ground combat on a planet you control: You may destroy 1 infantry on that planet."},
     {"pharadnhero", "Black Star - Apocalypse. After a player commits ground forces to a planet that contains 1 of your structures: You may purge this card to destroy all infantry on that planet, or commit any number of your captured infantry to that planet as if they were your own."},
+    {"qhetagent", "After a system is activated: You may exhaust this card to allow the active player to gain 1 non-faction unit upgrade technology until the end of this tactical action. At the end of this tactical action, they must return that card to their technology deck."},
+    {"qhetcommander", "After you perform an action: If you won a combat during that action, you may perform an additional action."},
+    {"uydaiagent", "When a player draws a card: You may exhaust this card to allow that player to place that card on the bottom of corresponding deck and draw another card from the top of that deck instead. If that player is another player, gain 1 commodity."},
+    {"uydaicommander", "Once during each of your turns: You may look at the top card of 1 non-objective common deck; you may spend 1 trade good or 1 commodity to place that card on the bottom of that deck."},
+    {"uydaihero", "Obsidian Gate, Pathfinder. After you activate a non-home system: You may purge this card to treat each of your units as adjacent to the active system until the end of this tactical action."},
+    {"qhethero", "Logistical Supremacy - War Unbound. ACTION: Place this card near the game board; until the end of this game round, when you win a combat, if your opponent has a control token on your faction sheet, remove 1 of your command tokens from the active system, if able. At the end of this game round, purge this card."},
     {"atokerahero", "Fallen Sky - Judgment. At the start of invasion: You may purge this card to commit any of your ships in the active system to planets as if they were ground forces; those units participate in combat. At the end of this tactical action, return those ships to the space area of the active system."},
     {"nivyncommander", "When 1 or more of your damaged units make a combat roll, up to 2 of those units may roll an additional combat die."},
     {"nivynhero", "ACTION: Each unit on the game board with SUSTAIN DAMAGE, other than your mechs, becomes damaged, if able. Place this card near the "
@@ -724,6 +740,8 @@ const KT kUnlock[] = {
     {"atokeracommander", "Cast more votes for an outcome than any other player."},  // (Blue Reverie, 0.83.0)
     {"belkoseacommander", "Have 1 superweapon in your play area."},              // (Blue Reverie, 0.84.0)
     {"pharadncommander", "ACTION: Destroy 2 of your infantry on each of 5 planets."},  // (Blue Reverie, 0.85.0: rules_br3.cpp pharAction)
+    {"qhetcommander", "Win 2 combats in 1 turn."},                                   // (Blue Reverie, 0.87.0)
+    {"uydaicommander", "Lose control of a planet."},                                 // (Blue Reverie, 0.88.0)
 };
 
 // Flagships, mechs and other special units.
@@ -995,6 +1013,14 @@ const KT kUnitText[] = {
     {"pharadn_infantry2", "After this unit is destroyed or removed, capture this unit. Game effects cannot prevent you from using this ability. DEPLOY: At the start of your turn, you may place 1 infantry on a planet you control."},
     {"pharadn_mech", "DEPLOY: Once per action, after 2 or more of your infantry are destroyed on a planet, you may place 1 mech from your reinforcements on that planet."},
     {"pharadn_flagship", "During movement, apply +1 to this unit's move value for each ground force it transports."},
+    {"qhet_infantry", "Units cannot use SPACE CANNON against this unit."},
+    {"qhet_infantry2", "Units cannot use SPACE CANNON against this unit. After this unit is destroyed, place the unit on this card. At the start of your turn, place each unit that is on this card on planets that contain your space docks."},
+    {"qhet_cruiser2", "If the active system contains another player's units, this unit may move through systems that contain ships controlled by different other players."},
+    {"qhet_mech", "After you gain control of this planet, you may produce up to 2 infantry on this planet."},
+    {"qhet_flagship", "Hits produced by this ship cannot be canceled."},
+    {"uydai_mech", "Apply +1 to this unit's combat rolls for each round of combat that has been resolved this combat."},
+    {"uydai_flagship", "During each round of combat in this system, you may reroll, or force your opponent to reroll, 1 combat die."},
+    {"death_commandos3", "After this unit is destroyed, roll 1 die. If the result is 6 or greater, place that unit on this card, otherwise destroy up to 1 infantry unit on this planet. At the end of your turn, place each unit that is on this card on a legendary planet you control."},
 };
 
 // Faction promissory notes, keyed by faction key.
@@ -1022,6 +1048,8 @@ const KT kNoteName[] = {
     {"atokera", "Tri-Weave Shielding"},  // (Blue Reverie, 0.83.0)
     {"belkosea", "Mercenary Sortie"},     // (Blue Reverie, 0.84.0)
     {"pharadn", "Death Binding"},         // (Blue Reverie, 0.85.0)
+    {"qhet", "Alloy Shipments"},          // (Blue Reverie, 0.87.0)
+    {"uydai", "Eerie Predictions"},       // (Blue Reverie, 0.88.0)
 };
 const KT kNoteText[] = {
     {"sol", "At the start of the Sol player's turn: Remove 1 token from the Sol player's strategy pool, if able, and return it to their reinforcements. Then, you may place 2 infantry from your reinforcements on any planet you control. Then, return this card to the Sol player."},
@@ -1124,6 +1152,8 @@ const KT kNoteText[] = {
     {"atokera", "At the start of invasion: Choose 1 unit you control in the active system; that unit gains PLANETARY SHIELD until the end of this action. Then, return this card to the Atokera player."},
     {"belkosea", "At the start of combat: Roll 3 dice, for each result of 8 or greater, destroy up to 1 of your opponent's fighters or infantry participating in that combat. After the first round of this combat, return this card to the Belkosea player."},
     {"pharadn", "When the Pharad'n player passes, remove 4 of your infantry from the game board to gain 1 technology with no prerequisites. Then, return this card to the Pharad'n player; that player captures 1 infantry from the supply."},
+    {"uydai", "At the start of the status phase: You may look at the top card of any 1 deck; place that card on the top or bottom of that deck. Then, return this card to the Uydai player."},
+    {"qhet", "At the start of a round of combat: Choose up to 3 of your units; during this round of combat, hits those units produce cannot be canceled. After this round of combat, return this card to the Qhet player."},
 };
 
 }  // namespace
@@ -1163,7 +1193,7 @@ bool factionInPool(int faction, int dsLevel) {
 // Blue Reverie (0.83.0): the version step each faction came in - a game's random pools only use those of its level
 int brBatch(int faction) {
     if (faction < 0 || faction >= kFactionCount || kFactions[faction].source != Source::BlueReverie || !factionImplemented(faction)) return 0;
-    static const char* kBatch[] = {"atokera", "belkosea", "pharadn"};  // level 1 (0.83.0), 2 (0.84.0), 3 (0.85.0)
+    static const char* kBatch[] = {"atokera", "belkosea", "pharadn", "qhet", "uydai"};  // level 1 (0.83.0), 2 (0.84.0), 3 (0.85.0), 4 (0.87.0), 5 (0.88.0)
     for (size_t i = 0; i < sizeof(kBatch) / sizeof(kBatch[0]); ++i)
         if (!std::strcmp(kBatch[i], kFactions[faction].key)) return int(i) + 1;
     return 99;
@@ -1219,8 +1249,38 @@ const char* leaderUnlock(int leader) {
     return FIND(kUnlock, kLeaders[leader].key);
 }
 
+// (0.89.2) Twilight's Fall: the kings' units' abilities, as printed (AsyncTI4 units/twilights_fall.json; moved here from tf_sheet.cpp)
+const char* tfKingUnitText(const char* key) {
+    static const char* const k[][2] = {
+        {"redtf_flagship", "DEPLOY: At the start of your turn, you may discard 1 of your abilities or genomes to place this unit from your reinforcements into a system that contains your ships."},
+        {"redtf_mech", "DEPLOY: When your flagship is placed, you may place 1 mech into your flagship's space area."},
+        {"orangetf_flagship", "At the end of the edict phase, if this unit is on the game board, draw and resolve 1 edict."},
+        {"orangetf_mech", "At the start of each round of ground combat, you may spend 1 token from your strategy pool to repair all of your mechs."},
+        {"yellowtf_flagship", "When you splice, gain 2 commodities or convert up to 2 of your commodities to trade goods."},
+        {"yellowtf_mech", "When you splice, gain 1 commodity or convert 1 of your commodities to a trade good."},
+        {"greentf_flagship", "When this unit moves, you may resolve the production abilities of your units in the system it started in and each system it moved through."},
+        {"greentf_mech", "When this unit is produced, place it on any planet you control."},
+        {"bluetf_flagship", "Apply +1 to the MOVE value of this ship if it would transport 4 units."},
+        {"bluetf_mech", "While this unit is being transported, choose 1 unit in its system that has a capacity value to roll 1 additional die on its combat rolls."},
+        {"purpletf_flagship", "This unit ignores the effects of all anomalies. Its MOVE value is reduced by 1 for each unit it would transport."},
+        {"purpletf_mech", "This unit participates in space combat as if it were a ship. For each anomaly this unit is in or adjacent to, apply +1 to this unit's combat rolls."},
+        {"pinktf_flagship", "This unit gains the unit abilities and text abilities of your destroyer, cruiser, and dreadnought unit upgrade technologies."},
+        {"pinktf_mech", "After you win a ground combat in which this unit participated, you may return this unit to your reinforcements to draw 1 unit upgrade."},
+        {"blacktf_flagship", "This ship can transport any number of infantry and fighters and they do not count against this ship's capacity."},
+        {"blacktf_mech", "When you splice, capture 1 infantry from the reinforcements of any player with adjacent units; you can spend 1 captured infantry after rolling during combat to reroll this unit's dice."},
+    };
+    for (const auto& e : k)
+        if (key && !std::strcmp(e[0], key)) return e[1];
+    return nullptr;
+}
+
 const char* unitAbilityText(int unit) {
     if (unit < 0 || unit >= kUnitCount) return "";
+    if (kUnits[unit].faction == -3 || std::strstr(kUnits[unit].key, "tf_")) {  // (0.89.2) Twilight's Fall: a unit upgrade card's words
+        for (int i = 0; i < kTfUpgradeCount; ++i)
+            if (kTfUpgrades[i].unit == unit) return kTfUpgrades[i].text;
+    }
+    if (const char* k = tfKingUnitText(kUnits[unit].key)) return k;  // (0.89.2) a king's flagship / mech
     if (teNaaluTexts() && !std::strcmp(kUnits[unit].key, "naalu_mech"))  // (fixes 27, the Naalu review: Thunder's Edge's version)
         return "DEPLOY: When another player gains a relic, place 1 mech on any planet you control.";
     if (codexTexts() && !std::strcmp(kUnits[unit].key, "naalu_mech"))

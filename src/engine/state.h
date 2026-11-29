@@ -18,6 +18,9 @@ constexpr int kModCodex = 1, kModUncharted = 2, kModThundersEdge = 4, kModDiscor
 constexpr int kModAbsol = 16;
 constexpr int kModMonuments = 32;  // 0.82.0: Monuments+ (Cacotopos / Blarknob) - monuments, its Construction card, cards
 constexpr int kModBlueReverie = 64;  // 0.83.0: Blue Reverie (TacticBlue) - its 9 factions, one by one (Setup::brLevel)
+// 0.89.0: Twilight's Fall - the game MODE (docs/design/twilights_fall.md): the Mahact kings, splicing, the Twilight's Fall strategy
+// cards, action cards and edicts (the benediction phase instead of the agenda phase); no technology deck, notes or leaders
+constexpr int kModTwilight = 128;
 // Computer difficulty levels (Setup::aiLevel / levels, Game::aiLevel, Player::aiLevel). 4 = A.I. (0.74.0, experimental):
 // Competitive's play with no personality - no archetype, traits, B-Factor or betrayals - and its own extra thinking
 // (src/ai/ai_ai.cpp). Older saves never hold 4, so they replay unchanged.
@@ -144,6 +147,8 @@ constexpr int kNoteFaction = 5;    // the owner's faction note
 constexpr int kNoteFaction2 = 6;   // a second faction note (Empyrean)
 constexpr int kNoteFaction3 = 7;   // a third and a fourth one (the Veldyr's Branch Offices, Discordant Stars)
 constexpr int kNoteFaction4 = 8;
+// Why a player may not vote on the current agenda (Game::voteWhy, 0.88.2)
+enum VoteWhy { kVoteFree = 0, kVoteSecret = 1, kVoteExecution = 2, kVoteRider = 3, kVoteAssassin = 4 };
 // The Firmament's plot cards (Player::plotsIn bits)
 enum PlotCard { kPlotEnervate = 0, kPlotSiphon = 1, kPlotSeethe = 2, kPlotAssail = 3, kPlotExtract = 4, kPlotCount = 5 };
 constexpr int kCapturedToken = 15; // Player::captured owner for fighter / infantry tokens (LRR 17.3)
@@ -170,6 +175,41 @@ struct PendingEffect {
 };
 
 // A computer player's personality (0.12.0, see personality.h). arch < 0 = a human.
+// (0.89.0) Twilight's Fall: a set of card indices (kTfAbilities and the like), up to 128
+struct TfBits {
+    uint64_t w[2] = {0, 0};
+    bool has(int i) const { return i >= 0 && i < 128 && ((w[i >> 6] >> (i & 63)) & 1); }
+    void set(int i) { if (i >= 0 && i < 128) w[i >> 6] |= uint64_t(1) << (i & 63); }
+    void clr(int i) { if (i >= 0 && i < 128) w[i >> 6] &= ~(uint64_t(1) << (i & 63)); }
+    void put(int i, bool on) { on ? set(i) : clr(i); }
+    bool any() const { return (w[0] | w[1]) != 0; }
+    int count() const { return __builtin_popcountll(w[0]) + __builtin_popcountll(w[1]); }
+    template <class F> void each(F f) const {
+        for (int i = 0; i < 128; ++i)
+            if (has(i)) f(i);
+    }
+};
+// A player's Twilight's Fall cards: abilities (count as technologies of their colour), unit upgrades (count as unit upgrade
+// technologies; one per slot except mechs), genomes (exhaust; ready in the status phase), paradigms (purged after use), the
+// king's two faction technologies, an Echo card (Creuss / Crimson homes). "hidden" = face down (the Veiled Heart variant).
+struct TfHand {
+    TfBits ab, abHidden, abExhausted;   // kTfAbilities
+    TfBits up, upHidden;                // kTfUpgrades
+    TfBits gen, genHidden, genExhausted;  // kTfGenomes
+    TfBits par, parHidden;              // kTfParadigms
+    uint8_t techs = 0;                  // bit 0 wavelength, bit 1 antimatter
+    int8_t echo = -1;                   // kTfEchoes index
+    int8_t home = -1, start = -1;       // the faction whose home system / starting units this player has (the starting draft)
+    int8_t draft[3] = {-1, -1, -1};     // the three faction reference cards of the starting draft (set up only)
+    int8_t artuno = 0;                  // Investment Genome: trade goods waiting on the card
+    int16_t awakened = -1;              // Awakening (paradigm): the planet it is attached to
+    int16_t voidRound = -1, warpRound = -1;  // Void Transference / Time Warp: the game round they are near the board
+    Force reflection;                   // Dimensional Reflection: ships on the card
+    int8_t clones = 0;                  // Yin Clone: infantry waiting on the card
+    int8_t specOps = 0;                 // Spec Ops Training: infantry waiting on the card
+    int8_t specOpsMech = 0;             // ... and mechs
+};
+
 struct Personality {
     int8_t arch = -1;     // core archetype (Arch)
     int8_t now = -1;      // archetype in play this round (Chaotic: its pick)
@@ -304,6 +344,20 @@ struct Player {
     int8_t brTokensPurged = 0;         // Trinity Stockpile: command tokens purged from the strategy pool (out of the game)
     int32_t pharMech = 0;              // (0.85.0) Sacrotitan (Pharad'n mech): the action its DEPLOY was used in ("once per action")
     bool pharUnlock = false;           // (0.85.0) Avhkan (Pharad'n commander): its unlocking ACTION is done
+    // (0.87.0) the Qhet Republic
+    uint8_t qhetTokens[8] = {};        // Data Recovery: each player's control tokens on their faction sheet
+    int32_t qhetRecover = 0;           // ... the action it was last used in ("once per action")
+    int32_t qhetWonAction = 0;         // Ghaist Asmora (commander): the action in which they last won a combat
+    int32_t qhetWinTurn = 0;           // ... its unlock, "Win 2 combats in 1 turn": the turn whose wins are counted, and how many
+    uint8_t qhetWins = 0;
+    bool qhetUnlock = false;           // ... done
+    int16_t qhetHeroRound = 0;         // Tvor Khage (hero): the game round it was placed near the board (0: not)
+    // (0.88.0) the Uydai Conclave
+    uint8_t pathTokens = 0;            // path tokens (at most 8)
+    int8_t uydaiPlan = 0;              // Prescience: the plan card face down on their sheet (0 none, 1 tactical, 2 component, 3 strategic,
+    int8_t uydaiMust = 0;              // 4 pass) / the plan accepted this turn (the first action must be of that kind)
+    int32_t lupaatTurn = -1;           // Reides Lupaat (commander): the turn it was last used in ("once during each of your turns")
+    bool uydaiUnlock = false;          // ... its unlock, "Lose control of a planet."
     // 0.65.0 (the agenda voting plan, task #494): agendas this player saw and put on top of the deck (Politics) - the AI
     // knows the next agenda while one of these is still the deck's top card. Display / AI only: nothing reads it in the rules.
     int16_t agendaSeen[2] = {-1, -1};
@@ -325,6 +379,7 @@ struct Player {
     int16_t raids = 0;                 // 0.54.0 (habits): combats this player started in another player's home system
     int16_t mecHeld = 0;               // ... turns this player ended holding Mecatol Rex
     Personality pers;                  // computer players only (0.12.0)
+    TfHand tf;                         // (0.89.0) Twilight's Fall: the spliced cards
 
     bool hasRelic(int r) const {
         for (int16_t x : relics)
@@ -363,6 +418,9 @@ struct Trackers {
 // Effects of action cards that last for the current tactical action.
 struct TacticalEffects {
     bool flankSpeed = false;   // +1 move
+    bool tfAsteroid = false;   // (0.89.0) Command (Twilight's Fall): the active player's ships move through and into asteroid fields
+    bool tfEntangle = false;   // Entangle: systems with alpha / beta / gamma wormholes and gravity rifts are adjacent
+    bool tfCloak = false;      // Cloak: the active player's ships move through other players' ships
     bool navSuite = false;     // ignore anomalies while moving
     bool solarFlare = false;   // no space cannon against the active player's ships during movement
     int8_t myruThrough = -1;   // 0.43.0 (T30) Myru Vos: this player's ships that carry nothing move through others' ships
@@ -432,6 +490,21 @@ struct TacticalEffects {
     // (0.84.0) Razalka Gris (Belkosea agent): until the end of movement, other players' ships here don't affect ships' movement
     int16_t razalkaSys = -1;
     int16_t rfiSys = -1;      // (0.85.0) Reality-Field Impactor (Pharad'n): this anomaly has no effect until the end of the tactical action
+    // (0.87.0) Zhroth Khuvad (Qhet agent): the active player has this non-faction unit upgrade until the end of the tactical action
+    int8_t khuvadPlayer = -1;
+    int16_t khuvadTech = -1;
+    int8_t uydaiRelays = -1;   // (0.88.0) Navigation Relays: this player's ships may move out of systems with their command tokens
+    int8_t londor = -1;        // (0.88.0) Londor II (Uydai hero): this player's units count as adjacent to the active system
+    // (0.89.88) Twilight's Fall's monuments (rules_monuments_tf.cpp). Caracas (the Saint of Swords): "At the start of any tactical action,
+    // you may choose any number of destroyers or cruisers in this system. Those units without a capacity gain a capacity value of 1
+    // until the end of this tactical action" - its owner, its system and how many of each (destroyers, cruisers)
+    int8_t caracasOwner = -1;
+    int16_t caracasSys = -1;
+    uint8_t caracasN[2] = {0, 0};
+    // The Starlit Redoubt (Radiant Aur): "At the start of an action you may allow any players' mechs in this and adjacent systems to
+    // gain +1 to their combat rolls until the end of that action" - its system and the players allowed
+    int16_t redoubtSys = -1;
+    uint16_t redoubtMask = 0;
 };
 
 // ---- Negotiations (Stage 6) --------------------------------------------------
@@ -552,6 +625,7 @@ struct Game {
     uint8_t layout = 0;         // Setup::layout (0.58.0): 1 = the printed galaxy without hyperlanes
     uint8_t modules = 0;        // Setup::modules (0.31.0): kModCodex, kModUncharted, kModThundersEdge, kModDiscordant
     uint32_t events = 0;        // Setup::events (0.36.0): galactic events in play (Thunder's Edge)
+    bool fogOfWar = false;      // (0.89.88) Setup::fog: the people at the table see only what their units see (ui/fog.*; no rule changes)
     int8_t dsLevel = 0;         // Setup::dsLevel (0.37.0): Discordant Stars batches the random pools draw from
     int8_t brLevel = 0;         // Setup::brLevel (0.83.0): the Blue Reverie factions the random pools draw from
     uint32_t brMask = 0xFFFFFFFFu;  // Setup::brMask (0.85.3): ... those of them unlocked
@@ -589,6 +663,9 @@ struct Game {
     int8_t emergency = 0;      // Emergency Sessions waiting: 1 more agenda each once the others are resolved
     std::vector<int16_t> stage1Rest, stage2Rest;     // objectives not used in this game (Incentive Program)
     uint8_t noVote = 0;            // players who can't vote for the rest of this agenda phase
+    // (0.88.2, display only - the rules never read it; tester: show who can vote before the vote) why a player may not vote on the
+    // agenda being voted on: VoteWhy, set when the voting starts, cleared when it ends (the web and the relations panel show it)
+    int8_t voteWhy[kMaxPlayers] = {0, 0, 0, 0, 0, 0, 0, 0};
     int16_t currentAgenda = -1;    // agenda being voted on (for the screens)
     int16_t covertAgenda = -1;     // Covert Legislation: the hidden agenda (only the speaker knows)
     int8_t agendaNumber = 0;       // 0 = first agenda of this agenda phase, 1 = second
@@ -639,6 +716,12 @@ struct Game {
     int16_t dsBasePlanet = -1;         // Gledge Base (the Gledge's note): +2 resources
     int8_t dsDebt[8] = {};             // Fine Print (Vaden): each player's control tokens on the Vaden faction sheet
     int16_t dsWound = -1;              // Singularity Point (Nivyn): the system with the Wound token (a nebula and a gravity rift)
+    // (0.87.0) Duranium Outfitting (Qhet breakthrough): in this ground combat, 1 of this player's infantry on this planet has SUSTAIN DAMAGE
+    // (dmg0: their damaged infantry there when it was chosen - one more damaged and it is used)
+    int16_t qhetDurPlanet = -1;
+    int8_t qhetDurPlayer = -1;
+    uint8_t qhetDurDmg0 = 0;
+    int16_t uikosHarvest = 0;   // (0.88.0) Harvest (Uikos, the Uydai's legendary home planet): commodities on its card
     int8_t monLawsBlankFor = -1;       // (0.82.4) Verdant Halo (Gledge monument): this player treats all laws as blank this turn
     int16_t dsKomatSys = -1;           // Komat (Mortheus commander): one of this player's ships sustains damage in this combat
     int8_t dsKomatOwner = -1;
@@ -666,6 +749,23 @@ struct Game {
     std::array<int16_t, 3> creussTokens{{-1, -1, -1}};  // Creuss alpha / beta / gamma wormhole tokens (system, -1 = off the board)
     int16_t adjFlagship = -1;   // system of the Creuss flagship (delta wormhole) when adjacency was last computed
 
+    // (0.89.0) Twilight's Fall (G.modules & kModTwilight): the splice decks (top = back()), the edict deck, the tyrant (holds the
+    // benediction token), Censure (the player whose control token is on it, -1 none), the singularity tokens X / Y / Z (the
+    // kTfAbilities card each is on, -1 = aside), Tartarus (a strategy card that can't be picked this strategy phase), the Veiled
+    // Heart variant
+    struct TfState {
+        std::vector<int16_t> abDeck, upDeck, genDeck, parDeck, edictDeck;
+        int8_t tyrant = -1;
+        int8_t censure = -1;
+        int16_t censureRound = -1;           // ... the round it was resolved in (it goes at the end of the next status phase)
+        int16_t singularity[3] = {-1, -1, -1};
+        int8_t singOwner[3] = {-1, -1, -1};  // whose card each token is on
+        int8_t tartarus = -1;
+        bool veiled = false;
+        int8_t spliceBy = -1;                // the player who initiated the splice being resolved (-1 none)
+        bool freeProduction = false;         // Sanction of the Quieron: the PRODUCTION being resolved costs nothing (transient)
+    } tf;
+
     // Negotiations (Stage 6)
     std::vector<Promise> promises;    // every promise made, with its state
     std::vector<DealRecord> deals;    // every offer and its result
@@ -678,6 +778,7 @@ struct Game {
     int8_t urgeAttack[kMaxPlayers] = {-1, -1, -1, -1, -1, -1, -1, -1};  // a refused "leave Mecatol / the Nexus" request: system to attack
     int8_t urgeRound[kMaxPlayers] = {};                  // ... until the end of this round
     int16_t turnCount = 0;            // turns taken in the game (any player)
+    int32_t actionSeq = 0;            // (0.87.0) a number for each action performed (additional actions too): "once per action", "during that action"
 
     std::vector<std::string> log;  // full game history, newest last
 

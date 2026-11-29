@@ -1,5 +1,5 @@
 """Blue Reverie codec portraits (0.83.0 drafts, owner 2026-11-23 18:33: "Let's make the negotiation portrait drafts for each"),
-drawn after Cacotopos's portraits (the owner's folder of Blue Reverie portrait references) -
+drawn after Cacotopos's portraits (<the owner's desktop>/Claude TI4 Project/New Assets/Use for Faction Portrait/Blue Reverie) -
 the same pictures the unlock screen's art comes from (tools/gen_portrait_art.py). Drawn in code with the kit (pix.py), in the
 round-2 style (faces_v2.py), never traced. Neutral expressions.
 

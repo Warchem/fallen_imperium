@@ -18,7 +18,10 @@ Rect decisionPanelRect();  // (below)
 
 class DecisionUI {
 public:
-    DecisionUI(const ti::Game& g, const ti::Decision& d) : g_(g), d_(d) { d_.context = keyText(d_.context); }
+    DecisionUI(const ti::Game& g, const ti::Decision& d) : g_(g), d_(d) {
+        d_.context = keyText(d_.context);
+        tfWords();
+    }
     virtual ~DecisionUI() = default;
     // Returns true when an answer is ready (read it with answer()).
     virtual bool update(const Input& in, uint32_t now) = 0;
@@ -63,6 +66,7 @@ public:
     const ti::Decision& decision() const { return d_; }
 
 protected:
+    void tfWords();  // (0.89.88) Twilight's Fall: the question in the mode's names (ti::tfRename)
     const ti::Game& g_;
     ti::Decision d_;
     ti::Answer answer_;
@@ -73,5 +77,8 @@ protected:
 
 // The panel area decisions draw into (over the map).
 Rect decisionPanelRect();
+// (0.89.92, the tester: "During splice the text overlay in the left is rendered over the card, move the card itself to the right so
+// we can see them both side by side") its width, 410; a screen that draws something beside the question narrows it while it does
+int& decisionPanelWidth();
 
 std::unique_ptr<DecisionUI> makeDecisionUI(const ti::Game& g, const ti::Decision& d, MapView& map);

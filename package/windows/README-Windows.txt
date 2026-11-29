@@ -1,7 +1,7 @@
 FALLEN IMPERIUM - Windows version
 (an unofficial fan project of Twilight Imperium)
 Not affiliated with or endorsed by Asmodee or Fantasy Flight Games.
-Version 0.86.0 - Pre-Beta (what is new in each version: GUIDE.txt)
+Version 0.89.96 - Pre-Beta (what is new in each version: GUIDE.txt)
 
 The same game as the Miyoo Mini Plus version (Fourth Edition + Prophecy of
 Kings, Codex, Uncharted Space, Thunder's Edge and Discordant Stars, 3 to 8
@@ -14,7 +14,7 @@ YOUR PROFILE FOLDER (new in 0.85.1) - progress kept between versions
   now live in one folder outside the game's folder:
       C:\Users\<you>\Saved Games\Fallen Imperium
   Every new version reads it, so unzipping an update anywhere keeps your
-  progress. Options > "Your profile folder" shows it (A opens it).
+  progress. Options > Help > "Your profile folder" shows it (A opens it).
   The first start of 0.85.1 or later brings your files over by itself from
   an older version: the game's own folder, or the newest older copy in the
   folders beside it (e.g. TI4-Windows-0.85.0 next to TI4-Windows-0.85.1).
@@ -1451,7 +1451,7 @@ CONTROLS - KEYBOARD AND MOUSE
   The click that brings the window to the front is ignored, so it can't
   confirm something by accident.
 
-CONTROLS - CONTROLLER (Options > Controls: Controller)
+CONTROLS - CONTROLLER (Options > Controls tab > Controls: Controller)
   An Xbox-style controller: A B X Y, bumpers = L1 / R1, triggers = L2 / R2,
   View = START, Menu = MENU, a stick click = SELECT, left stick or D-pad =
   D-pad, right stick = the map camera. The hint bar then shows the
@@ -1466,7 +1466,7 @@ FILES
     profile.cfg    your Career: leagues finished, unlocks, rivals' memory
   In the game's folder:
     ti4.log        what happened - send it if something goes wrong
-                   (Options > Make a bug report gathers it with your save)
+                   (Options > Help > Make a bug report gathers it with your save)
   Saves have the same format as the Miyoo version, so you can copy
   savegame.ti4 between the profile folder and App/TwilightImperium on the
   SD card to carry a game over (both should be the same version).

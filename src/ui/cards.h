@@ -35,6 +35,7 @@ void techWireframe(Canvas& c, int tech, Rect r, uint32_t col, int alpha = 255);
 // and name; wide cards (380+) also carry both abilities.
 int strategyHeight(int w);
 void strategy(Canvas& c, int card, int x, int y, int w, int alpha = 255);
+uint32_t strategyTfColour(int card);  // (0.89.0) the Twilight's Fall cards' colours (Lux red .. Aeterna pink)
 
 // A control token: a starry disc, a glow in the player's colour and the
 // faction's symbol.

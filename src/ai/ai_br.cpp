@@ -14,6 +14,7 @@
 
 #include "ai/ai.h"
 #include "ai/ai_internal.h"
+#include "engine/deal.h"
 #include "engine/query.h"
 
 namespace ti {
@@ -200,8 +201,37 @@ bool aiBrComponentValue(const Game& g, int p, int ab, float& v) {
     return true;
 }
 
+// (0.88.0, fixes 45) Caled outside a combat: the active player fires at whatever stands in the system it activated (a lone blocker
+// cleared before the move, a defender thinned before the fight); another holder fires at the active player's ships when that move
+// threatens it (its units in that system or next to it) or at players it is hostile with; never at a third party it isn't at odds with
+// and never in a system it promised to stay out of
+bool aiCaledFire(const Game& g, const Decision& d, Answer& out) {
+    const int p = d.player, sys = g.activeSystem;
+    int best = -1;
+    float bv = 0.5f;
+    for (const Option& o : d.options) {
+        if (!o.enabled || o.id < 1000 || sys < 0) continue;
+        const int t = o.id - 1000;
+        float v = 0.f;
+        if (p == g.activePlayer) v = 1.f + 0.1f * float(g.systems[size_t(sys)].space[size_t(t)].nonFighterShips());
+        else if (t < g.numPlayers && t == g.activePlayer) {
+            bool near = hasShips(g, p, sys);
+            for (int16_t x : g.systems[size_t(sys)].planets) near = near || !g.planets[size_t(x)].units[size_t(p)].empty();
+            for (int16_t a : g.systems[size_t(sys)].adj) near = near || hasShips(g, p, a);
+            v = near || hostileFlag(g, p, t) ? 1.f : 0.f;
+        } else if (t < g.numPlayers && hostileFlag(g, p, t)) {
+            v = 0.8f;
+        }
+        if (aiPromiseForbids(g, p, sys)) v = 0.f;
+        if (v > bv) bv = v, best = o.id;
+    }
+    out = brOne(best);
+    return true;
+}
+
 bool aiBrAnswer(const Game& g, const Decision& d, Answer& out) {
     const int p = d.player;
+    if (p >= 0 && p < g.numPlayers && d.ability == int(Ab::BrCaledFire)) return aiCaledFire(g, d, out);
     if (p < 0 || p >= g.numPlayers || int(d.ability) < int(Ab::BrModularDesigns) || int(d.ability) > int(Ab::BrSortieTarget)) return false;
     const Ab ab = Ab(d.ability);
     const int sys = g.activeSystem;

@@ -17,6 +17,8 @@
 #include "audio/audio.h"
 #include "audio/library.h"
 #include "ui/backdrops.h"
+#include "ui/title_hatred.h"
+#include "ui/title_synth.h"
 #include "gfx/picture.h"
 #include "core/paths.h"
 #include "core/keymap.h"
@@ -43,7 +45,9 @@ namespace {
 
 std::unique_ptr<Scene> makeCampaignScene();  // below (0.30.0)
 std::unique_ptr<Scene> makeModulesScene();   // below (0.31.0)
-std::unique_ptr<Scene> makeEventsScene();    // below (0.36.0)
+}  // namespace
+std::unique_ptr<Scene> makeEventsScene();  // below (0.36.0; 0.88.2: outside, New Game opens it too)
+namespace {
 
 // ---------------------------------------------------------------- 0.59.70: the Retrowave and Voidfall titles (owner)
 // With the Retrowave tileset the title and its menus stand over the animated planet (ui/title_bg: the nuclear-battered world,
@@ -52,10 +56,16 @@ std::unique_ptr<Scene> makeEventsScene();    // below (0.36.0)
 // Simplistic tileset keeps the Simplistic title.
 bool retroTitle() { return retro::tileset() == retro::kRetrowave; }
 bool voidTitle() { return retro::tileset() == retro::kVoidfall; }
-bool artTitle() { return retroTitle() || voidTitle(); }
+// (0.88.0) Cosmic Hatred: the station scene behind the title (ui/title_hatred), menus in blood colours
+bool hatredTitle() { return retro::tileset() == retro::kHatred; }
+// (0.88.0) Artificial: the owner's race into the sunset behind the title (ui/title_synth), menus in sunset colours
+bool synthTitle() { return retro::tileset() == retro::kArtificial; }
+bool artTitle() { return retroTitle() || voidTitle() || hatredTitle() || synthTitle(); }
 void titleBackdrop(Canvas& c, uint32_t now) {
     if (retroTitle()) titlebg::draw(c, now, 1.f, 1.f);
     else if (voidTitle()) titlewar::draw(c, now, 1.f, 1.f);
+    else if (hatredTitle()) titlehate::draw(c, now, 1.f, 1.f);
+    else if (synthTitle()) titlesynth::draw(c, now, 1.f, 1.f);
     else drawSpaceBackground(c, true);
 }
 struct TitlePal {
@@ -66,7 +76,11 @@ const TitlePal& titlePal() {
                                rgb(120, 240, 255), rgb(120, 240, 255), rgb(196, 176, 226), rgb(246, 240, 255), rgb(128, 110, 158), rgb(170, 214, 236)};
     static const TitlePal ember{rgb(18, 8, 22),   rgb(255, 110, 50), rgb(255, 140, 70),  rgb(255, 206, 130), rgb(112, 36, 40), rgb(190, 80, 50),
                                 rgb(255, 204, 110), rgb(255, 170, 80), rgb(226, 196, 196), rgb(255, 244, 232), rgb(150, 116, 128), rgb(236, 188, 160)};
-    return voidTitle() ? ember : neon;
+    static const TitlePal blood{rgb(16, 4, 6),     rgb(255, 40, 30),  rgb(255, 70, 50),   rgb(255, 196, 176), rgb(100, 14, 14), rgb(170, 30, 20),
+                                rgb(255, 130, 100), rgb(255, 90, 60), rgb(222, 192, 188), rgb(255, 240, 236), rgb(150, 112, 112), rgb(236, 180, 170)};
+    static const TitlePal sunset{rgb(18, 6, 36),    rgb(255, 92, 170), rgb(255, 138, 190), rgb(255, 214, 120), rgb(96, 24, 92),  rgb(230, 70, 140),
+                                 rgb(255, 196, 110), rgb(255, 214, 120), rgb(228, 202, 238), rgb(255, 246, 236), rgb(152, 118, 170), rgb(255, 204, 172)};
+    return hatredTitle() ? blood : voidTitle() ? ember : synthTitle() ? sunset : neon;
 }
 // a see-through panel with glowing edges (fade 0..255 for the intro)
 void neonPanel(Canvas& c, Rect r, int radius, int fade = 255) {
@@ -231,7 +245,8 @@ public:
         // 0.57.2 (owner): in the order Retrowave, Voidfall, Simplistic
         if (ids_[sel_] == "tileset" && (in.pressed(Btn::Left) || in.pressed(Btn::Right) || in.pressed(Btn::A))) {
             error_.clear();
-            static const int kOrder[retro::kTilesets] = {retro::kRetrowave, retro::kVoidfall, retro::kSimplistic};
+            // (0.88.0) Cosmic Hatred and Artificial after Voidfall
+            static const int kOrder[retro::kTilesets] = {retro::kRetrowave, retro::kVoidfall, retro::kHatred, retro::kArtificial, retro::kSimplistic};
             const int dir = in.pressed(Btn::Left) ? -1 : 1;
             int pos = 0;
             for (int k = 0; k < retro::kTilesets; ++k)
@@ -242,6 +257,8 @@ public:
                 t = kOrder[pos];
                 if (retro::tilesetAvailable(t)) break;
                 error_ = t == retro::kRetrowave ? "The Retrowave art (retro.dat) is missing - copy it next to the game."
+                         : t == retro::kHatred  ? "The Cosmic Hatred art (hatred-*.dat) is missing - copy it next to the game."
+                         : t == retro::kArtificial ? "The Artificial art (artificial-*.dat) is missing - copy it next to the game."
                                                 : "The Voidfall art (voidfall-*.dat) is missing - copy it next to the game.";
             }
             if (retro::tilesetAvailable(t)) error_.clear();
@@ -293,6 +310,8 @@ public:
         const int fade = !opening ? 255 : t < 0 ? 0 : int(255.f * intro::span(uint32_t(t), menuStart, intro::kMenu));
         if (retroTitle()) titlebg::draw(c, now, pan, sky);  // (with its own stars)
         else if (vt) titlewar::draw(c, now, pan, sky);
+        else if (hatredTitle()) titlehate::draw(c, now, pan, sky);  // (0.88.0) the station, and what comes for it
+        else if (synthTitle()) titlesynth::draw(c, now, pan, sky);  // (0.88.0) the owner's race into the sunset
         else {
             if (opening) simplisticIntro(c, pan, sky);
             else drawSpaceBackground(c, true);
@@ -441,12 +460,13 @@ private:
         return f.ascent / 2;
     }
     // The name: Lazaxian letters coming one by one from the left, each phasing into its English letter a moment later; when the last has turned, the name flares and its underline grows (t = ms into the opening, -2 = done).
-    void drawName(Canvas& c, int t) const {
+public:  // (0.89.90: the trailer draws the opening name too - drawTitleOpeningName)
+    static void drawName(Canvas& c, int t) {
         using namespace intro;
         const std::string name = kName;
         const int y = 34, x0 = (c.width() - textWidth(FONT_XL, name)) / 2;
         const bool neon = artTitle();
-        const uint32_t glowC = voidTitle() ? rgb(255, 110, 50) : rgb(255, 60, 200);
+        const uint32_t glowC = hatredTitle() ? rgb(255, 40, 30) : voidTitle() ? rgb(255, 110, 50) : synthTitle() ? rgb(255, 120, 90) : rgb(255, 60, 200);
         auto english = [&](int x, const std::string& s, uint32_t col, int a) {
             if (neon)  // a neon glow round the gold (magenta; embers in Voidfall)
                 for (int k = 0; k < 4; ++k) drawText(c, FONT_XL, x + (k == 0 ? -1 : k == 1 ? 1 : 0), y + (k == 2 ? -1 : k == 3 ? 1 : 0), s, glowC, 55 * a / 255);
@@ -456,7 +476,7 @@ private:
         const float deco = t == -2 ? 1.f : t < 0 ? 0.f : span(uint32_t(t), revealAt(), 700);
         if (deco > 0.f) {
             const int half = int(150.f * deco);
-            c.fillRect(320 - half, 80, 2 * half, 1, neon ? (voidTitle() ? rgb(255, 140, 70) : rgb(255, 90, 210)) : theme::goldDim);
+            c.fillRect(320 - half, 80, 2 * half, 1, neon ? (hatredTitle() ? rgb(255, 60, 40) : voidTitle() ? rgb(255, 140, 70) : synthTitle() ? rgb(255, 160, 110) : rgb(255, 90, 210)) : theme::goldDim);
             icons::draw(c, "pok", 140, 70, 22, int(255.f * deco), theme::gold);
             icons::draw(c, "pok", 478, 70, 22, int(255.f * deco), theme::gold);
         }
@@ -520,6 +540,7 @@ private:
         }
     }
 
+private:
     void buildItems() {
         // check for a saved game now and then, not every frame
         if (!items_.empty() && ++checkTimer_ % 90 != 0) return;
@@ -529,7 +550,7 @@ private:
         items_.clear();
         ids_.clear();
         if (save) {
-            items_.push_back({"Continue game", "Pick up where you left off"});
+            items_.push_back({"Continue game", "Your casual game, where you left off"});  // (0.89.91: leagues and Twilight's Fall keep their own)
             ids_.push_back("continue");
         }
         // 0.80.0 (the owner's League Designer page: "Campaign", "Tournament", "Casual Game"); Device tests moved into Options
@@ -541,7 +562,7 @@ private:
         ids_.push_back("new");
         items_.push_back({"Modules", "Expansions and add-ons in your next game"});
         ids_.push_back("modules");
-        items_.push_back({tilesetLabel(), "\xE2\x97\x80 \xE2\x96\xB6 Simplistic, Retrowave (pixel art) or Voidfall (painted)"});
+        items_.push_back({tilesetLabel(), "\xE2\x97\x80 \xE2\x96\xB6 Simplistic, Retrowave, Voidfall, Cosmic Hatred or Artificial"});
         ids_.push_back("tileset");
 #if defined(_WIN32) || defined(TI4_SDL2)
         items_.push_back({"Options", "Music, sounds, controls and screen"});
@@ -619,31 +640,61 @@ private:
     }
     static void drawCredits(Canvas& c, uint32_t now) {
         backdrops::drawCredits(c, now);  // 0.30.0 (owner): darker, a starscape rolling left, ships in hyperspace
-        drawTextAligned(c, FONT_XL, 0, 70, 640, Align::Center, "Credits", theme::gold);
-        c.fillRect(220, 112, 200, 1, theme::goldDim);
-        static const char* who[][2] = {{"Christian T. Peterson", "Creator of Twilight Imperium"},
-                                       {"Asmodee & Fantasy Flight Games", "IP and copyright holders of the official TI4 content"},
-                                       {"Mobiusuchronic", "Playtester"},
-                                       {"Warchem", "Designer"},
-                                       {"Michael Keane", "Music: The Council Keleres, Infiltration (Embers of the Imperium), Action (Twilight Symposium)"},
-                                       {"Absol197", "Absol's Agendas (the optional agenda deck)"},  // 0.81.0
-                                       // 0.82.0 (owner 2026-11-21, Q7: credits Cacotopos + Blarknob); 0.82.4: the roles as the
-                                       // Monuments+ rulebook gives them ("Design: Tom Dullemond (Cacotopos)", "Blarknob for the original
-                                       // Monuments expansion")
-                                       {"Cacotopos & Blarknob", "Monuments+ (the optional module): by Cacotopos, after Blarknob's original Monuments"},
-                                       // 0.83.0: Blue Reverie (its faction portraits are Cacotopos's, made into our pixel art)
-                                       {"TacticBlue", "Blue Reverie (the optional module): its factions - portraits by Cacotopos"}};
-        const int n = int(sizeof who / sizeof who[0]), step = n > 7 ? 36 : n > 6 ? 40 : 46;  // (0.83.0: eight names)
-        int y = 124;
-        for (const auto& w : who) {
-            drawTextAligned(c, FONT_LG, 0, y, 640, Align::Center, w[0], theme::text);
-            drawTextAligned(c, FONT_SM, 0, y + 22, 640, Align::Center, w[1], theme::dim);
-            y += step;
-        }
+        drawTextAligned(c, FONT_XL, 0, 28, 640, Align::Center, "Credits", theme::gold);
+        c.fillRect(220, 70, 200, 1, theme::goldDim);
+        // (0.89.93, owner 2026-11-28: Mobius and Caco "under 'Card Art Design'. Credits seems to be crowded as well, so go ahead and
+        // rearrange it as you see fit") grouped under headings, two columns. Earlier notes kept: 0.81.0 Absol's Agendas; 0.82.0 / 0.82.4
+        // Monuments+ as its rulebook credits it (design Cacotopos, after Blarknob's original Monuments); 0.83.0 Blue Reverie (its
+        // faction portraits are Cacotopos's, made into our pixel art)
+        struct Entry {
+            const char* name;
+            const char* role;
+        };
+        struct Section {
+            const char* head;
+            std::vector<Entry> who;
+        };
+        static const Section left[] = {
+            {"TWILIGHT IMPERIUM",
+             {{"Christian T. Peterson", "Creator of Twilight Imperium"},
+              {"Asmodee & Fantasy Flight Games", "IP and copyright holders of the official TI4 content"}}},
+            {"FALLEN IMPERIUM", {{"Warchem", "Designer"}, {"Mobiusuchronic", "Playtester"}}},
+            {"CARD ART DESIGN", {{"Mobiusuchronic", "Public objective and relic cards"}, {"Cacotopos", "Card design influence"}}},
+        };
+        static const Section right[] = {
+            {"MUSIC", {{"Michael Keane", "The Council Keleres, Infiltration (Embers of the Imperium), Action (Twilight Symposium)"}}},
+            {"OPTIONAL MODULES",
+             {{"Absol197", "Absol's Agendas"},
+              {"Cacotopos & Blarknob", "Monuments+: by Cacotopos, after Blarknob's original Monuments"},
+              {"TacticBlue", "Blue Reverie - faction portraits by Cacotopos"}}},
+        };
+        auto column = [&](const Section* secs, int n, int x, int w) {
+            int y = 84;
+            for (int i = 0; i < n; ++i) {
+                drawText(c, FONT_SMB, x, y, secs[i].head, theme::gold);
+                c.fillRect(x, y + 17, std::min(w, textWidth(FONT_SMB, secs[i].head) + 30), 1, theme::goldDim, 160);
+                y += 23;
+                for (const Entry& e : secs[i].who) {
+                    const FontData& nf = textWidth(FONT_MDB, e.name) <= w ? FONT_MDB : FONT_SMB;  // (a long name: a size smaller)
+                    drawText(c, nf, x, y, fitText(nf, e.name, w), theme::text);
+                    y += nf.lineHeight;
+                    for (const std::string& l : wrapText(FONT_XS, e.role, w)) {
+                        drawText(c, FONT_XS, x, y, l, theme::dim);
+                        y += 13;
+                    }
+                    y += 5;
+                }
+                y += 8;
+            }
+            return y;
+        };
+        const int yl = column(left, int(sizeof left / sizeof left[0]), 44, 268);
+        const int yr = column(right, int(sizeof right / sizeof right[0]), 340, 262);
+        const int y = std::max({yl, yr, 380});
         // 0.81.0 (owner, from Asmodee 2026-11-21)
-        drawTextAligned(c, FONT_XS, 0, y + 6, 640, Align::Center,
+        drawTextAligned(c, FONT_XS, 0, y, 640, Align::Center,
                         "Fallen Imperium is an unofficial fan project. It is not affiliated with, endorsed or sponsored by", theme::dim);
-        drawTextAligned(c, FONT_XS, 0, y + 19, 640, Align::Center,
+        drawTextAligned(c, FONT_XS, 0, y + 13, 640, Align::Center,
                         "Asmodee or Fantasy Flight Games. Twilight Imperium is a trademark of Fantasy Flight Games.", theme::dim);
         drawTextAligned(c, FONT_XS, 0, 446, 640, Align::Center, "Click or press any button to close", theme::faint);
     }
@@ -665,26 +716,119 @@ private:
 // Options (0.27.0): music and sound volume; on Windows / the Steam Deck also the
 // controls (keyboard & mouse or a controller), the picture (sharp at the
 // monitor's resolution or the original 640x480) and full screen.
+// (0.88.3, owner 2026-11-25 20:24: "Can we also do a cleanup of the options menu at the main menu of the game?") The sixteen rows
+// of one long list sorted into tabs - Sound, Picture, Controls, Game, Help - in the window of New Game's Game options: an icon, the
+// name, the value in a pill (arrows either side while chosen), the chosen row explained underneath, Done. L1 / R1 (or a click, or
+// Left / Right on the tab strip) change the tab. The Miyoo has only Sound, Game and Help (the others are PC settings).
 class OptionsScene : public Scene {
 public:
     void update(App& app, const Input& in, uint32_t) override {
         build(app);
-        const int n = int(ids_.size());
-        if (in.pressed(Btn::Up)) sel_ = (sel_ + n - 1) % n;
-        if (in.pressed(Btn::Down)) sel_ = (sel_ + 1) % n;
-        if (sel_ >= n) sel_ = n - 1;
+        const int nt = int(tabs_.size());
+        if (pickTab_ >= 0) {
+            setTab(pickTab_);
+            pickTab_ = -1;
+        }
+        if (in.pressed(Btn::L1)) setTab((tab_ + nt - 1) % nt);
+        if (in.pressed(Btn::R1)) setTab((tab_ + 1) % nt);
+        const int nr = int(tabs_[size_t(tab_)].rows.size());  // sel_: -1 the tabs, 0..nr-1 the settings, nr Done
         if (in.pressed(Btn::B) || in.pressed(Btn::Menu)) {
             app.pop();
             return;
         }
+        if (in.pressed(Btn::Up)) sel_ = sel_ <= -1 ? nr : sel_ - 1;
+        if (in.pressed(Btn::Down)) sel_ = sel_ >= nr ? -1 : sel_ + 1;
+        sel_ = std::max(-1, std::min(sel_, nr));
         const int dir = in.pressed(Btn::Left) ? -1 : in.pressed(Btn::Right) ? 1 : in.pressed(Btn::A) ? 2 : 0;
         if (!dir) return;
-        Settings& st = app.settings();
-        const std::string& id = ids_[size_t(sel_)];
-        if (id == "back") {
+        if (sel_ == -1) {  // the tab strip: Left / Right change the tab, A goes into it
+            if (dir == 2) sel_ = 0;
+            else setTab((tab_ + nt + dir) % nt);
+            return;
+        }
+        if (sel_ == nr) {
             if (dir == 2) app.pop();
             return;
         }
+        apply(app, tabs_[size_t(tab_)].rows[size_t(sel_)].id, dir);
+    }
+    bool animating() const override { return true; }
+    void draw(App& app, Canvas& c, uint32_t now) override {
+        build(app);
+        titleBackdrop(c, now);
+        const bool neon = artTitle();
+        const TitlePal& pal = titlePal();
+        const uint32_t acc = neon ? pal.marker : theme::gold, accDim = neon ? pal.selA : theme::goldDim;
+        const float pulse = 0.5f + 0.5f * std::sin(float(now % 2000) / 2000.f * 6.2831853f);
+        const Rect r{40, 18, 560, 426};
+        titlePanel(c, r, 12);
+        drawTextAligned(c, FONT_LG, r.x, r.y + 8, r.w, Align::Center, "Options", acc);
+        // the tabs
+        const int nt = int(tabs_.size()), gap = 6, tw = (r.w - 32 - gap * (nt - 1)) / nt, ty = r.y + 46;
+        for (int i = 0; i < nt; ++i) {
+            const Rect t{r.x + 16 + i * (tw + gap), ty, tw, 26};
+            const bool on = i == tab_;
+            hits::add(t, [this, i] { pickTab_ = i; });
+            c.fillRoundRect(t.x, t.y, t.w, t.h, 13, on ? mix(rgb(10, 12, 22), acc, 70) : rgb(10, 12, 22), on ? 235 : 170);
+            c.frameRoundRect(t.x, t.y, t.w, t.h, 13, on ? (sel_ == -1 ? mix(accDim, acc, int(pulse * 255)) : acc) : (neon ? pal.frame : theme::border),
+                             on && sel_ == -1 ? 2 : 1, on ? 255 : 120);
+            drawTextAligned(c, FONT_SMB, t.x, t.y + (t.h - FONT_SMB.lineHeight) / 2, t.w, Align::Center, tabs_[size_t(i)].name,
+                            on ? (neon ? pal.labelSel : theme::text) : (neon ? pal.detail : theme::dim));
+        }
+        // the settings of the tab
+        const Tab& T = tabs_[size_t(tab_)];
+        const int rx = r.x + 16, rw = r.w - 32, rh = 40;
+        for (int i = 0; i < int(T.rows.size()); ++i) drawRow(c, Rect{rx, r.y + 84 + i * (rh + 5), rw, rh}, T.rows[size_t(i)], i, acc, accDim);
+        // the chosen one explained
+        const Rect box{rx, r.y + 270, rw, 100};
+        c.fillRoundRect(box.x, box.y, box.w, box.h, 8, rgb(8, 11, 20), 220);
+        c.frameRoundRect(box.x, box.y, box.w, box.h, 8, neon ? pal.frame : theme::border, 1, neon ? 120 : 255);
+        std::string head, text;
+        if (sel_ >= 0 && sel_ < int(T.rows.size())) head = T.rows[size_t(sel_)].label, text = T.rows[size_t(sel_)].explain;
+        else if (sel_ == -1) head = T.name, text = T.about;
+        else head = "Done", text = "Back to the title screen. Every setting is saved as you change it.";
+        drawText(c, FONT_SMB, box.x + 12, box.y + 8, head, acc);
+        int yy = box.y + 28;
+        for (const std::string& l : wrapText(FONT_SM, text, box.w - 24)) {
+            if (yy > box.y + box.h - 16) break;
+            drawText(c, FONT_SM, box.x + 12, yy, l, neon ? pal.detailSel : theme::dim);
+            yy += 15;
+        }
+        // Done
+        const Rect d{r.x + r.w / 2 - 70, r.y + 384, 140, 30};
+        const int doneIdx = int(T.rows.size());
+        hits::add(d, [this, doneIdx] { sel_ = doneIdx; });
+        const bool ds = sel_ == doneIdx;
+        c.fillRoundRect(d.x, d.y, d.w, d.h, 7, ds ? rgb(40, 76, 44) : rgb(22, 40, 28), 245);
+        c.frameRoundRect(d.x, d.y, d.w, d.h, 7, ds ? acc : theme::green, ds ? 2 : 1);
+        drawTextAligned(c, FONT_MDB, d.x, d.y + (d.h - FONT_MDB.lineHeight) / 2, d.w, Align::Center, "Done", ds ? theme::text : theme::green);
+        std::string aWhat = "Change";
+        if (sel_ == -1) aWhat = "Choose";
+        else if (sel_ == doneIdx) aWhat = "Done";
+        else if (T.rows[size_t(sel_)].kind == kOpens) aWhat = "Open";
+        else if (T.rows[size_t(sel_)].kind == kAction) aWhat = T.rows[size_t(sel_)].value;
+        drawHintBar(c, {{"L1/R1", "Tabs"}, {"D-PAD", "Move"}, {"\xE2\x97\x80\xE2\x96\xB6", sel_ == -1 ? "Tab" : "Change"}, {"A", aWhat}, {"B", "Back"}});
+    }
+
+private:
+    enum Kind { kCycle, kVolume, kOpens, kAction };
+    struct Row {
+        std::string id, label, value, explain;
+        int kind = kCycle;
+        int vol = 0;
+    };
+    struct Tab {
+        std::string name, about;
+        std::vector<Row> rows;
+    };
+    void setTab(int t) {
+        if (t == tab_) return;
+        tab_ = t;
+        if (sel_ != -1) sel_ = 0;
+        audio::play(audio::Sfx::Toggle);
+    }
+    void apply(App& app, const std::string& id, int dir) {
+        Settings& st = app.settings();
         if (id == "player") {  // 0.68.0 (owner): the music player
             if (dir == 2) app.push(makeMusicScene());
             return;
@@ -739,106 +883,220 @@ public:
         app.platform().configure(st);
         if (id != "music" && id != "sound" && dir != 2) audio::play(audio::Sfx::Toggle);
     }
-    bool animating() const override { return true; }
-    void draw(App& app, Canvas& c, uint32_t now) override {
-        build(app);
-        titleBackdrop(c, now);
-        const int n = int(items_.size());
-        drawTextAligned(c, FONT_LG, 0, n > 15 ? 8 : n > 13 ? 14 : n > 11 ? 24 : 40, c.width(), Align::Center, "Options", theme::gold);
-        const int rowH = n > 15 ? 24 : n > 14 ? 26 : n > 13 ? 27 : n > 12 ? 29 : n > 11 ? 30 : n > 10 ? 32 : n > 9 ? 34 : n > 8 ? 36 : 40;  // (0.44.0: nine rows on the PC; 0.54.0: ten; 0.68.0: eleven; 0.69.0: twelve; 0.72.0: thirteen; 0.80.0: fifteen)
-        Rect menu{130, n > 15 ? 44 : n > 13 ? 52 : n > 12 ? 64 : n > 11 ? 72 : n > 10 ? 74 : n > 9 ? 78 : n > 8 ? 84 : 96, 380, n * rowH};
-        titlePanel(c, Rect{menu.x - 14, menu.y - 12, menu.w + 28, menu.h + 18}, 12);
-        titleMenu(c, menu, items_, sel_, now, &sel_, rowH);
-        drawHintBar(c, {{"\xE2\x97\x80\xE2\x96\xB6", "Change"}, {"A", "Change"}, {"B", "Back"}});
+    // a small drawing for each setting
+    static void glyph(Canvas& c, const std::string& id, float cx, float cy, uint32_t col) {
+        if (id == "music") {  // a note
+            c.fillCircle(cx - 3.f, cy + 5.f, 3.2f, col);
+            c.line(cx, cy + 5.f, cx, cy - 7.f, col, 1.6f);
+            c.line(cx, cy - 7.f, cx + 6.f, cy - 4.f, col, 1.6f);
+        } else if (id == "sound" || id == "mapsounds") {  // a speaker (a siren: with its light)
+            const float xs[6] = {cx - 8.f, cx - 4.f, cx + 1.f, cx + 1.f, cx - 4.f, cx - 8.f}, ys[6] = {cy - 3.f, cy - 3.f, cy - 7.f, cy + 7.f, cy + 3.f, cy + 3.f};
+            if (id == "sound") {
+                c.fillPolygon(xs, ys, 6, col);
+                c.line(cx + 4.f, cy - 3.f, cx + 5.f, cy + 3.f, col, 1.3f);
+                c.line(cx + 7.f, cy - 6.f, cx + 8.f, cy + 6.f, col, 1.3f);
+            } else {
+                c.fillRoundRect(int(cx) - 6, int(cy) - 4, 12, 9, 4, col);
+                c.fillRect(int(cx) - 8, int(cy) + 5, 16, 3, col);
+                for (int k = -1; k <= 1; ++k) c.line(cx + float(k) * 6.f, cy - 7.f, cx + float(k) * 9.f, cy - 10.f, col, 1.3f);
+            }
+        } else if (id == "player") {  // play
+            c.ring(cx, cy, 8.f, 1.4f, col);
+            const float xs[3] = {cx - 3.f, cx + 5.f, cx - 3.f}, ys[3] = {cy - 5.f, cy, cy + 5.f};
+            c.fillPolygon(xs, ys, 3, col);
+        } else if (id == "screen") {  // a monitor
+            c.frameRect(int(cx) - 9, int(cy) - 7, 18, 12, col, 1);
+            c.fillRect(int(cx) - 1, int(cy) + 5, 2, 3, col);
+            c.fillRect(int(cx) - 5, int(cy) + 8, 10, 1, col);
+        } else if (id == "fullscreen") {  // four corners
+            for (int sx : {-1, 1})
+                for (int sy : {-1, 1}) {
+                    c.line(cx + float(sx) * 8.f, cy + float(sy) * 8.f, cx + float(sx) * 3.f, cy + float(sy) * 8.f, col, 1.6f);
+                    c.line(cx + float(sx) * 8.f, cy + float(sy) * 8.f, cx + float(sx) * 8.f, cy + float(sy) * 3.f, col, 1.6f);
+                }
+        } else if (id == "ground") {  // a soldier
+            c.fillCircle(cx, cy - 6.f, 3.f, col);
+            c.line(cx, cy - 3.f, cx, cy + 4.f, col, 2.f);
+            c.line(cx, cy + 4.f, cx - 4.f, cy + 9.f, col, 1.6f);
+            c.line(cx, cy + 4.f, cx + 4.f, cy + 9.f, col, 1.6f);
+            c.line(cx - 5.f, cy - 1.f, cx + 8.f, cy - 4.f, col, 1.4f);  // the rifle
+        } else if (id == "controls") {  // a gamepad
+            c.fillRoundRect(int(cx) - 10, int(cy) - 5, 20, 11, 5, col);
+            c.fillRect(int(cx) - 7, int(cy) - 1, 5, 2, rgb(10, 12, 22));
+            c.fillRect(int(cx) - 5, int(cy) - 3, 2, 6, rgb(10, 12, 22));
+            c.fillCircle(cx + 5.f, cy - 1.f, 1.3f, rgb(10, 12, 22));
+            c.fillCircle(cx + 3.f, cy + 2.f, 1.3f, rgb(10, 12, 22));
+        } else if (id == "edge") {  // an arrow to the edge
+            c.fillRect(int(cx) + 7, int(cy) - 8, 2, 16, col);
+            c.line(cx - 8.f, cy, cx + 4.f, cy, col, 1.6f);
+            c.line(cx + 4.f, cy, cx, cy - 4.f, col, 1.6f);
+            c.line(cx + 4.f, cy, cx, cy + 4.f, col, 1.6f);
+        } else if (id == "layout") {  // keys
+            for (int k = 0; k < 3; ++k) c.frameRect(int(cx) - 10 + k * 7, int(cy) - 7, 6, 6, col, 1);
+            c.frameRect(int(cx) - 7, int(cy) + 1, 14, 6, col, 1);
+        } else if (id == "habits") {  // an eye
+            c.line(cx - 10.f, cy, cx, cy - 6.f, col, 1.4f);
+            c.line(cx, cy - 6.f, cx + 10.f, cy, col, 1.4f);
+            c.line(cx - 10.f, cy, cx, cy + 6.f, col, 1.4f);
+            c.line(cx, cy + 6.f, cx + 10.f, cy, col, 1.4f);
+            c.fillCircle(cx, cy, 3.f, col);
+        } else if (id == "unlock") {  // an open padlock
+            c.fillRoundRect(int(cx) - 7, int(cy) - 1, 14, 10, 2, col);
+            c.line(cx - 4.f, cy - 1.f, cx - 4.f, cy - 6.f, col, 1.6f);
+            c.line(cx - 4.f, cy - 6.f, cx + 2.f, cy - 9.f, col, 1.6f);
+            c.line(cx + 2.f, cy - 9.f, cx + 6.f, cy - 6.f, col, 1.6f);
+        } else if (id == "profilefolder") {  // a folder
+            c.fillRoundRect(int(cx) - 10, int(cy) - 7, 9, 5, 2, col);
+            c.fillRoundRect(int(cx) - 10, int(cy) - 4, 20, 12, 2, col);
+        } else if (id == "report") {  // a bug
+            c.fillCircle(cx, cy + 1.f, 5.f, col);
+            c.fillCircle(cx, cy - 6.f, 2.5f, col);
+            for (int k = -1; k <= 1; ++k) {
+                c.line(cx - 5.f, cy + float(k) * 3.f + 1.f, cx - 10.f, cy + float(k) * 4.f, col, 1.2f);
+                c.line(cx + 5.f, cy + float(k) * 3.f + 1.f, cx + 10.f, cy + float(k) * 4.f, col, 1.2f);
+            }
+        } else {  // device tests: a tick in a box
+            c.frameRect(int(cx) - 8, int(cy) - 8, 16, 16, col, 1);
+            c.line(cx - 4.f, cy, cx - 1.f, cy + 4.f, col, 1.8f);
+            c.line(cx - 1.f, cy + 4.f, cx + 5.f, cy - 4.f, col, 1.8f);
+        }
     }
-
-private:
-    static std::string bar(int v) {
-        std::string b;
-        for (int i = 0; i < 10; ++i) b += i < v ? "\xE2\x80\xA2" : "\xC2\xB7";
-        return b;
+    void drawRow(Canvas& c, Rect rr, const Row& row, int i, uint32_t acc, uint32_t accDim) {
+        const bool neon = artTitle();
+        const TitlePal& pal = titlePal();
+        hits::add(rr, [this, i] { sel_ = i; });
+        const bool sel = sel_ == i;
+        if (sel) selectedRow(c, rr, 6);
+        glyph(c, row.id, float(rr.x + 20), float(rr.y + rr.h / 2), sel ? acc : (neon ? pal.label : theme::dim));
+        drawText(c, FONT_MDB, rr.x + 42, rr.y + (rr.h - FONT_MDB.lineHeight) / 2, row.label,
+                 neon ? (sel ? pal.labelSel : pal.label) : (sel ? theme::text : rgb(200, 206, 220)));
+        const int vy = rr.y + (rr.h - 22) / 2;
+        int vx = 0, vw = 0;
+        if (row.kind == kVolume) {  // ten bars and the number
+            vw = 150;
+            vx = rr.x + rr.w - 36 - vw;
+            c.fillRoundRect(vx, vy, vw, 22, 11, rgb(14, 16, 28), 230);
+            c.frameRoundRect(vx, vy, vw, 22, 11, sel ? acc : accDim, 1);
+            drawTextAligned(c, FONT_SMB, vx + 6, vy + 3, 28, Align::Center, row.vol ? std::to_string(row.vol) : std::string("Off"), acc);
+            for (int k = 0; k < 10; ++k)
+                c.fillRoundRect(vx + 38 + k * 10, vy + 6, 7, 10, 2, k < row.vol ? acc : rgb(44, 48, 64), k < row.vol ? 255 : 200);
+        } else {
+            vw = textWidth(FONT_SMB, row.value) + 20;
+            vx = rr.x + rr.w - 36 - vw;
+            const bool cmd = row.kind == kOpens || row.kind == kAction;
+            c.fillRoundRect(vx, vy, vw, 22, 11, cmd ? rgb(16, 22, 36) : rgb(46, 36, 14), 235);
+            c.frameRoundRect(vx, vy, vw, 22, 11, sel ? acc : accDim, 1);
+            drawTextAligned(c, FONT_SMB, vx, vy + 3, vw, Align::Center, row.value, cmd ? (neon ? pal.labelSel : theme::text) : acc);
+        }
+        if (row.kind == kOpens) {
+            drawText(c, FONT_SM, rr.x + rr.w - 24, rr.y + (rr.h - FONT_SM.lineHeight) / 2, "\xE2\x96\xB6", acc);
+        } else if (sel && (row.kind == kCycle || row.kind == kVolume)) {
+            drawText(c, FONT_SM, vx - 18, vy + 3, "\xE2\x97\x80", theme::dim);
+            drawText(c, FONT_SM, rr.x + rr.w - 26, vy + 3, "\xE2\x96\xB6", theme::dim);
+            hits::addButton(Rect{vx - 24, rr.y, 22, rr.h}, Btn::Left);
+            hits::addButton(Rect{rr.x + rr.w - 32, rr.y, 30, rr.h}, Btn::Right);
+        }
     }
     void build(App& app) {
         const Settings& st = app.settings();
-        items_.clear();
-        ids_.clear();
-        auto add = [&](const char* id, const std::string& label, const std::string& detail) {
-            ids_.push_back(id);
-            items_.push_back({label, detail});
+        tabs_.clear();
+        auto row = [](const char* id, const std::string& label, const std::string& value, const std::string& explain, int kind = kCycle) {
+            Row r;
+            r.id = id, r.label = label, r.value = value, r.explain = explain, r.kind = kind;
+            return r;
         };
-        const int mv = audio::musicVolume(), sv = audio::soundVolume();
-        add("music", "Music: " + (mv ? std::to_string(mv) : std::string("Off")) + "   " + bar(mv),
-            audio::running() ? "\xE2\x97\x80 \xE2\x96\xB6 the music's volume (0 = off)" : "No sound on this device (see System info)");
-        add("sound", "Sounds: " + (sv ? std::to_string(sv) : std::string("Off")) + "   " + bar(sv),
-            "\xE2\x97\x80 \xE2\x96\xB6 buttons and battle sounds (0 = off)");
-        {  // 0.69.0 (owner: the grim map sounds)
-            const bool on = st.getInt("map_sounds", 1) != 0;
-            add("mapsounds", std::string("Map sounds: ") + (on ? "On" : "Off"),
-                on ? "Sirens, invasions and each faction's ships on the move" : "No sirens, invasions or ships on the move");
-        }
-        {  // 0.68.0 (owner): your own music in games
-            const int m = audio::musicMode();
-            add("player", "Music player", m == audio::kPlayMine   ? "Games play your own music (My Music)"
-                                          : m == audio::kPlayBoth ? "Games play the game soundtrack and your own music"
-                                                                  : "Games play the game soundtrack - add your own MP3s here");
-        }
-        const bool fu = st.getInt("ground_units", 1) != 0;
-        add("ground", std::string("Ground combat: ") + (fu ? "Faction units" : "Default animations"),
-            fu ? "Each faction fights with its own soldiers, mechs and effects" : "The game's own soldiers and mechs for every faction");
-        {  // 0.54.0 (owner): the bots adapt to how you play
-            const bool on = habits::enabled(st);
-            const int games = habits::load(st).games;
-            add("habits", std::string("Bots learn your habits: ") + (on ? "On" : "Off"),
-                !on        ? "Bots know nothing of how you played before"
-                : games > 0 ? "They remember " + std::to_string(games) + (games == 1 ? " game" : " games") + ": your attacks, raids, Mecatol Rex, promises"
-                            : "From your first game on: your attacks, raids, Mecatol Rex, promises");
+        {
+            Tab t{"Sound", "Music, sound effects and the music player.", {}};
+            Row m = row("music", "Music", "", audio::running() ? "The music's volume, 0 to 10 (0 = off)." : "No sound on this device (see System info).",
+                        kVolume);
+            m.vol = audio::musicVolume();
+            Row s = row("sound", "Sounds", "", "Button clicks and battle sounds, 0 to 10 (0 = off).", kVolume);
+            s.vol = audio::soundVolume();
+            t.rows.push_back(m);
+            t.rows.push_back(s);
+            const bool on = st.getInt("map_sounds", 1) != 0;  // 0.69.0 (owner: the grim map sounds)
+            t.rows.push_back(row("mapsounds", "Map sounds", on ? "On" : "Off",
+                                 on ? "Sirens when a system is attacked, invasions, and each faction's ships on the move."
+                                    : "Off: no sirens, invasions or ships on the move - the music and the other sounds stay."));
+            const int mm = audio::musicMode();  // 0.68.0 (owner): your own music in games
+            t.rows.push_back(row("player", "Music player", mm == audio::kPlayMine ? "Your music" : mm == audio::kPlayBoth ? "Both" : "Soundtrack",
+                                 "What games play: the game's soundtrack, your own MP3s (My Music) or both. A opens the player.", kOpens));
+            tabs_.push_back(t);
         }
 #if defined(_WIN32) || defined(TI4_SDL2)
-        const bool pad = st.getInt("controls", 0) == 1;
-        add("controls", std::string("Controls: ") + (pad ? "Controller" : "Keyboard & mouse"),
-            pad ? "A gamepad (the camera keys move the cursor); the mouse still works"
-                : "The keys move the camera (" + keyLabel("D-PAD").substr(keyLabel("D-PAD").find('/') + 1) + "), the mouse points, clicks and drags");
-        const bool sharp = st.getInt("screen", 1) == 1, wide = sharp && st.getInt("wide", 1) == 1;
-        add("screen", std::string("Picture: ") + (wide ? "Sharp widescreen" : sharp ? "Sharp 4:3" : "Original 640x480"),
-            wide    ? "Your screen's resolution and shape - the map uses the whole width"
-            : sharp ? "Your screen's resolution, 4:3 with bars at the sides"
-                    : "The Miyoo's 640x480 picture, enlarged");
-        add("fullscreen", std::string("Full screen: ") + (st.getInt("fullscreen", 1) == 1 ? "On" : "Off"), "Also F11 or Alt+Enter");
-        {  // 0.72.0 (owner): edge scrolling, off unless asked for
-            const bool on = st.getInt("edge_scroll", 0) != 0;
-            add("edge", std::string("Edge scrolling: ") + (on ? "On" : "Off"),
-                on ? "The map moves when the pointer touches the edge of the screen" : "Off: the map moves with the camera keys or a right drag");
+        {
+            Tab t{"Picture", "How the game is shown on your screen.", {}};
+            const bool sharp = st.getInt("screen", 1) == 1, wide = sharp && st.getInt("wide", 1) == 1;
+            t.rows.push_back(row("screen", "Picture", wide ? "Sharp widescreen" : sharp ? "Sharp 4:3" : "Original 640x480",
+                                 wide    ? "Sharp widescreen: your screen's resolution and shape - the map uses the whole width."
+                                 : sharp ? "Sharp 4:3: your screen's resolution, with bars at the sides."
+                                         : "Original 640x480: the Miyoo's picture, enlarged."));
+            t.rows.push_back(row("fullscreen", "Full screen", st.getInt("fullscreen", 1) == 1 ? "On" : "Off",
+                                 "Fill the whole screen, or play in a window. Also F11 or Alt+Enter."));
+            const bool fu = st.getInt("ground_units", 1) != 0;  // 0.44.0 (owner)
+            t.rows.push_back(row("ground", "Ground combat", fu ? "Faction units" : "Default",
+                                 fu ? "Faction units: each faction fights with its own soldiers, mechs and effects."
+                                    : "Default: the game's own soldiers and mechs for every faction."));
+            tabs_.push_back(t);
         }
-        add("layout", "Controls and key bindings", "Every key, mouse button and controller button - choose your own keys");
-#else
-        (void)st;
+        {
+            Tab t{"Controls", "Keyboard and mouse, or a controller - and your own keys.", {}};
+            const bool pad = st.getInt("controls", 0) == 1;
+            t.rows.push_back(row("controls", "Controls", pad ? "Controller" : "Keyboard & mouse",
+                                 pad ? "Controller: a gamepad (the camera keys move the cursor); the mouse still works."
+                                     : "Keyboard & mouse: the keys move the camera (" + keyLabel("D-PAD").substr(keyLabel("D-PAD").find('/') + 1) +
+                                           "), the mouse points, clicks and drags."));
+            const bool edge = st.getInt("edge_scroll", 0) != 0;  // 0.72.0 (owner): off unless asked for
+            t.rows.push_back(row("edge", "Edge scrolling", edge ? "On" : "Off",
+                                 edge ? "On: the map moves when the pointer touches the edge of the screen."
+                                      : "Off: the map moves with the camera keys or a right drag."));
+            t.rows.push_back(row("layout", "Key bindings", "Choose keys",
+                                 "Every key, mouse button and controller button on one screen - choose your own keys.", kOpens));
+            tabs_.push_back(t);
+        }
 #endif
-        {  // 0.80.0 (owner's plan: "an unlock-everything switch for testing")
-            const bool on = profile::unlockAll();
-            add("unlock", std::string("Unlock everything (testing): ") + (on ? "On" : "Off"),
-                on ? "Every league and faction colour is open without earning it" : "Leagues and faction colours are earned in the Career");
+        {
+            Tab t{"Game", "How the computer players treat you, and the testing switch.", {}};
+            const bool on = habits::enabled(st);  // 0.54.0 (owner): the bots adapt to how you play
+            const int games = habits::load(st).games;
+            t.rows.push_back(row("habits", "Bots learn your habits", on ? "On" : "Off",
+                                 !on        ? "Off: the bots know nothing of how you played before."
+                                 : games > 0 ? "On: they remember " + std::to_string(games) + (games == 1 ? " game" : " games") +
+                                                   " - your attacks, raids, Mecatol Rex and the promises you keep or break."
+                                             : "On: from your first game on they remember your attacks, raids, Mecatol Rex and the promises you keep or break."));
+            const bool un = profile::unlockAll();  // 0.80.0 (owner's plan: "an unlock-everything switch for testing")
+            t.rows.push_back(row("unlock", "Unlock everything", un ? "On" : "Off",
+                                 un ? "For testing: every league, faction colour and unlockable is open without earning it."
+                                    : "For testing. Off: leagues, faction colours and unlockables are earned in the Career."));
+            tabs_.push_back(t);
         }
-        if (!paths::userDir().empty())  // 0.85.1 (owner): leagues, unlocks, settings and the save - kept between versions (PC only)
-            add("profilefolder", "Your profile folder",
+        {
+            Tab t{"Help", "Your files, a bug report to send, and the device checks.", {}};
+            if (!paths::userDir().empty())  // 0.85.1 (owner): leagues, unlocks, settings and the save - kept between versions (PC only)
 #ifdef _WIN32
-                paths::shownDir() + " - A opens it");
+                t.rows.push_back(row("profilefolder", "Your profile folder", "Open",
+                                     "Your leagues, unlocks, settings and save, kept between versions: " + paths::shownDir() + ".", kAction));
 #else
-                paths::shownDir());
+                t.rows.push_back(row("profilefolder", "Your profile folder", "Where",
+                                     "Your leagues, unlocks, settings and save, kept between versions: " + paths::shownDir() + ".", kAction));
 #endif
-        add("tests", "Device tests", "Buttons, screen and speed checks");  // (0.80.0: moved here from the title menu)
-        add("report", "Make a bug report", report_.empty() ? "Copies ti4.log, your save and settings into one folder to send"
-                                                           : report_);
-        add("back", "Back", "");
+            t.rows.push_back(row("report", "Make a bug report", report_.empty() ? "Make one" : "Made",
+                                 report_.empty() ? "Copies ti4.log, your save and your settings into one folder next to the game, ready to send."
+                                                 : report_ + ".",
+                                 kAction));
+            t.rows.push_back(row("tests", "Device tests", "Open", "Buttons, screen and speed checks, and the System info.", kOpens));
+            tabs_.push_back(t);
+        }
+        if (tab_ >= int(tabs_.size())) tab_ = 0;
     }
     // Copies the files that help find a bug into "bug-report-<date>-<time>" next to the game (app/bug_report.cpp).
     static std::string makeBugReport() {
         const std::string folder = bugreport::make("", true);
         return !folder.empty() ? std::string("Done: folder ") + folder + " (next to the game)" : std::string("Nothing to copy yet");
     }
-    int sel_ = 0;
+    int tab_ = 0, sel_ = 0, pickTab_ = -1;
     std::string report_;
-    std::vector<MenuItem> items_;
-    std::vector<std::string> ids_;
+    std::vector<Tab> tabs_;
 };
 
 // Controls and key bindings (0.28.0 the layout; 0.72.0, owner: "the key bindings" in the main menu's Options): every action
@@ -1306,6 +1564,7 @@ public:
         const char* pic;  // art/<pic>-pc.jpg / -miyoo.jpg
         const char* blurb;
         bool open;        // planned for a later update (Twilight's Fall: not planned yet); none is playable
+        bool playable = false;  // (0.89.1) Twilight's Fall: its own game mode, set up on the New Game screen
     };
     CampaignScene() {
         entries_ = {{"Eve of the Fall", "eve_of_the_fall",
@@ -1316,8 +1575,8 @@ public:
                     {"Trade Wars", "trade_wars",
                      "When contracts are worth more than planets, every deal is a weapon and every partner a rival.", true},
                     {"Twilight's Fall", "twilights_fall",
-                     "The crown shatters. Thunder's Edge's own way to play, where the galaxy itself breaks apart around "
-                     "the last who would rule it.", false}};
+                     "The crown shatters. Play one of the eight Mahact kings: abilities, unit upgrades, genomes and paradigms are "
+                     "spliced in play, edicts replace agendas, and there is no technology deck. Press A to set up a game.", false, true}};
         pics_.resize(entries_.size());
         tried_.assign(entries_.size(), false);
     }
@@ -1330,7 +1589,35 @@ public:
             from_ = prev;
             fadeAt_ = now;
         }
-        if (in.pressed(Btn::A)) toast_ = now;
+        // (0.89.91, owner: "a separate continue for Twilight's Fall") its own saved game: A continues it, X sets up a new one
+        if (checkTimer_++ % 60 == 0) saved_ = GameSession::twilightSaved();
+        const bool play = entries_[size_t(sel_)].playable;
+        if (in.pressed(Btn::A)) {
+            if (play && saved_) {
+                std::unique_ptr<GameSession> s(new GameSession());
+                s->setSavePath(GameSession::twilightPath());
+                std::string err;
+                if (s->loadSaved(&err)) {
+                    audio::play(audio::Sfx::Confirm);
+                    app.push(makeGameScene(std::move(s)));
+                } else {
+                    error_ = "Couldn't load the saved game: " + err;
+                    errorAt_ = now;
+                }
+                checkTimer_ = 0;
+            } else if (play) {
+                audio::play(audio::Sfx::Confirm);
+                app.push(makeNewGameScene(true));
+                checkTimer_ = 0;
+            } else {
+                toast_ = now;
+            }
+        }
+        if (in.pressed(Btn::X) && play && saved_) {
+            audio::play(audio::Sfx::Confirm);
+            app.push(makeNewGameScene(true));
+            checkTimer_ = 0;
+        }
         if (in.pressed(Btn::B) || in.pressed(Btn::Menu)) app.pop();
     }
     bool animating() const override { return true; }
@@ -1344,8 +1631,12 @@ public:
         for (int k = 0; k < 60; ++k) c.fillRect(0, bannerH - 60 + k, c.width(), 1, rgb(4, 6, 14), k * 4);
         const Entry& e = entries_[size_t(sel_)];
         // 0.32.0 (owner): the campaigns stay greyed out until they can be played; the pictures keep their colour
-        drawText(c, FONT_XL, 22, bannerH - 52, e.name, rgb(150, 156, 170));
-        drawText(c, FONT_SM, 24, bannerH - 18, e.open ? "Campaign \xC2\xB7 coming soon" : "Not available yet", theme::dim);
+        drawText(c, FONT_XL, 22, bannerH - 52, e.name, e.playable ? theme::gold : rgb(150, 156, 170));
+        drawText(c, FONT_SM, 24, bannerH - 18,
+                 e.playable ? (saved_ ? "Game mode \xC2\xB7 a game in progress" : "Game mode \xC2\xB7 A: set up a game")
+                 : e.open   ? "Campaign \xC2\xB7 coming soon"
+                            : "Not available yet",
+                 e.playable ? theme::text : theme::dim);
         drawTextAligned(c, FONT_SMB, 0, 8, c.width() - 12, Align::Right, "CAMPAIGNS", rgb(230, 220, 200));
         // the list, and the chosen one's story
         const int ly = bannerH + 10;
@@ -1361,17 +1652,36 @@ public:
             });
             c.fillRoundRect(r.x, r.y, r.w, r.h, 7, sel ? rgb(30, 34, 46) : rgb(16, 20, 32), 235);
             if (sel) c.frameRoundRect(r.x, r.y, r.w, r.h, 7, rgb(110, 116, 132), 1);
-            drawText(c, FONT_MDB, r.x + 12, r.y + 6, entries_[size_t(i)].name, sel ? rgb(140, 146, 160) : rgb(84, 90, 104));
+            const bool play = entries_[size_t(i)].playable;
+            drawText(c, FONT_MDB, r.x + 12, r.y + 6, entries_[size_t(i)].name,
+                     play ? (sel ? theme::gold : theme::goldDim) : sel ? rgb(140, 146, 160) : rgb(84, 90, 104));
         }
         drawPanel(c, Rect{250, ly, 374, 134}, theme::panel, theme::border, 10, 235);
         int ty = ly + 10;
-        for (const std::string& l : wrapText(FONT_SM, e.blurb, 350)) {
+        std::string blurb = e.blurb;
+        if (e.playable && saved_) {  // (0.89.91) "Press A to set up a game." -> the saved game's keys
+            const size_t k = blurb.find(" Press A to set up a game.");
+            if (k != std::string::npos) blurb.erase(k);
+        }
+        for (const std::string& l : wrapText(FONT_SM, blurb, 350)) {
             drawText(c, FONT_SM, 262, ty, l, theme::text);
             ty += 17;
         }
+        if (e.playable && saved_) {  // (inside the panel, under the story)
+            int gy = ly + 134 - 10;
+            const std::vector<std::string> ls = wrapText(FONT_SMB, keyText("You have a game in progress: A continues it, X starts a new one."), 350);
+            gy -= int(ls.size()) * 15;
+            for (const std::string& l : ls) {
+                drawTextAligned(c, FONT_SMB, 250, gy, 374, Align::Center, l, theme::gold);
+                gy += 15;
+            }
+        }
         if (toast_ && now - toast_ < 1800)
             drawTextAligned(c, FONT_SMB, 250, ly + 108, 374, Align::Center, "This campaign isn't playable yet.", theme::gold);
-        drawHintBar(c, {{"\xE2\x86\x91\xE2\x86\x93", "Choose"}, {"B", "Back"}});
+        if (!error_.empty() && now - errorAt_ < 4000) drawTextAligned(c, FONT_SMB, 0, ly - 22, c.width(), Align::Center, error_, theme::red);
+        if (e.playable && saved_) drawHintBar(c, {{"\xE2\x86\x91\xE2\x86\x93", "Choose"}, {"A", "Continue"}, {"X", "New game"}, {"B", "Back"}});
+        else if (e.playable) drawHintBar(c, {{"\xE2\x86\x91\xE2\x86\x93", "Choose"}, {"A", "Play"}, {"B", "Back"}});
+        else drawHintBar(c, {{"\xE2\x86\x91\xE2\x86\x93", "Choose"}, {"B", "Back"}});
     }
 
 private:
@@ -1478,6 +1788,10 @@ private:
     std::vector<bool> tried_;
     int sel_ = 0, from_ = -1;
     uint32_t fadeAt_ = 0, toast_ = 0;
+    bool saved_ = false;  // (0.89.91) a Twilight's Fall game is saved (its own slot)
+    int checkTimer_ = 0;
+    std::string error_;
+    uint32_t errorAt_ = 0;
 };
 std::unique_ptr<Scene> makeCampaignScene() { return std::unique_ptr<Scene>(new CampaignScene()); }
 
@@ -1496,10 +1810,7 @@ public:
         mods_ = {{0, "Base game + Prophecy of Kings", "Always in: the factions, cards, tiles and rules you play now.", true},
                  {ti::kModThundersEdge, "Thunder's Edge",
                   "Its 5 factions, new systems, space stations, neutral units, the expedition, breakthroughs, the "
-                  "Fracture, cards and relics. Galactic events below.", true},
-                 {ti::kModCodex, "Codex updates (Omega cards)",
-                  "The Codex's reworked cards (marked Omega) take the place of the originals. Thunder's Edge "
-                  "comes with them, so they are in whenever it is ticked too.", true},
+                  "Fracture, cards and relics. Its galactic events: New Game > Game options.", true},
                  {ti::kModUncharted, "Uncharted Space",
                   "Fan-made (by the Discordant Stars team): 24 new systems with legendary planets, 30 action cards, "
                   "16 exploration cards (Star Charts add systems to the board) and 7 relics.", true},
@@ -1508,11 +1819,11 @@ public:
                   "breakthroughs are off with it.", true},
                  {ti::kModAbsol, "Absol's Agendas",
                   "Fan-made (by Absol197): a 60-card agenda deck that replaces the normal one - reworked agendas, "
-                  "new ones and Emergency Sessions. The top voter is often rewarded.", true},
-                 {-1, "Galactic events (Thunder's Edge)", "", true}};  // (0.36.0) opens the list
+                  "new ones and Emergency Sessions. The top voter is often rewarded.", true}};
+        // (0.88.2, owner: "Codex: let's move it") Codex updates and the galactic events list moved to New Game > Game options
         // (0.82.0) Monuments+: the base game's, Prophecy of Kings' and the Keleres' 25 monuments; Thunder's Edge's in 0.82.1,
         // Discordant Stars' 35 in 0.82.2 - 0.82.4 (all 66 cards)
-        mods_.insert(mods_.end() - 1, Mod{ti::kModMonuments, "Monuments+",
+        mods_.insert(mods_.end(), Mod{ti::kModMonuments, "Monuments+",
                                           "Fan-made (Cacotopos, after Blarknob's Monuments): a monument for each faction, placed with Construction, "
                                           "each with its own ability; 3 action cards, 2 agendas, 2 secrets.",
                                           true});
@@ -1522,7 +1833,7 @@ public:
     void update(App& app, const Input& in, uint32_t) override {
         if (!read_) {
             read_ = true;
-            on_ = app.settings().getInt("modules", ti::kModCodex);
+            on_ = app.settings().getInt("modules", ti::kModCodex) & ~ti::kModTwilight;  // (0.89.1: Twilight's Fall is on the Campaigns screen)
         }
         events_ = app.settings().getInt("events", 0);  // (the events list may have changed it)
         const int n = int(mods_.size());
@@ -1558,8 +1869,9 @@ public:
         drawTextAligned(c, FONT_XL, 0, 30 + top, c.width(), Align::Center, "Modules", theme::gold);
         if (n <= 8)  // (0.83.0: with nine rows the panel takes its place)
             drawTextAligned(c, FONT_SM, 0, 74 + top, c.width(), Align::Center, "Expansions and add-ons for your next new game", theme::dim);
-        const int rowH = n > 8 ? 42 : n > 7 ? 44 : n > 6 ? 45 : 51;  // (0.81.0: seven rows with Absol's Agendas; eight: Monuments+)
-        const Rect panel{60, n > 8 ? 48 : n > 7 ? 72 : 96, 520, n * rowH + 12};
+        // (0.88.2: six rows again - Codex and the galactic events went to Game options - rows of 53 keep two description lines inside)
+        const int rowH = n > 8 ? 42 : n > 7 ? 44 : n > 6 ? 45 : 53;  // (0.81.0: seven rows with Absol's Agendas; eight: Monuments+)
+        const Rect panel{60, n > 8 ? 48 : n > 7 ? 72 : n > 6 ? 96 : 92, 520, n * rowH + 12};
         titlePanel(c, panel, 12);
         for (int i = 0; i < n; ++i) {
             Mod m = mods_[size_t(i)];
@@ -1589,7 +1901,7 @@ public:
             }
             const bool ticked = m.bit == 0 || (m.bit > 0 && (on_ & m.bit));
             const uint32_t box = !m.ready ? rgb(70, 76, 92) : m.bit == 0 ? theme::dim : theme::text;
-            const int dy = rowH < 45 ? -5 : rowH < 51 ? -3 : 0;  // (0.81.0: tighter rows)
+            const int dy = rowH < 45 ? -5 : rowH < 51 ? -3 : -2;  // (0.81.0: tighter rows; 0.88.3: rows of 53 - the 2nd line off the frame)
             // (0.82.0) eight rows of 44: the name and the two description lines kept inside the row's 41 (lines 10 apart)
             const bool tight = rowH <= 44;  // (0.83.0: and nine of 42)
             const int k = rowH < 44 ? 1 : 0;  // (0.83.0: rows of 42 - one unit higher)
@@ -1614,7 +1926,8 @@ public:
         else {  // (the note, when there is one, takes the footnote's place)
             std::unique_ptr<TextHalo> halo(artTitle() ? new TextHalo(170) : nullptr);  // (0.59.70: over the backdrop)
             drawTextAligned(c, FONT_XS, 0, std::max(434, panel.y + panel.h + 2), c.width(), Align::Center,
-                            "Games already started keep the modules they began with.", theme::faint);
+                            "Games already started keep the modules they began with. Codex updates and galactic events: New Game > Game options.",
+                            theme::faint);
         }
         drawHintBar(c, {{"A", "Tick / untick"}, {"\xE2\x86\x91\xE2\x86\x93", "Choose"}, {"B", "Back"}});
     }
@@ -1712,9 +2025,12 @@ private:
     std::string note_;
 };
 
-std::unique_ptr<Scene> makeEventsScene() { return std::unique_ptr<Scene>(new EventsScene()); }
 std::unique_ptr<Scene> makeModulesScene() { return std::unique_ptr<Scene>(new ModulesScene()); }
+std::unique_ptr<Scene> eventsSceneHere() { return std::unique_ptr<Scene>(new EventsScene()); }
 }  // namespace
+
+// (0.88.2) also opened from New Game > Game options
+std::unique_ptr<Scene> makeEventsScene() { return eventsSceneHere(); }
 
 std::unique_ptr<Scene> makeControlsScene() { return std::unique_ptr<Scene>(new ControlsScene()); }
 std::unique_ptr<Scene> makeMusicScene() { return std::unique_ptr<Scene>(new MusicScene()); }
@@ -1722,3 +2038,6 @@ std::unique_ptr<Scene> makeMusicScene() { return std::unique_ptr<Scene>(new Musi
 std::unique_ptr<Scene> makeComingSoonScene(const std::string& title, const std::string& sub, const std::vector<std::string>& entries) {
     return std::unique_ptr<Scene>(new ComingSoonScene(title, sub, entries));
 }
+
+// (0.89.90, the trailer - sim/trailer.cpp) the opening's name t ms into the opening (-2: the finished gold name), as the title draws it
+void drawTitleOpeningName(Canvas& c, int t) { TitleScene::drawName(c, t); }

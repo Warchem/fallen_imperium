@@ -11,6 +11,10 @@
 #include "gfx/canvas.h"
 #include "ui/decor_tiles.h"
 
+namespace fog {
+class View;
+}
+
 class MapView {
 public:
     static constexpr int kZoomLevels = 4;
@@ -39,6 +43,8 @@ public:
     void pan(const ti::Game& g, float dx, float dy);  // the map moves by (dx, dy) game units
     void zoomBy(const ti::Game& g, float notches, float ax, float ay);
     void tick(const ti::Game& g, uint32_t now);       // eases a zoom; call every frame
+    // (0.89.90, the trailer) the free camera looking at (fx, fy) - the map's units at tile size 1 (hexToPixel) - with tiles `size` units
+    void setCamera(float fx, float fy, float size);
     // What is under a point of the screen: a system, kInfoBase + player, kPlayBase + player, kDecorBase + i; -1 nothing.
     int hitTest(const ti::Game& g, float x, float y) const;
     // The draft: the open space under a point (-1 none).
@@ -122,6 +128,9 @@ public:
     }
 
     void draw(Canvas& c, const ti::Game& g, uint32_t now) const;
+    // (0.89.88) Fog of war: the systems out of the viewer's sight under a drifting mist, the units last seen there as faded
+    // ghosts, a faint line where sight ends (ui/map_fog.cpp). draw() is then given the view's hidden() game; nullptr = off.
+    void setFog(const fog::View* f) { fog_ = f; }
 
     // Faction borders (Stellaris-like territory outlines); on by default.
     void setBorders(bool on) { borders_ = on; }
@@ -213,6 +222,10 @@ private:
     void drawDraft(Canvas& c, const ti::Game& g, float ox, float oy, float size, uint32_t now) const;
     static void drawWarp(Canvas& c, float cx, float cy, float size, uint32_t now, bool active);
     void drawBorders(Canvas& c, const ti::Game& g, int sys, float cx, float cy, float size) const;
+    const fog::View* fog_ = nullptr;      // (0.89.88)
+    mutable std::vector<uint32_t> fogBuf_, fogBack_;  // (the empty tile's pixels under a ghost, and what was under the tile)
+    void drawFogged(Canvas& c, const ti::Game& g, int sys, float cx, float cy, float size, uint32_t now) const;
+    void drawFogEdges(Canvas& c, const ti::Game& g, float ox, float oy, float size, uint32_t now) const;
 };
 
 // (Monuments+ drafts, the 0.82.0 plan) monuments marked on the map for the draft pictures: (planet index, player)

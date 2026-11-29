@@ -11,6 +11,10 @@ namespace ti {
 void Rules::strategicAction(int p, int card) {
     Player& pl = G.players[p];
     pl.cardsUsed = uint8_t(pl.cardsUsed | (1u << card));
+    if (tfOn()) {  // (0.89.0) Twilight's Fall: Lux .. Aeterna (rules_tf_sc.cpp)
+        tfStrategicAction(p, card);
+        return;
+    }
     const int prev = strategicPlayer_;
     strategicPlayer_ = p;
     primaryAbility(p, card);
@@ -24,6 +28,10 @@ void Rules::strategicAction(int p, int card) {
 }
 
 void Rules::primaryAbility(int p, int card) {
+    if (tfOn()) {  // (0.89.0) outside a strategic action (Sins of the Father): the Twilight's Fall card
+        tfPrimaryStandalone(p, card);
+        return;
+    }
     // Brikk Strain (Kyro hero, 0.43.0 D17): on the card it is attached to, other players resolve 1 clause of the primary
     struct BrikkGuard {
         int& c;
@@ -67,6 +75,10 @@ void Rules::primaryAbility(int p, int card) {
 }
 
 void Rules::secondaryAbility(int q, int card) {
+    if (tfOn()) {
+        tfSecondaryStandalone(q, card);
+        return;
+    }
     Player& pl = G.players[q];
     if (card == 0) {  // Leadership costs no strategy token
         if (enervate(q, card)) return;  // Enervate (the Obsidian's plot): the primary instead
@@ -405,7 +417,7 @@ void Rules::construction(int p, bool primary) {
     // (0.82.0) Monuments+'s card replaces it (owner 2026-11-21): the same, the monument is one of the structures, a third line
     // places it, and the secondary places a non-monument structure (rules_monuments.cpp)
     const bool mplus = monumentsOn();
-    if ((G.modules & kModThundersEdge) || mplus) {
+    if ((G.modules & kModThundersEdge) || mplus || tfOn()) {  // (0.89.0: Twilight's Fall's Civitas has these words)
         if (!primary) {
             placeStructure(p, -1, true, true, false);  // ("non-monument")
             return;
@@ -499,8 +511,10 @@ void Rules::construction(int p, bool primary) {
 void Rules::trade(int p, bool primary) {
     Player& pl = G.players[p];
     if (primary && brikkOk(0)) {
-        gainTG(p, 3);
-        say(p, pn(p) + " gains 3 trade goods.");
+        // (0.89.0) Future Path: "When you gain trade goods ... from the "Amicus" strategy card: Triple those trade goods."
+        const int tg = tfOn() && tfAbility(G, p, tfa::FuturePath) ? 9 : 3;
+        gainTG(p, tg);
+        say(p, pn(p) + " gains " + std::to_string(tg) + " trade goods" + (tg == 9 ? " (Future Path)." : "."));
     }
     if (!primary || brikkOk(1)) {
         const int before = pl.commodities;
@@ -685,6 +699,10 @@ void Rules::warfare(int p, bool primary) {
 
 // ------------------------------------------------------------------ 7 Technology
 bool Rules::researchStep(int p, int resourceCost, const std::string& why, int exclude) {
+    if (tfOn()) {  // (0.89.0) Twilight's Fall: a faction technology instead, or 2 command tokens (no cost)
+        tfGainTechnology(p, why);
+        return true;
+    }
     if (fac(p, "nekro")) return propagation(p, resourceCost);  // Propagation: command tokens instead
     const int cost0 = resourceCost;  // (fixes 27: a second pick when the Deepwrought say no)
     std::vector<Option> opts;

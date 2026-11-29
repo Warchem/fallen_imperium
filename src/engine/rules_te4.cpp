@@ -148,6 +148,9 @@ void Rules::gainBreakthrough(int p, const std::string& why) {
 std::vector<int> Rules::expeditionSlices(int p) const {
     std::vector<int> v;
     if (!(G.modules & kModThundersEdge) || G.teSystem >= 0) return v;
+    // (fixes 49, the tester: "TF still has expedition mechanic (it should not)") Twilight's Fall has no Thunder's Edge planet, no
+    // expedition and no breakthroughs (its Thunder's Edge TILES follow the module)
+    if (G.fixes >= 49 && (G.modules & kModTwilight)) return v;
     const Player& pl = G.players[size_t(p)];
     for (int s = 0; s < 6; ++s) {
         if (G.expedition[size_t(s)] >= 0) continue;

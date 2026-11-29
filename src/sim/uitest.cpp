@@ -36,9 +36,12 @@
 #include "ui/cards.h"
 #include "ui/deal_ui.h"
 #include "ui/decision_ui.h"
+#include "ui/faction_table.h"
 #include "ui/info_screens.h"
 #include "ui/map_view.h"
 #include "ui/retro.h"
+#include "ui/title_hatred.h"
+#include "ui/title_synth.h"
 #include "ui/backdrops.h"
 #include "ui/breakthrough_card.h"
 #include "ui/ground_battle.h"
@@ -640,6 +643,77 @@ int watchScreens(const std::string& outDir) {
     return captured;
 }
 
+// 0.89.x (owner 2026-11-26: "when imperial allows players to draw secrets, the cards are not presented initially"): the human
+// takes Imperial from round 2 and plays it without Mecatol Rex - the secret objective it draws is shown large until A
+// (secret_drawn). TI4_UITEST_ONLY=secretdrawn
+int secretDrawnScreen(const std::string& outDir) {
+    std::unique_ptr<Platform> plat = makeHeadlessPlatform("", outDir);
+    Settings settings;
+    settings.setInt("ai_speed", 2);
+    App app(*plat, settings);
+    GameSession::savePath() = outDir + "/sec_save.ti4";
+    std::unique_ptr<GameSession> session(new GameSession());
+    ti::Setup s;
+    s.players = 4;
+    s.human = 0;
+    s.seed = 12;
+    s.factions = {ti::findFaction("hacan"), ti::findFaction("arborec"), ti::findFaction("sol"), ti::findFaction("letnev")};
+    if (!session->startNew(s)) return 0;
+    GameSession* sp = session.get();
+    std::unique_ptr<Scene> scene = makeGameScene(std::move(session));
+    Input in;
+    Canvas c(testW(), 480, testScale());
+    ti::Rng rng(5);
+    bool releaseA = false, shot = false;
+    uint32_t holdSince = 0;
+    int secretHolds = 0;
+    for (uint32_t t = 1000; t < 1000 + 40 * 60 * 1000 && !sp->over() && !shot; t += 33) {
+        in.beginFrame();
+        in.update(t);
+        if (releaseA) {
+            in.handle(Btn::A, false, t);
+            releaseA = false;
+        } else if (sp->holding()) {
+            if (!holdSince) holdSince = t;
+            if (t - holdSince > 1200) {
+                if (sp->heldKind() == ti::EventKind::CardDrawn && sp->game().round >= 2) {
+                    ++secretHolds;
+                    drawTop(*scene, app, c, t);
+                    const ti::Player& me = sp->game().players[0];
+                    if (!me.secrets.empty()) {  // (an action card drawn is held too: keep the one whose name is the newest secret's)
+                        savePpm(c, outDir + "/secret_drawn_" + std::to_string(secretHolds) + ".ppm");
+                        std::printf("uitest: held a drawn card in round %d (secrets held %zu)\n", int(sp->game().round), me.secrets.size());
+                    }
+                }
+                in.handle(Btn::A, true, t);
+                releaseA = true;
+                holdSince = 0;
+            }
+        } else if (sp->humanToAnswer()) {
+            const ti::Decision& d = sp->engine().decision();
+            ti::Answer a;
+            bool chosen = false;
+            const bool late = sp->game().round >= 2;
+            for (const ti::Option& o : d.options)
+                if (late && ((d.tag == ti::Tag::StrategyPick && o.id == 7) || (d.tag == ti::Tag::ActionChoice && o.id == 17))) {
+                    a.picks = {o.id};
+                    chosen = true;
+                }
+            if (!chosen) a = ti::aiAnswer(sp->game(), d, rng);
+            std::string err;
+            sp->submit(a, &err, t);
+            if (late && d.tag == ti::Tag::ActionChoice && chosen) std::printf("uitest: the human plays Imperial in round %d\n", int(sp->game().round));
+        }
+        scene->update(app, in, t);
+        if ((t / 33) % 3 == 0) drawTop(*scene, app, c, t);
+        for (const auto& f : sp->feed())
+            if (f.player == 0 && f.text.find("draws a secret objective") != std::string::npos && sp->game().round >= 2 && secretHolds > 0) shot = true;
+    }
+    std::remove(GameSession::savePath().c_str());
+    std::printf("uitest: %d drawn cards held after round 2 began\n", secretHolds);
+    return secretHolds;
+}
+
 // 0.82.0 Monuments+ (TI4_UITEST_ONLY=monuments): the human (the Nekro: their monument fits most planets) takes Construction
 // from round 2 - the card's "(1 of 3)" / "(2 of 3)" placements, then its third line: the monument card first (mon_card),
 // A - where it may go on the map (mon_pick), A A - placed, its card shown to everyone (mon_placed). A bot's monument card
@@ -1222,11 +1296,153 @@ int monumentTEScreens(const std::string& outDir) {
     return 9;
 }
 
+// (0.89.88, TI4_UITEST_ONLY=tfmonscreens) Monuments+ in Twilight's Fall: the Monuments screen with the kings' monuments raised (the Halo
+// Cortex in a space area, the Avatar of Mirrors on a planet), each card opened, the Halo Cortex on the map in each tileset and in the
+// tile view, and the hand screen with Dematerialize / Materialize
+int tfMonumentScreens(const std::string& outDir) {
+    ti::Engine e;
+    ti::Setup s;
+    s.players = 6;
+    s.human = 0;
+    s.seed = 8811;
+    s.draft = 0;
+    s.modules = ti::kModTwilight | ti::kModCodex | ti::kModMonuments;
+    e.start(s);
+    ti::Rng rng(8);
+    if (!toSeat0Action(e, rng)) return 0;
+    ti::Game& g = e.g();
+    int halo = -1, n = 0;
+    for (int q = 0; q < g.numPlayers; ++q) {
+        const int m = ti::playerMonument(g, q);
+        if (m < 0) continue;
+        if (ti::kMonuments[m].places & ti::kMonSpaceOwned) {
+            g.systems[size_t(g.players[size_t(q)].homeSystem)].space[size_t(q)].add(ti::UnitType::Monument, 1);
+            halo = g.players[size_t(q)].homeSystem;
+            ++n;
+            continue;
+        }
+        int at = -1;
+        for (int y : ti::controlledPlanets(g, q))
+            if (ti::monumentFitsPlanet(g, q, y) && !ti::isHomePlanet(g, y)) at = y;
+        if (at < 0)
+            for (size_t y = 0; y < g.planets.size() && at < 0; ++y)
+                if (g.planets[y].owner < 0 && ti::monumentFitsPlanet(g, q, int(y)) && !ti::isDMZ(g, int(y)) &&
+                    g.systems[size_t(g.planets[y].system)].home < 0 && !g.systems[size_t(g.planets[y].system)].offBoard) {
+                    at = int(y);
+                    g.planets[y].owner = int8_t(q);
+                }
+        if (at >= 0) g.planets[size_t(at)].units[size_t(q)].add(ti::UnitType::Monument, 1), ++n;
+    }
+    g.players[0].actionCards.push_back(int16_t(ti::findActionCard("tfm-dematerialize")));
+    g.players[0].actionCards.push_back(int16_t(ti::findActionCard("tfm-materialize")));
+    for (int q = 0; q < g.numPlayers; ++q)
+        if (ti::monCardHas(g, q, "yellowtf")) g.players[size_t(q)].monTokens = 2;
+    drawInfo(*makeMonumentScreen(g, 0), outDir + "/tfmon_screen_all.ppm", {});
+    for (int k = 0; k < g.numPlayers; ++k) {
+        std::vector<Btn> keys;
+        for (int i = 0; i < k / 3; ++i) keys.push_back(Btn::Down);
+        for (int i = 0; i < k % 3; ++i) keys.push_back(Btn::Right);
+        keys.push_back(Btn::A);
+        drawInfo(*makeMonumentScreen(g, 0), outDir + "/tfmon_card" + std::to_string(k) + ".ppm", keys);
+    }
+    drawInfo(*makeHandScreen(g, 0), outDir + "/tfmon_hand.ppm", {});
+    drawInfo(*makeHandScreen(g, 0), outDir + "/tfmon_hand_card.ppm", {Btn::A});
+    int shots = 3 + g.numPlayers;
+    if (halo >= 0) {
+        const int keep = retro::tileset();
+        for (int t : {0, 1, 2}) {
+            retro::setTileset(t);
+            MapView map;
+            map.setViewport(Rect{0, 22, 420, 430});
+            map.setZoom(3);
+            map.setCursor(g, halo);
+            Canvas c2(640, 480, testScale());
+            drawSpaceBackground(c2, false);
+            map.draw(c2, g, 1000);
+            savePpm(c2, outDir + "/tfmon_halo_map" + std::to_string(t) + ".ppm");
+            ++shots;
+        }
+        retro::setTileset(keep);
+        Canvas c3(640, 480, testScale());
+        drawSpaceBackground(c3, false);
+        tileview::draw(c3, g, halo, Rect{40, 30, 560, 420}, 1234);
+        savePpm(c3, outDir + "/tfmon_halo_tile.ppm");
+        ++shots;
+    }
+    std::printf("uitest: tfmon_screen_all, tfmon_card0-%d, tfmon_hand(_card), tfmon_halo_map0-2 / tile - %d monuments raised, Halo Cortex %s\n",
+                g.numPlayers - 1, n, halo >= 0 ? "in play" : "not in this game");
+    return shots;
+}
+
+// (0.89.0, TI4_UITEST_ONLY=tfsheet) the Twilight's Fall kings' sheet: a game played by the computer to round 3's action phase, the sheet
+// of two players, a card opened, the classic sheet (X)
+static int tfSheetScreens(const std::string& outDir) {
+    using namespace ti;
+    Engine e;
+    Setup s;
+    s.players = 6;
+    s.human = -1;
+    s.seed = 777;
+    s.modules = kModCodex | kModTwilight;
+    e.start(s);
+    Rng rng(9);
+    for (int steps = 0; e.waiting() && steps < 20000 && !(e.game().round >= 3 && e.game().phase == Phase::Action); ++steps) {
+        Answer a = aiAnswer(e.game(), e.decision(), rng);
+        if (!e.answer(a)) break;
+        e.takeEvents();
+    }
+    const Game& g = e.game();
+    drawInfo(*makeFactionSheet(g, 0), outDir + "/tf_sheet0.ppm", {});
+    drawInfo(*makeFactionSheet(g, 0), outDir + "/tf_sheet0_card.ppm", {Btn::Down, Btn::A});
+    drawInfo(*makeFactionSheet(g, 0), outDir + "/tf_sheet1.ppm", {Btn::R1, Btn::Down, Btn::Down});
+    drawInfo(*makeFactionSheet(g, 0), outDir + "/tf_sheet1_card.ppm", {Btn::R1, Btn::Down, Btn::Down, Btn::Down, Btn::A});
+    drawInfo(*makeFactionSheet(g, 0), outDir + "/tf_sheet_classic.ppm", {Btn::X});
+    if (factable::available()) {  // (0.89.2) the PC table in Twilight's Fall
+        drawInfo(*factable::make(g, 0, -1, factable::kZTech, false), outDir + "/tf_table.ppm", {});
+        drawInfo(*factable::make(g, 0, -1, factable::kZLeaders, false), outDir + "/tf_table_genomes.ppm", {});
+        drawInfo(*factable::make(g, 0, -1, factable::kZAbilities, false), outDir + "/tf_table_king.ppm", {});
+        drawInfo(*factable::make(g, 0, -1, factable::kZTech, true), outDir + "/tf_table_abilities_open.ppm", {});
+        {  // the second card large (the open zone's cards come from its first draw)
+            std::unique_ptr<InfoScreen> sc = factable::make(g, 0, -1, factable::kZTech, true);
+            Canvas tmp(640, 480, testScale());
+            sc->draw(tmp, 500);
+            drawInfo(*sc, outDir + "/tf_table_card.ppm", {Btn::Right, Btn::A});
+        }
+        drawInfo(*factable::make(g, 0, -1, factable::kZLeaders, true), outDir + "/tf_table_genomes_open.ppm", {});
+        drawInfo(*factable::make(g, 0, -1, factable::kZAbilities, true), outDir + "/tf_table_king_open.ppm", {});
+        drawInfo(*factable::make(g, 0, -1, factable::kZUnits, true), outDir + "/tf_table_units_open.ppm", {});
+    }
+    // (0.89.1) the Veiled Heart variant: the first reveal question (after the inaugural splice) - your own face-down cards and another
+    // player's, unseen
+    Engine v;
+    s.tf = 1;
+    v.start(s);
+    for (int steps = 0; v.waiting() && steps < 20000; ++steps) {
+        if (v.decision().tag == Tag::Faction && v.decision().ability == int(Ab::TfReveal)) break;
+        Answer a = aiAnswer(v.game(), v.decision(), rng);
+        if (!v.answer(a)) break;
+        v.takeEvents();
+    }
+    const Game& h = v.game();
+    drawInfo(*makeFactionSheet(h, 0), outDir + "/tf_veiled_own.ppm", {});
+    drawInfo(*makeFactionSheet(h, 0), outDir + "/tf_veiled_own_card.ppm", {Btn::A});
+    drawInfo(*makeFactionSheet(h, 0), outDir + "/tf_veiled_other.ppm", {Btn::R1});
+    drawInfo(*makeFactionSheet(h, 0), outDir + "/tf_veiled_other_card.ppm", {Btn::R1, Btn::A});
+    if (factable::available()) {
+        drawInfo(*factable::make(h, 0, -1, factable::kZTech, true), outDir + "/tf_veiled_table_own.ppm", {});
+        drawInfo(*factable::make(h, 0, 1, factable::kZTech, false), outDir + "/tf_veiled_table_other.ppm", {});
+        drawInfo(*factable::make(h, 0, 1, factable::kZTech, true), outDir + "/tf_veiled_table_other_open.ppm", {});
+    }
+    std::printf("veiled: first reveal question for player %d: %s (%d options)\n", v.waiting() ? v.decision().player : -1,
+                v.waiting() ? v.decision().prompt.c_str() : "-", v.waiting() ? int(v.decision().options.size()) : 0);
+    return 9;
+}
+
 // (0.83.0, TI4_UITEST_ONLY=brsheet) the Blue Reverie factions' sheets and cards (Atokera): sheet, cards and two scrolls
 static int brSheetScreens(const std::string& outDir) {
     using namespace ti;
     int n = 0;
-    for (const char* key : {"atokera", "belkosea", "pharadn"}) {
+    for (const char* key : {"atokera", "belkosea", "pharadn", "qhet", "uydai"}) {
         Engine e;
         Setup s;
         s.players = 6;
@@ -1250,6 +1466,43 @@ static int brSheetScreens(const std::string& outDir) {
         drawInfo(*makeFactionSheet(g, 1), base + "_4.ppm",
                  {Btn::A, Btn::Down, Btn::Down, Btn::Down, Btn::Down, Btn::Down, Btn::Down, Btn::Down, Btn::Down, Btn::Down});
         n += 5;
+        if (!std::strcmp(key, "uydai")) {  // (0.88.0) path tokens and the plan card: the tray, the large view; the home system in each tileset
+            Game h = g;
+            h.players[1].pathTokens = 6;
+            h.players[1].uydaiPlan = 3;
+            drawInfo(*makeFactionSheet(h, 1), base + "_path_sheet.ppm", {});
+            drawInfo(*makeFactionSheet(h, 1), base + "_path_open.ppm", {Btn::Y});
+            n += 2;
+            const int was = retro::tileset();
+            const char* tsName[3] = {"", "_retro", "_voidfall"};
+            for (int ts = 0; ts < 3; ++ts) {
+                retro::setTileset(ts);
+                Canvas c(640, 480, testScale());
+                drawSpaceBackground(c, false);
+                tileview::draw(c, h, h.players[1].homeSystem, Rect{0, 22, 640, 430}, 400);
+                savePpm(c, base + "_home_tile" + tsName[ts] + ".ppm");
+                ++n;
+            }
+            retro::setTileset(was);
+        }
+        if (!std::strcmp(key, "qhet")) {  // (0.87.0) control tokens recovered (Data Recovery): the tray; the home system in each tileset
+            Game h = g;
+            h.players[1].qhetTokens[0] = 3;
+            h.players[1].qhetTokens[3] = 1;
+            drawInfo(*makeFactionSheet(h, 1), base + "_tokens_sheet.ppm", {});
+            ++n;
+            const int was = retro::tileset();
+            const char* tsName[3] = {"", "_retro", "_voidfall"};
+            for (int ts = 0; ts < 3; ++ts) {
+                retro::setTileset(ts);
+                Canvas c(640, 480, testScale());
+                drawSpaceBackground(c, false);
+                tileview::draw(c, h, h.players[1].homeSystem, Rect{0, 22, 640, 430}, 400);
+                savePpm(c, base + "_home_tile" + tsName[ts] + ".ppm");
+                ++n;
+            }
+            retro::setTileset(was);
+        }
         if (!std::strcmp(key, "pharadn")) {  // (0.85.0) 5 captured infantry, the tombs on the board: the tray, a tomb's tile and the map
             Game h = g;
             for (int i = 0; i < 5; ++i) h.players[1].captured.push_back(int16_t(kCapturedToken * 16 + int(UnitType::Infantry)));
@@ -4236,10 +4489,17 @@ static double monotonicUs() {
 int leagueDraftScreens(const std::string& outDir);  // sim/league_drafts.cpp
 int leagueRunTest(const std::string& outDir);       // sim/league_test.cpp (0.80.0)
 int issueTests(const std::string& outDir);          // sim/issue_tests.cpp (0.80.1: the players' GitHub reports)
+int sheetDraftScreens(const std::string& outDir);   // sim/sheet_drafts.cpp (the faction sheet redesign drafts)
+int fogMockScreens(const std::string& outDir);      // sim/sheet_drafts.cpp (the fog of war mock-up, 0.88.2)
+int fogCheck(const std::string& outDir);            // sim/fog_test.cpp (0.89.88: fog of war)
 int absolTests(const std::string& outDir);          // sim/absol_test.cpp (0.81.0: Absol's Agendas, every card)
 int monumentTests(const std::string& outDir);       // sim/monument_test.cpp (0.82.0: Monuments+, every monument)
 int unlockDraftScreens(const std::string& outDir);  // sim/league_drafts.cpp (0.81.0 drafts: the unlock banner)
 int monumentDrafts(const std::string& outDir);      // sim/monument_drafts.cpp (Monuments+ drafts, the 0.82.0 plan)
+int tfCardDrafts(const std::string& outDir);        // sim/tf_card_drafts.cpp (Twilight's Fall card drafts)
+int artCardCheck(const std::string& outDir);        // sim/art_card_check.cpp (0.89.93: Mobius's cards)
+int tfDebugCheck(const std::string& outDir);        // sim/tf_checks.cpp (0.89.88: the Twilight's Fall debug pass)
+int tfMonCheck(const std::string& outDir);          // ... (0.89.88: Monuments+ in Twilight's Fall)
 int colourSamples(const std::string& outDir) {
     const char* fe = std::getenv("TI4_COLOUR_FRAMES");
     const int frames = fe ? std::max(1, std::atoi(fe)) : 60;
@@ -4804,7 +5064,8 @@ int retroScreens(const std::string& outDir) {
     for (int art = 0; art < retro::kTilesets; ++art) {  // (0.32.0: and Voidfall)
         if (!retro::tilesetAvailable(art)) continue;
         retro::setTileset(art);
-        const std::string tag = art == retro::kVoidfall ? "voidfall" : art ? "retro" : "simple";
+        static const char* kTag[retro::kTilesets] = {"simple", "retro", "voidfall", "hatred", "artificial"};  // (0.88.0: the painted two)
+        const std::string tag = kTag[art];
         {
             Canvas big(1280, 1040);
             big.clear(rgb(6, 8, 16));
@@ -4898,17 +5159,18 @@ int retroScreens(const std::string& outDir) {
                 Canvas c(640, 480, testScale());
                 c.clear(rgb(6, 8, 16));
                 tileview::draw(c, g, sys, Rect{20, 68, 600, 380}, 4000);
-                savePpm(c, outDir + "/retro_tile" + std::to_string(k) + (art == retro::kVoidfall ? "_voidfall" : art ? "_retro" : "_simple") + ".ppm");
+                static const char* kSuf[retro::kTilesets] = {"_simple", "_retro", "_voidfall", "_hatred", "_artificial"};
+                savePpm(c, outDir + "/retro_tile" + std::to_string(k) + kSuf[art] + ".ppm");
                 ++drawn;
             }
             ++k;
         }
         retro::setOn(true);
     }
-    for (int ts : {retro::kRetrowave, retro::kVoidfall}) {
+    for (int ts : {retro::kRetrowave, retro::kVoidfall, retro::kHatred, retro::kArtificial}) {
     if (!retro::tilesetAvailable(ts)) continue;
     retro::setTileset(ts);
-    const std::string vt = ts == retro::kVoidfall ? "_voidfall" : "";
+    const std::string vt = ts == retro::kVoidfall ? "_voidfall" : ts == retro::kHatred ? "_hatred" : ts == retro::kArtificial ? "_artificial" : "";
     // every printed tile at 1:1 (corner radius 48) and twice that
     {
         Canvas c(1280, 1260);  // (0.33.0: 11 rows with Uncharted Space)
@@ -16768,6 +17030,7 @@ int naazCheck(const std::string&) {
 // ---------------------------------------------------------------------------------------------------------------------
 // The Titans of Ul (faction debug pass, owner 2026-11-13 14:01; TI4_UITEST_ONLY=titans): staged checks of every Titans card.
 // TI4_TITANSFIXES=26 runs them on the old rules.
+int trailerRender(const std::string& outDir);  // sim/trailer.cpp (0.89.90)
 int titansCheck(const std::string&) {
     using namespace ti;
     int bad = 0, done = 0;
@@ -16908,6 +17171,86 @@ int titansCheck(const std::string&) {
         if (S >= 0)
             for (int16_t x : r.end.systems[size_t(S)].planets) sleeper = sleeper || r.end.planets[size_t(x)].sleeper;
         report("2 Terragenesis", r.acted && asked && sleeper, std::string(asked ? "offered after exploring" : "NOT offered") + (sleeper ? ", a sleeper token placed" : ", NO sleeper"));
+    }
+    // ---- 2b. (0.89.90, a tester: "making me move sleeper tokens once I have 3, even though there are 5") a person's Titans with 3
+    // sleepers on the board explores a 4th planet: what the question offers, and its picture
+    for (int already : {3, 4, 5}) {
+        int H = -1, S = -1;
+        std::vector<Option> seen;
+        std::string prompt;
+        Game atAsk;
+        Decision dAsk;
+        MuCase c;
+        c.fixes = lvl;
+        c.name = "terragenesis3";
+        c.factions = {HAC, T, SOL};
+        c.act = 0;
+        c.setup = [&](Game& g) {
+            H = g.players[f].homeSystem;
+            S = withPlanets(g, H);
+            if (S < 0 || traited(g, S) < 0) return false;
+            g.players[f].human = true;
+            clearShips(g, f, H);
+            g.systems[size_t(H)].space[f].add(UnitType::Cruiser, 1);
+            g.systems[size_t(H)].space[f].add(UnitType::Infantry, 1);
+            freeTokens(g, f, 3);
+            int put = 0;
+            for (size_t x = 0; x < g.planets.size() && put < already; ++x) {
+                const int sy = g.planets[x].system;
+                if (sy == S || sy == H || sy < 0 || g.planets[x].destroyed || isHomePlanet(g, int(x))) continue;
+                g.planets[x].sleeper = true;
+                ++put;
+            }
+            return put == already;
+        };
+        c.drive = moveDrive(f, [&] { return S; }, [&] { return std::vector<int>{H, -1, CR, 1, H, -1, INF, 1}; },
+                            [&](const Game& g, const Decision& d, Answer& a) {
+                                if (d.player == f && d.tag == Tag::Faction && d.ability == int(Ab::Terragenesis)) {
+                                    if (seen.empty()) {
+                                        seen = d.options;
+                                        prompt = d.prompt;
+                                        atAsk = g;
+                                        dAsk = d;
+                                    }
+                                    for (const Option& op : d.options)
+                                        if (op.id == 10000) return pickOne(a, 10000);
+                                    return pickOne(a, -1);
+                                }
+                                return false;
+                            });
+        MuResult r = muRun(c);
+        int onBoard = 0;
+        for (const PlanetState& ps : r.end.planets) onBoard += ps.sleeper ? 1 : 0;
+        const bool placeFirst = !seen.empty() && seen[0].id == 10000;
+        std::string opts;
+        for (const Option& op : seen) opts += (opts.empty() ? "" : " | ") + op.label + (op.detail.empty() ? "" : " (" + op.detail + ")");
+        // the person sees a list (a map pick's hints offer "Y: List" - its first answer, the new token, was only an "Also:" line)
+        bool asList = false;
+        if (!seen.empty()) {
+            MapView map;
+            map.setViewport(Rect{0, 22, 420, 430});
+            map.setCursor(atAsk, S);
+            std::unique_ptr<DecisionUI> ui = makeDecisionUI(atAsk, dAsk, map);
+            asList = ui->highlightedValue() == seen[0].id;
+            for (const auto& h : ui->hints())
+                if (h.second.find("List") != std::string::npos || h.second.find("list") != std::string::npos) asList = false;
+        }
+        report(already == 3 ? "2b Terragenesis with 3 sleepers out" : already == 4 ? "2c Terragenesis with 4 sleepers out" : "2d Terragenesis with all 5 out",
+               r.setUp && r.acted && !seen.empty() && asList &&
+                   (already < 5 ? placeFirst && onBoard == already + 1 : !placeFirst && onBoard == 5),
+               "\"" + prompt + "\": " + opts + " -> " + std::to_string(onBoard) + " on the board" + (asList ? ", shown as a list" : ", shown ON THE MAP"));
+        if (!seen.empty() && std::getenv("TI4_TITANSSHOT")) {
+            MapView map;
+            map.setViewport(Rect{0, 22, 420, 430});
+            map.setCursor(atAsk, S);
+            std::unique_ptr<DecisionUI> ui = makeDecisionUI(atAsk, dAsk, map);
+            Canvas cv(640, 480, testScale());
+            drawSpaceBackground(cv, false);
+            map.draw(cv, atAsk, 0);
+            ui->draw(cv, 0);
+            drawHintBar(cv, ui->hints());
+            savePpm(cv, std::string(std::getenv("TI4_TITANSSHOT")) + "/terragenesis_" + std::to_string(already) + ".ppm");
+        }
     }
     // ---- 3 / 4 / 5. Awaken: after you activate a system with your sleeper tokens, replace each with 1 PDS (3); Hecatoncheires:
     // 1 mech and 1 infantry instead (4); Coalescence: on another player's planet with their ground forces they must fight (5)
@@ -50564,6 +50907,47 @@ int minorCheck(const std::string& outDir) {
             report("minor factions (rules 33)", seen[0] && seen[1] && seen[2] && seen[3] && seen[4] && broken == 0 && homeTwice == 0 && kelBad == 0,
                    counts + " in " + std::to_string(games) + " games" + why + (homeTwice ? ", a home tile twice" : "") + (kelBad ? ", a wrong Keleres home" : ""));
     }
+    // (0.89.91, fixes 48 - a tester: "some blue reverie home planets were there ... minor faction should only use factions ... of the
+    // modules that have been selected") Blue Reverie homes as minor factions: only with Blue Reverie in the game (its pool); rules 47 drew them
+    for (int v : {47, 48}) {
+        for (bool br : {false, true}) {
+            if (v == 47 && br) continue;
+            int brMinors = 0, minorsAll = 0, outOfPool = 0;
+            for (uint32_t seed = 1; seed <= 40; ++seed) {
+                Engine e;
+                Setup s;
+                s.players = 6;
+                s.human = -1;
+                s.seed = 9100 + seed;
+                s.draft = 0;
+                s.fixes = v;
+                s.modules = kModThundersEdge | kModCodex | (br ? kModBlueReverie : 0);
+                if (br) s.brMask = 1u;  // (one Blue Reverie faction unlocked: only it may come)
+                s.events = 1u << kEvMinor;
+                s.factions = {findFaction("letnev"), findFaction("hacan"), findFaction("sol"), findFaction("jolnar"), findFaction("sardakk"),
+                              findFaction("l1z1x")};
+                e.start(s);
+                Rng rng(5);
+                for (int steps = 0; e.waiting() && e.game().phase != Phase::Strategy && steps < 3000; ++steps)
+                    if (!e.answer(aiAnswer(e.game(), e.decision(), rng))) break;
+                const Game& g = e.game();
+                std::vector<int> fs;
+                for (const PlanetState& ps : g.planets)
+                    if (ps.minor >= 0 && std::find(fs.begin(), fs.end(), int(ps.minor)) == fs.end()) fs.push_back(ps.minor);
+                for (int f : fs) {
+                    ++minorsAll;
+                    if (kFactions[f].source != Source::BlueReverie) continue;
+                    ++brMinors;
+                    if (!br || !brInPool(f, g.brLevel, g.brMask)) ++outOfPool;
+                }
+            }
+            const std::string what = std::to_string(brMinors) + " Blue Reverie of " + std::to_string(minorsAll) + " minor factions in 40 games" +
+                                     (outOfPool ? ", " + std::to_string(outOfPool) + " not in the game's modules" : "");
+            if (v == 47) report("Blue Reverie minor factions (rules 47, as it was)", brMinors > 0, what);
+            else if (!br) report("Blue Reverie minor factions, Blue Reverie not in the game (rules 48)", brMinors == 0, what);
+            else report("Blue Reverie minor factions, one unlocked (rules 48)", outOfPool == 0, what);
+        }
+    }
     std::printf("minor: %d checked, %d wrong\n", done, bad);
     return bad == 0 ? 1 : 0;
 }
@@ -57600,7 +57984,68 @@ int runUiTest(const std::string& outDir) {
     if (std::getenv("TI4_KEYBOARD_KEYS")) setKeyboardKeys(true);  // the Windows version's key names
     if (std::getenv("TI4_RETRO")) retro::setOn(true);              // test only: every screen in the Retrowave tileset
     if (std::getenv("TI4_VOIDFALL")) retro::setTileset(retro::kVoidfall);  // ... or in Voidfall (0.32.0)
+    if (const char* ts = std::getenv("TI4_ANYTILESET")) retro::setTileset(std::atoi(ts));  // (0.88.0) ... or any (3 Cosmic Hatred)
     if (const char* only = std::getenv("TI4_UITEST_ONLY")) {  // test only: just the deal screens
+        if (std::string(only) == "hatetitle") {  // (0.88.0) the Cosmic Hatred title scene at moments of its cycle
+            int n = 0;
+            const uint32_t step = std::getenv("TI4_HATE_EVERY") ? uint32_t(std::atoi(std::getenv("TI4_HATE_EVERY"))) : 0u;
+            std::vector<uint32_t> at = {5000, 15000, 30000, 33000, 35000, 37000, 39500, 41000, 41700, 42000, 43000};
+            if (step) {
+                at.clear();
+                for (uint32_t t = 0; t < 48000u; t += step) at.push_back(t);
+            }
+            const float sc = std::getenv("TI4_SCALE") ? float(std::atof(std::getenv("TI4_SCALE"))) : 1.f;
+            for (uint32_t t : at) {
+                Canvas c(640, 480, sc);
+                titlehate::drawAt(c, t, 1.f, 1.f);
+                char name[64];
+                std::snprintf(name, sizeof(name), "/hate_%05u.ppm", unsigned(t));
+                savePpm(c, outDir + name);
+                ++n;
+            }
+            Canvas c(640, 480, sc);
+            titlehate::drawAt(c, 5000, 0.3f, 0.6f);  // during the pan
+            savePpm(c, outDir + "/hate_pan.ppm");
+            if (std::getenv("TI4_HATE_REF")) {  // the Retrowave title beside it, for the grain
+                titlebg::prepare();
+                titlebg::finish();
+                Canvas r(640, 480, sc);
+                titlebg::draw(r, 5000, 1.f, 1.f);
+                savePpm(r, outDir + "/retro_title_ref.ppm");
+            }
+            return n > 0 ? 0 : 1;
+        }
+        if (std::string(only) == "synthtitle") {  // (0.88.0) the Artificial title scene (the owner's race into the sunset) at moments of its loop
+            int n = 0;
+            const uint32_t step = std::getenv("TI4_SYNTH_EVERY") ? uint32_t(std::atoi(std::getenv("TI4_SYNTH_EVERY"))) : 0u;
+            std::vector<uint32_t> at = {1000, 4000, 8000, 11000, 15000, 19000, 23000, 27000, 31000, 34500};
+            if (step) {
+                at.clear();
+                for (uint32_t t = 0; t < 36000u; t += step) at.push_back(t);
+            }
+            const float sc = std::getenv("TI4_SCALE") ? float(std::atof(std::getenv("TI4_SCALE"))) : 1.f;
+            const int sw = std::getenv("TI4_SCREENW") ? std::atoi(std::getenv("TI4_SCREENW")) : 640;
+            for (uint32_t t : at) {
+                Canvas c(sw, 480, sc);
+                if (sw != 640) c.setView((sw - 640) / 2, 640);
+                const uint32_t t0 = monotonicMs();
+                titlesynth::drawAt(c, t, 1.f, 1.f);
+                if (std::getenv("TI4_SYNTH_BENCH")) std::printf("synthtitle %u: %u ms\n", unsigned(t), unsigned(monotonicMs() - t0));
+                char name[64];
+                std::snprintf(name, sizeof(name), "/synth_%05u.ppm", unsigned(t));
+                savePpm(c, outDir + name);
+                ++n;
+            }
+            for (float p : {0.f, 0.35f, 0.7f, 0.85f}) {  // during the pan (0.85: the sky still fading in - no box round the planet)
+                Canvas c(sw, 480, sc);
+                if (sw != 640) c.setView((sw - 640) / 2, 640);
+                titlesynth::drawAt(c, 3000, p, p < 0.1f ? 0.5f : p > 0.8f ? 0.45f : 1.f);
+                char name[64];
+                std::snprintf(name, sizeof(name), "/synth_pan%02d.ppm", int(p * 100.f));
+                savePpm(c, outDir + name);
+            }
+            return n > 0 ? 0 : 1;
+        }
         if (std::string(only) == "watch") return watchScreens(outDir) >= 14 ? 0 : 1;
         if (std::string(only) == "think") return thinkScreens(outDir) > 0 ? 0 : 1;  // 0.74.0
         if (std::string(only) == "editors") return decisionScreens(outDir) > 0 ? 0 : 1;  // 0.58.4
@@ -57701,6 +58146,7 @@ int runUiTest(const std::string& outDir) {
         if (std::string(only) == "xxcha") return xxchaCheck(outDir) > 0 ? 0 : 1;            // Xxcha review
         if (std::string(only) == "naaz") return naazCheck(outDir) > 0 ? 0 : 1;              // Naaz-Rokha review
         if (std::string(only) == "titans") return titansCheck(outDir) > 0 ? 0 : 1;          // Titans of Ul review
+        if (std::string(only) == "trailer") return trailerRender(outDir) > 0 ? 0 : 1;  // (0.89.90: the trailer, sim/trailer.cpp)
         if (std::string(only) == "naalu") return naaluCheck(outDir) > 0 ? 0 : 1;            // Naalu review
         if (std::string(only) == "saar") return saarCheck(outDir) > 0 ? 0 : 1;              // Saar review
         if (std::string(only) == "jolnar") return jolnarCheck(outDir) > 0 ? 0 : 1;          // Jol-Nar review
@@ -57839,7 +58285,15 @@ int runUiTest(const std::string& outDir) {
             if (def < 0) return 1;
             // (0.34.0) TI4_TILESET=0/1/2 picks the tileset (default Retrowave)
             retro::setTileset(std::getenv("TI4_TILESET") ? std::atoi(std::getenv("TI4_TILESET")) : retro::kRetrowave);
-            for (uint32_t now : {1000u, 2600u, 4200u}) {
+            std::vector<uint32_t> times = {1000u, 2600u, 4200u};
+            if (const char* ts = std::getenv("TI4_TILE_TIMES")) {  // (0.88.1) "from,to,step" in ms - e.g. to catch Cosmic Hatred's eyes opening
+                unsigned a = 0, b = 0, st = 0;
+                if (std::sscanf(ts, "%u,%u,%u", &a, &b, &st) == 3 && st > 0) {
+                    times.clear();
+                    for (unsigned t = a; t < b; t += st) times.push_back(t);
+                }
+            }
+            for (uint32_t now : times) {
                 for (int f = 0; f < 12; ++f) {  // (Voidfall builds a few tiles a frame)
                     Canvas c(640, 480, testScale());
                     c.clear(rgb(6, 8, 16));
@@ -57856,16 +58310,26 @@ int runUiTest(const std::string& outDir) {
         if (std::string(only) == "leaguedrafts") return leagueDraftScreens(outDir) > 0 ? 0 : 1;  // (0.80.0, sim/league_drafts.cpp)
         if (std::string(only) == "leaguerun") return leagueRunTest(outDir) > 0 ? 0 : 1;          // (0.80.0, sim/league_test.cpp)
         if (std::string(only) == "issues") return issueTests(outDir) > 0 ? 0 : 1;                // (0.80.1, sim/issue_tests.cpp)
+        if (std::string(only) == "sheetdrafts") return sheetDraftScreens(outDir) > 0 ? 0 : 1;   // (the faction sheet redesign drafts)
+        if (std::string(only) == "fogmock") return fogMockScreens(outDir) > 0 ? 0 : 1;          // (the fog of war mock-up)
+        if (std::string(only) == "fog") return fogCheck(outDir) == 0 ? 0 : 1;                   // (0.89.88: fog of war)
         if (std::string(only) == "absol") return absolTests(outDir) > 0 ? 0 : 1;                  // (0.81.0, sim/absol_test.cpp)
         if (std::string(only) == "montests") return monumentTests(outDir) > 0 ? 0 : 1;            // (0.82.0, sim/monument_test.cpp)
         if (std::string(only) == "absolscreens") return absolScreens(outDir) > 0 ? 0 : 1;         // (0.81.0)
         if (std::string(only) == "unlockdrafts") return unlockDraftScreens(outDir) > 0 ? 0 : 1;  // (0.81.0 drafts)
+        if (std::string(only) == "secretdrawn") return secretDrawnScreen(outDir) > 0 ? 0 : 1;  // (0.89.x: Imperial's secret shown)
+        if (std::string(only) == "tfcards") return tfCardDrafts(outDir) > 0 ? 0 : 1;  // (Twilight's Fall card drafts)
+        if (std::string(only) == "artcards") return artCardCheck(outDir) > 0 ? 0 : 1;  // (0.89.93) Mobius's cards
+        if (std::string(only) == "tfdebug") return tfDebugCheck(outDir) > 0 ? 0 : 1;  // (0.89.88) the Twilight's Fall debug pass
+        if (std::string(only) == "tfmon") return tfMonCheck(outDir) > 0 ? 0 : 1;      // (0.89.88) Monuments+ in Twilight's Fall
+        if (std::string(only) == "tfmonscreens") return tfMonumentScreens(outDir) > 0 ? 0 : 1;  // (0.89.88) ... its screens
         if (std::string(only) == "monumentdrafts") return monumentDrafts(outDir) > 0 ? 0 : 1;  // (Monuments+ drafts, the 0.82.0 plan)
         if (std::string(only) == "monuments") return monumentScreens(outDir) >= 4 && monumentAbilityScreen(outDir) && monumentNewScreens(outDir) >= 4 ? 0 : 1;  // (0.82.0 Monuments+)
         if (std::string(only) == "monnew") return monumentNewScreens(outDir) >= 5 && monumentCardScreens(outDir) >= 8 ? 0 : 1;  // (0.82.0: Nefishh, Freeport, KVD-14, menu; the cards)
         if (std::string(only) == "monte") return monumentTEScreens(outDir) >= 9 ? 0 : 1;  // (0.82.1: Thunder's Edge's monuments)
         if (std::string(only) == "monds") return monumentDSScreens(outDir) >= 6 ? 0 : 1;  // (0.82.3: Discordant Stars' monuments)
         if (std::string(only) == "qanojvote") return qanojVoteScreen(outDir) ? 0 : 1;
+        if (std::string(only) == "tfsheet") return tfSheetScreens(outDir) > 0 ? 0 : 1;  // (0.89.0) the Twilight's Fall sheet
         if (std::string(only) == "brsheet") return brSheetScreens(outDir) > 0 ? 0 : 1;  // (0.83.0: the Atokera's sheet and cards)  // (0.82.5: Elder Qanoj on the vote screen)
         if (std::string(only) == "colours") return colourSamples(outDir) > 0 ? 0 : 1;
         if (std::string(only) == "colourgame") return colourGameScreens(outDir) > 0 ? 0 : 1;

@@ -58,7 +58,7 @@ bool Rules::galvanize(int p, int sys, int planet, const std::string& why, int ch
     auto fits = [&](int t, int loc) {
         const UnitType u = UnitType(t);
         if (kind == 1)  // (took part: the ships of a space combat, the ground forces of a ground combat - Hel-Titans too)
-            return loc == 0 ? isShip(u) : isGroundForce(u) || (u == UnitType::PDS && fac(p, "titans"));
+            return loc == 0 ? isShip(u) : isGroundForce(u) || (u == UnitType::PDS && helTitans(G, p));
         if (kind == 2) return u != UnitType::SpaceDock;  // (Dame Briar: a PDS is a unit too - LRR 85, 96.1)
         return !isStructure(u);
     };
@@ -251,6 +251,10 @@ void Rules::dameBriar(int victim, int sys) {
 // of q's there. Returns the hits left.
 int Rules::proximaCancel(int q, int sys, int planet, int hits) {
     if (q < 0 || q >= G.numPlayers || hits <= 0 || planet < 0 || !owns(q, "proxima")) return hits;
+    if (tfOn()) {  // (0.89.0) the card: "Cancel 1 hit produced by each BOMBARDMENT roll against your units."
+        say(q, "1 bombardment hit cancelled (Proxima Targeting VI).", sys);
+        return hits - 1;
+    }
     int galv = 0;
     for (int t = 0; t < kUnitTypes; ++t) galv += G.planets[size_t(planet)].units[size_t(q)].galv[t];
     const int cancel = std::min(galv, hits);
@@ -284,15 +288,16 @@ void Rules::proximaTargeting(int att, int def, int planet) {
         }
         // (0.46.1 - owner, RULES-CHECK Q2: say plainly that these dice aren't a unit's roll)
         if (!fyes(p, Ab::Proxima, "Proxima Targeting VI: bombard both sides' ground forces on " + planetName(planet) + "?",
-                  G.fixes >= 15 ? "3 dice at 8 against them, then 3 dice at 8 against your own. The technology rolls these dice, "
-                                  "not a unit: X-89 Bacterial Weapon doesn't double their hits and Plasma Scoring adds no die."
-                                : "3 dice at 8 against them, then 3 dice at 8 against your own."))
+                  tfOn()          ? "BOMBARDMENT 7 (x3) against them, then BOMBARDMENT 7 (x3) against your own."  // (0.89.88: the card)
+                  : G.fixes >= 15 ? "3 dice at 8 against them, then 3 dice at 8 against your own. The technology rolls these dice, "
+                                    "not a unit: X-89 Bacterial Weapon doesn't double their hits and Plasma Scoring adds no die."
+                                  : "3 dice at 8 against them, then 3 dice at 8 against your own."))
             continue;
         for (int side : {o, p}) {
             RollResult r;
             for (int i = 0; i < 3; ++i) {
                 r.dice.push_back(int8_t(E.rng().d10()));
-                r.need.push_back(8);
+                r.need.push_back(int8_t(tfOn() ? 7 : 8));  // (0.89.0: the Twilight's Fall card - BOMBARDMENT 7)
                 r.unit.push_back(-1);
                 r.bonus9.push_back(0);
             }
@@ -665,7 +670,10 @@ bool Rules::factionAction6(int p, Ab ab) {
                 G.actionDeck.pop_back();
             }
             if (drawn.empty()) return false;
-            spendAgent(p, "ralnel");
+            if (!spendAgent(p, "ralnel")) {  // (0.89.1 Twilight's Fall: Shatter - the cards go back on top)
+                for (auto it = drawn.rbegin(); it != drawn.rend(); ++it) G.actionDeck.push_back(*it);
+                return true;
+            }
             E.revealed();
             for (int16_t c : drawn) pl.actionCards.push_back(c);
             std::vector<Option> cards;
@@ -783,9 +791,28 @@ void Rules::oceanCheck() {
 // planet with the Firmament's mech (Viper EX-23) may coexist instead of fighting. Returns true = no combat.
 bool Rules::coexistInstead(int invader, int q, int planet, int skipWho) {
     PlanetState& ps = G.planets[size_t(planet)];
+    if (coexistBarred(G, planet)) return false;  // (0.89.88) The Crown of Thorns: "Units cannot be placed into coexistence in this system."
+    // (0.89.1) Ambassador (Twilight's Fall carrier upgrade): "After you commit units, if units transported by Ambassadors are the only units
+    // committed to a planet, you may place those units into coexistence instead." - the invader's carriers here carried them (RULES-CHECK)
+    if (tfOn() && invader >= 0 && invader < G.numPlayers && invader == G.activePlayer && q >= 0 && q < G.numPlayers && invader != skipWho &&
+        !((ps.coexist >> invader) & 1) && tfHasUp(G, invader, tfu::Ambassador) &&
+        G.systems[size_t(ps.system)].space[size_t(invader)].count(UnitType::Carrier) > 0) {
+        const int prevFor = curFor_, prev = curValue_;
+        curFor_ = q;
+        curValue_ = kTfAskAmbassador;
+        const bool co = tfYes(invader, Ab::TfChoice, kTfAskAmbassador, "Ambassador: coexist with " + pn(q) + " on " + planetName(planet) + " instead of fighting?",
+                              "The units your Ambassadors carried are placed into coexistence: no ground combat, and no control of the planet.");
+        curFor_ = prevFor;
+        curValue_ = prev;
+        if (co) {
+            startCoexisting(invader, planet);
+            say(invader, pn(invader) + "'s units on " + planetName(planet) + " coexist with " + pn(q) + "'s (Ambassador).", ps.system);
+            return true;
+        }
+    }
     for (int who : {invader, q}) {
         if (who < 0 || who >= G.numPlayers || ((ps.coexist >> who) & 1) || who == skipWho) continue;
-        const bool team = fac(who, "deepwrought");
+        const bool team = tfab(who, "deepwrought", tfa::Pacifist);  // (0.89.0: Pacifist in Twilight's Fall)
         const bool viper = fac(who, "firmament") && mechAbilities(G) && ps.units[size_t(who)].count(UnitType::Mech) > 0;
         if (!team && !viper) continue;
         const int other = who == invader ? q : invader;
@@ -827,7 +854,7 @@ bool Rules::carrina(int researcher) {
 void Rules::carrinaInfantry(int d, int researcher) {
     std::vector<Option> opts;
     for (int x : controlledPlanets(G, researcher))
-        if (!isHomePlanet(G, x) && !isStation(G, x)) opts.push_back({x, planetName(x), ""});
+        if (!isHomePlanet(G, x) && !isStation(G, x) && !coexistBarred(G, x)) opts.push_back({x, planetName(x), ""});  // (0.89.88: Crown of Thorns)
     if (!opts.empty() && unitsAvailable(G, d, UnitType::Infantry) > 0) {
         opts.push_back({-1, "No infantry", ""});
         const int x = fpick(d, Ab::DeepwroughtAgent, "Doctor Carrina: put 1 infantry, coexisting, on which of " + pn(researcher) + "'s planets?", opts, "",
@@ -1605,7 +1632,7 @@ bool Rules::ahkRavin(int p) {
     if (who.empty()) return false;
     const int q = fpick(p, Ab::CrimsonAgent, "Ahk Ravin: which player may swap 2 of their ships?", who,
                         "They may also take fighters and ground forces along with the 2 ships.");
-    spendAgent(p, "crimson");
+    if (!spendAgent(p, "crimson")) return true;  // (Shatter)
     agentUsedFor(p, q);
     std::vector<Option> ships;  // id = system * 16 + type
     bool token = false;
@@ -1673,7 +1700,7 @@ bool Rules::factionAction8(int p, Ab ab) {
                     if (t != int(UnitType::Fighter) && G.systems[s].space[size_t(q)].n[t])
                         ships.push_back({int(s) * 16 + t, std::string(unitTypeName(UnitType(t))) + " in " + sysName(int(s)), ""});
             if (ships.size() < 2) return false;
-            spendAgent(p, "crimson");
+            if (!spendAgent(p, "crimson")) return true;  // (Shatter)
             const int a = fpick(q, Ab::CrimsonAgent, "Ahk Ravin: first ship to swap?", ships);
             std::vector<Option> rest;
             for (const Option& o : ships)

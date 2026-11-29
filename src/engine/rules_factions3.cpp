@@ -73,11 +73,12 @@ void Rules::spendStrategy(int p, int n) {
     }
     G.players[p].strategy = int8_t(G.players[p].strategy - n);
     if ((G.modules & kModDiscordant) && breakthroughsOn(G)) dsbtSpentStrategy(p);  // Galactic Movement (0.43.0)
-    // Magmus (Muaat commander): a trade good for each strategy token spent
+    // Magmus (Muaat commander): a trade good for each strategy token spent (0.89.0: Stellar Genesis' card - "You may gain 1")
     if (commanderUsable(G, p, "muaat")) {
         gainTG(p, n);
-        say(p, pn(p) + " gains " + std::to_string(n) + " trade good" + (n > 1 ? "s" : "") + " (Magmus).");
+        say(p, pn(p) + " gains " + std::to_string(n) + " trade good" + (n > 1 ? "s" : "") + (tfOn() ? " (Stellar Genesis)." : " (Magmus)."));
     }
+    if (tfOn()) afterDiplomacy(p);  // (0.89.0) Peace Accords: "After you spend a token from your strategy pool" (one planet)
 }
 
 // 0.52.0 (owner D117, fixes 16): the Ghemina's second flagship, the Lady, is a unit of its own (UnitType::Flagship2); their
@@ -118,6 +119,7 @@ void Rules::refreshUnits(int p) {
         apply(G.dsLendTech, axis >= 0 ? G.players[size_t(axis)].faction : pl.faction);
     }
     if (G.modules & kModDiscordant) dsbtUnits(p);  // the flip cards (0.43.0)
+    if (brOn()) uydaiUnits(p);                     // (0.88.0) Death Commandos (Prescient Warriors)
 }
 
 // ------------------------------------------------------------------ Creuss
@@ -226,8 +228,7 @@ void Rules::emissaryTaivra(int p, int sys) {
     const std::string ctx = "This tactical action, " + sysName(sys) + " is adjacent to every other system with a wormhole - for "
                             "everyone (movement, retreats, space cannon, neighbours).";
     if (canUseAgent(p, "ghost")) {
-        if (fyes(p, Ab::CreussAgent, "Exhaust Emissary Taivra?", ctx)) {
-            spendAgent(p, "ghost");
+        if (fyes(p, Ab::CreussAgent, "Exhaust Emissary Taivra?", ctx) && spendAgent(p, "ghost")) {  // (Shatter)
             G.fx.taivra = true;
             say(p, sysName(sys) + " opens onto every wormhole (Emissary Taivra).", sys);
         }
@@ -247,7 +248,7 @@ void Rules::emissaryTaivra(int p, int sys) {
         curFor_ = -1;
         if (c == 3) taivraQuiet_[o] = int16_t(G.round);
         if (c != 1) continue;
-        spendAgent(o, "ghost");
+        if (!spendAgent(o, "ghost")) break;  // (Shatter)
         agentDone(o, p);
         G.fx.taivra = true;
         say(o, sysName(sys) + " opens onto every wormhole (" + pn(o) + "'s Emissary Taivra).", sys);
@@ -278,8 +279,7 @@ void Rules::afterActivation3(int p, int sys) {
         emissaryTaivra(p, sys);
     } else if (canUseAgent(p, "ghost") && (wormholesOf(G, sys) & (kAlpha | kBeta | kGamma)) &&
         fyes(p, Ab::CreussAgent, "Exhaust Emissary Taivra?",
-             "This tactical action, " + sysName(sys) + " is adjacent to every other system with a wormhole.")) {
-        spendAgent(p, "ghost");
+             "This tactical action, " + sysName(sys) + " is adjacent to every other system with a wormhole.") && spendAgent(p, "ghost")) {
         G.fx.taivra = true;
         say(p, sysName(sys) + " opens onto every wormhole (Emissary Taivra).", sys);
     }
@@ -303,8 +303,8 @@ void Rules::afterActivation3(int p, int sys) {
         // 0.43.0 (owner: not offered at Mecatol Rex): a person is asked whenever a ship of theirs would get faster
         // (fixes 2) - the check "some ship reaches only with it" stays for the bots
         if ((helps || (G.fixes >= 2 && G.players[p].human && faster)) && fyes(p, Ab::SaarAgent, "Exhaust Captain Mendosa?",
-                          "1 of your ships gets move " + std::to_string(top) + " (the fastest ship on the board) this movement.")) {
-            spendAgent(p, "saar");
+                          "1 of your ships gets move " + std::to_string(top) + " (the fastest ship on the board) this movement.") &&
+            spendAgent(p, "saar")) {  // (Shatter)
             G.fx.mendosa = true;
             say(p, pn(p) + " calls on Captain Mendosa: one ship moves " + std::to_string(top) + ".", sys);
         }
@@ -332,8 +332,8 @@ void Rules::afterActivation3(int p, int sys) {
         G.fx.aetherstream = true;
         say(p, pn(p) + " rides the Aetherstream (+1 move).", sys);
     }
-    // Aetherpassage (Empyrean): let the active player move through systems with Empyrean ships
-    int e = playerOfFaction(G, "empyrean");
+    // Aetherpassage (Empyrean): let the active player move through systems with Empyrean ships (0.89.0: Voidborn's card)
+    int e = tfOn() ? tfOwnerOf(tfa::Voidborn) : playerOfFaction(G, "empyrean");
     if (e >= 0 && e != p && !G.players[e].eliminated) {
         bool matters = false;
         const bool gd = owns(p, "gd");
@@ -439,8 +439,8 @@ void Rules::afterMove3(int p, int sys, int wormholeCarriers, bool warSunMoved) {
     if (G.fixes >= 26) {
         acamar(p, sys);
     } else if (s.planets.empty() && hasShips(G, p, sys) && canUseAgent(p, "empyrean") && reinforcementTokens(p) > 0 &&
-        fyes(p, Ab::EmpyreanAgent, "Exhaust Acamar to gain 1 command token?", "Your ships moved into a system without planets.")) {
-        spendAgent(p, "empyrean");
+        fyes(p, Ab::EmpyreanAgent, "Exhaust Acamar to gain 1 command token?", "Your ships moved into a system without planets.") &&
+        spendAgent(p, "empyrean")) {
         say(p, pn(p) + " gains a command token (Acamar).", sys);
         gainTokens(p, 1, false, "Acamar");
     }
@@ -472,8 +472,8 @@ void Rules::afterMove3(int p, int sys, int wormholeCarriers, bool warSunMoved) {
 void Rules::acamar(int p, int sys) {
     if (!planetless(G, sys) || !hasShips(G, p, sys) || reinforcementTokens(p) <= 0) return;
     if (canUseAgent(p, "empyrean")) {
-        if (fyes(p, Ab::EmpyreanAgent, "Exhaust Acamar to gain 1 command token?", "Your ships moved into a system without planets.")) {
-            spendAgent(p, "empyrean");
+        if (fyes(p, Ab::EmpyreanAgent, "Exhaust Acamar to gain 1 command token?", "Your ships moved into a system without planets.") &&
+            spendAgent(p, "empyrean")) {  // (Shatter)
             say(p, pn(p) + " gains a command token (Acamar).", sys);
             gainTokens(p, 1, false, "Acamar");
         }
@@ -492,7 +492,7 @@ void Rules::acamar(int p, int sys) {
         curFor_ = -1;
         if (c == 3) acamarQuiet_[o] = int16_t(G.round);
         if (c != 1) continue;
-        spendAgent(o, "empyrean");
+        if (!spendAgent(o, "empyrean")) break;  // (Shatter)
         agentDone(o, p);
         say(p, pn(p) + " gains a command token (" + pn(o) + "'s Acamar).", sys);
         gainTokens(p, 1, false, "Acamar");
@@ -531,6 +531,14 @@ void Rules::gainedControl3(int planet, int p, int old) {
     (void)old;
     const int sys = G.planets[planet].system;
     if (p == G.activePlayer && G.activeSystem >= 0) G.fx.gained.push_back(int16_t(planet));
+    if (tfOn()) {  // (0.89.0) Twilight's Fall: the Scavenge card ("After you gain control of a planet: Gain 1 trade good.")
+        if (tfAbility(G, p, tfa::Scavenge)) {
+            gainTG(p, 1);
+            say(p, pn(p) + " gains 1 trade good (Scavenge).");
+        }
+        tfGainedControl(planet, p, old);
+        return;
+    }
     if (!fac(p, "saar")) return;
     // Scavenge
     gainTG(p, 1);
@@ -546,6 +554,21 @@ void Rules::gainedControl3(int planet, int p, int old) {
 }
 
 void Rules::endOfTactical3(int p, int sys) {
+    if (tfOn()) {  // (0.89.0) Reclamation's card: "an action during which you gained control of a legendary planet" - that planet
+        if (!tfAbility(G, p, tfa::Reclamation)) return;
+        for (int16_t x : std::vector<int16_t>(G.fx.gained)) {
+            if (G.planets[x].owner != p || !isLegendaryPlanet(G, x)) continue;
+            if ((unitsForPlacement(G, p, UnitType::PDS) > 0 || unitsForPlacement(G, p, UnitType::SpaceDock) > 0) &&
+                tfYes(p, Ab::Reclamation, tfa::Reclamation, "Reclamation: put a PDS and a space dock on " + planetName(x) + "?",
+                      kTfAbilities[tfa::Reclamation].text)) {
+                if (unitsForPlacement(G, p, UnitType::PDS) > 0 && G.planets[x].units[p].count(UnitType::PDS) < 2) addUnits(p, UnitType::PDS, 1, sys, x);
+                if (unitsForPlacement(G, p, UnitType::SpaceDock) > 0 && G.planets[x].units[p].count(UnitType::SpaceDock) == 0)
+                    addUnits(p, UnitType::SpaceDock, 1, sys, x);
+                say(p, pn(p) + " places a PDS and a space dock on " + planetName(x) + " (Reclamation).", sys);
+            }
+        }
+        return;
+    }
     if (!fac(p, "winnu")) return;
     for (int16_t x : std::vector<int16_t>(G.fx.gained)) {
         if (G.planets[x].owner != p) continue;
@@ -904,6 +927,10 @@ int Rules::productionDiscount3(int p, int sys) {
     // (fixes 26, the Winnu review - the owner's Harrugh ruling: "When 1 or more of ... units use PRODUCTION" - not for
     // productions by other abilities, as Sarween Tools / AI Development Algorithm since 0.44.5)
     if (G.fixes >= 26 && notProductionAbility_) return 0;
+    if (tfManifest_ > 0) {  // (0.89.0) Manifest (Twilight's Fall): 3 less in all
+        discount += tfManifest_;
+        say(p, pn(p) + "'s units cost 3 less (Manifest).", sys);
+    }
     // Berekar Berekon (Winnu agent)
     const int w = agentUser(p, "winnu");  // or a player who promised its agent in a deal
     if (w >= 0) {
@@ -911,8 +938,7 @@ int Rules::productionDiscount3(int p, int sys) {
         bool use = fyes(w, Ab::WinnuAgent, w == p ? std::string("Exhaust Berekar Berekon: the units you produce now cost 2 less?")
                                                   : "Exhaust Berekar Berekon for " + pn(p) + ": their production costs 2 less?", "");
         curFor_ = -1;
-        if (use) {
-            spendAgent(w, "winnu");
+        if (use && spendAgent(w, "winnu")) {  // (Shatter)
             discount += 2;
             say(p, pn(p) + "'s production costs 2 less (Berekar Berekon).", sys);
             agentDone(w, p);
@@ -973,8 +999,8 @@ void Rules::mendosa27(int p, int sys) {
     const std::string text = leaderText(findLeader("saaragent"));
     if (canUseAgent(p, "saar")) {
         if ((helps || G.players[size_t(p)].human) && fyes(p, Ab::SaarAgent, "Exhaust Captain Mendosa?",
-                                                          "1 of your ships gets move " + std::to_string(top) + " (the fastest ship on the board) this movement.")) {
-            spendAgent(p, "saar");
+                                                          "1 of your ships gets move " + std::to_string(top) + " (the fastest ship on the board) this movement.") &&
+            spendAgent(p, "saar")) {  // (Shatter)
             G.fx.mendosa = true;
             say(p, pn(p) + " calls on Captain Mendosa: one ship moves " + std::to_string(top) + ".", sys);
         }
@@ -998,7 +1024,7 @@ void Rules::mendosa27(int p, int sys) {
         break;
     }
     if (user < 0) return;
-    spendAgent(user, "saar");
+    if (!spendAgent(user, "saar")) return;  // (Shatter)
     agentDone(user, p);
     G.fx.mendosa = true;
     say(p, pn(user) + " calls on Captain Mendosa for " + pn(p) + ": one ship moves " + std::to_string(top) + ".", sys);
@@ -1246,7 +1272,7 @@ bool Rules::nekroMalleon(int p) {
     const int q = fpick(p, Ab::NekroAgent, "Nekro Malleon: choose a player", who,
                         "They may discard 1 action card or spend 1 command token from their command sheet to gain 2 trade goods.");
     if (q < 0) return false;
-    spendAgent(p, "nekro");
+    if (!spendAgent(p, "nekro")) return true;  // (Shatter)
     if (q != p) say(p, pn(p) + " exhausts Nekro Malleon: " + pn(q) + " is chosen.");
     agentUsedFor(p, q);
     Player& o = G.players[size_t(q)];
@@ -1340,9 +1366,11 @@ std::vector<Option> Rules::factionActionOptions3(int p) {
     // status phase, no action)
     if (techReady(p, "wg") && !(G.fixes >= 13 && !codexOn(G)))
         add(Ab::WormholeGenerator, "Wormhole Generator", "Place or move a Creuss wormhole token.");
-    if (fac(p, "muaat") && pl.strategy > 0 && unitsOnBoard(G, p, UnitType::WarSun) > 0 &&
+    if (tfab(p, "muaat", tfa::StarForge) && pl.strategy > 0 && (tfOn() || unitsOnBoard(G, p, UnitType::WarSun) > 0) &&
         (unitsAvailable(G, p, UnitType::Fighter) > 0 || unitsAvailable(G, p, UnitType::Destroyer) > 0))
-        add(Ab::StarForge, "Star Forge", "Spend 1 strategy token: 2 fighters or 1 destroyer where you have a war sun.");
+        add(Ab::StarForge, "Star Forge",
+            tfOn() ? "Spend 1 strategy token: 2 fighters or 1 destroyer in a system with your ships."  // (0.89.88: the card's words)
+                   : "Spend 1 strategy token: 2 fighters or 1 destroyer where you have a war sun.");
     if ((fac(p, "muaat") || (G.fixes >= 13 && flagshipAbility(G, p, "muaat"))) && pl.strategy > 0 && unitsOnBoard(G, p, UnitType::Flagship) > 0 &&
         unitsForPlacement(G, p, UnitType::Cruiser) > 0)  // (0.44.9: a Valefar Z copy too)
         add(Ab::Inferno, "The Inferno", "Spend 1 strategy token: 1 cruiser in your flagship's system.");
@@ -1446,7 +1474,7 @@ bool Rules::factionAction3(int p, Ab ab) {
         case Ab::StarForge: {
             std::vector<Option> where;
             for (size_t s = 0; s < G.systems.size(); ++s)
-                if (G.systems[s].space[p].count(UnitType::WarSun)) where.push_back({int(s), sysName(int(s)), ""});
+                if (tfOn() ? hasShips(G, p, int(s)) : G.systems[s].space[p].count(UnitType::WarSun) > 0) where.push_back({int(s), sysName(int(s)), ""});
             where.push_back({-1, "Cancel", ""});
             int s = where.size() == 2 ? where[0].id : fpick(p, Ab::StarForge, "Star Forge: in which system?", where, "", true);
             if (s < 0) return false;
@@ -1504,10 +1532,10 @@ bool Rules::factionAction3(int p, Ab ab) {
                 where.push_back({-1, "Cancel", ""});
                 s = fpick(p, Ab::MuaatAgent, "Umbat: produce in which system?", where, "Up to 2 units that cost 4 or less.", true);
                 if (s < 0) return false;
-                spendAgent(p, "muaat");
+                if (!spendAgent(p, "muaat")) return true;  // (Shatter)
                 say(p, pn(p) + " calls on Umbat.", s);
             } else {
-                spendAgent(p, "muaat");
+                if (!spendAgent(p, "muaat")) return true;  // (Shatter)
                 agentUsedFor(p, q);
                 say(p, pn(p) + " calls on Umbat for " + pn(q) + ".");
                 where.push_back({-1, "Produce nothing", ""});
@@ -1720,7 +1748,7 @@ bool Rules::factionAction3(int p, Ab ab) {
             opts.push_back({-1, "Cancel", ""});
             int c = fpick(p, Ab::NekroAgent, "Nekro Malleon: what do you give up for 2 trade goods?", opts);
             if (c < 0) return false;
-            spendAgent(p, "nekro");
+            if (!spendAgent(p, "nekro")) return true;  // (Shatter)
             if (c == 1000) pl.tactic = int8_t(pl.tactic - 1);
             else if (c == 1001) pl.fleet = int8_t(pl.fleet - 1);
             else if (c == 1002) spendStrategy(p, 1);

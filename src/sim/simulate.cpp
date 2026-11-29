@@ -304,6 +304,9 @@ int runSimulation(int games, int players, uint32_t seed, bool verbose) {
     double galHomes = 0, galNearValue = 0, galNearAnom = 0, galSpread = 0, galLeg = 0, galLegNear = 0, galGames = 0;  // galaxy
     double carriersAt[12] = {}, gfAt[12] = {}, actsIn[12] = {};
     int winsBySeat[8] = {};
+    int kingSeats[8] = {}, kingWins[8] = {}, kingVp[8] = {};  // (0.89.1) Twilight's Fall: per Mahact king
+    int kingCommTg[8] = {}, kingPlanets[8] = {}, kingRounds[8] = {};
+    if (const char* c = std::getenv("TI4_SIMTFCOMM")) { extern int g_tfCommodityTest; g_tfCommodityTest = std::atoi(c); }
     int roundPlayers[12] = {}, roundPub[12] = {}, roundSec[12] = {}, roundWinSeen[12] = {}, roundWinPub[12] = {}, roundWinSec[12] = {};  // VP of the leader / average player at the start of each round
     int roundsSeen[12] = {};
     std::map<std::string, std::pair<int, int>> objStats;  // TI4_OBJSTATS=1: objective -> (games revealed / held, times scored)
@@ -335,6 +338,7 @@ int runSimulation(int games, int players, uint32_t seed, bool verbose) {
         if (std::getenv("TI4_SIMUNBALANCED")) s.unbalanced = 1;  // (0.63.0, test only) "Fair slices" unticked
         if (std::getenv("TI4_SIMLAYOUT")) s.layout = std::atoi(std::getenv("TI4_SIMLAYOUT"));  // 0.58.0: 1 = no hyperlanes
         if (const char* m = std::getenv("TI4_SIMMODULES")) s.modules = std::atoi(m);  // 0.33.0: e.g. 3 = Codex + Uncharted
+        if (const char* t = std::getenv("TI4_SIMTF")) s.tf = std::atoi(t);  // (0.89.1, test only) Twilight's Fall options: 1 = Veiled Heart
         if (const char* x = std::getenv("TI4_SIMEXTRAS")) s.extras = uint8_t(std::atoi(x));  // 0.55.0: e.g. 127 = Mecatol Rex Calm
         // 0.36.0: galactic events - a bit mask, or "rot" for 2 different playable events each game
         if (const char* ev = std::getenv("TI4_SIMEVENTS")) {
@@ -392,7 +396,7 @@ int runSimulation(int games, int players, uint32_t seed, bool verbose) {
         // as if traded, so the notes' effects come up. Skipped for the games that check undo / reload.
         // (0.43.0: TI4_SIMTECHS / TI4_SIMUNLOCK alone used to do nothing - only with one of the other three)
         bool testSetupDone = !((std::getenv("TI4_SIMNOTES") || std::getenv("TI4_SIMNEUTRAL") || std::getenv("TI4_SIMBT") ||
-                                std::getenv("TI4_SIMTECHS") || std::getenv("TI4_SIMUNLOCK")) && gi >= 8);
+                                std::getenv("TI4_SIMTECHS") || std::getenv("TI4_SIMUNLOCK") || std::getenv("TI4_SIMTFGIVE")) && gi >= 8);
         bool galaxyCounted = false;
         auto testSetup = [&]() {
             testSetupDone = true;
@@ -419,6 +423,33 @@ int runSimulation(int games, int players, uint32_t seed, bool verbose) {
                                     pl.unit[int(kUnits[u].type)] = int16_t(u);
                     }
                 }
+            // (0.89.88, test only) TI4_SIMTFGIVE="Name,Name,...": these Twilight's Fall genomes / paradigms / abilities, dealt round the
+            // table (out of the decks and everyone's hands) - so the rare ones come up in simulations
+            if (const char* tg = std::getenv("TI4_SIMTFGIVE"); tg && (gg.modules & kModTwilight)) {
+                std::string list = std::string(tg) + ",";
+                int seat = int(gi) % n;
+                for (size_t at = 0, c; (c = list.find(',', at)) != std::string::npos; at = c + 1) {
+                    const std::string nm = list.substr(at, c - at);
+                    for (int d = 0; d < 3; ++d) {
+                        const int cnt = d == 0 ? kTfGenomeCount : d == 1 ? kTfParadigmCount : kTfAbilityCount;
+                        for (int i = 0; i < cnt; ++i) {
+                            const char* x = d == 0 ? kTfGenomes[i].name : d == 1 ? kTfParadigms[i].name : kTfAbilities[i].name;
+                            if (nm != x) continue;
+                            std::vector<int16_t>& deck = d == 0 ? gg.tf.genDeck : d == 1 ? gg.tf.parDeck : gg.tf.abDeck;
+                            deck.erase(std::remove(deck.begin(), deck.end(), int16_t(i)), deck.end());
+                            for (Player& q : gg.players) {
+                                TfBits& own = d == 0 ? q.tf.gen : d == 1 ? q.tf.par : q.tf.ab;
+                                TfBits& hid = d == 0 ? q.tf.genHidden : d == 1 ? q.tf.parHidden : q.tf.abHidden;
+                                own.clr(i);
+                                hid.clr(i);
+                            }
+                            TfBits& own = d == 0 ? gg.players[size_t(seat)].tf.gen : d == 1 ? gg.players[size_t(seat)].tf.par : gg.players[size_t(seat)].tf.ab;
+                            own.set(i);
+                            seat = (seat + 1) % n;
+                        }
+                    }
+                }
+            }
             if (std::getenv("TI4_SIMSETUPDUMP"))  // test only: what each player starts with
                 for (int p = 0; p < n; ++p) {
                     const Player& pl = gg.players[p];
@@ -974,6 +1005,24 @@ int runSimulation(int games, int players, uint32_t seed, bool verbose) {
                     for (const char* lg : {"Imperial Arms Vault", "The Atrament", "Mirage Flight Academy", "Exterrix Headquarters"})
                         if (line.find(lg) != std::string::npos) ++stats[std::string("legend  ") + lg];
                 }
+                // (0.89.0) Twilight's Fall: each card's lines ("(Name)", "uses Name", "plays Name"); the splices' gains
+                if (g.modules & kModTwilight) {
+                    auto tfCount = [&](const char* kind, const char* name) {
+                        const std::string n = name;
+                        if (line.find("(" + n + ")") != std::string::npos || line.find("uses " + n) != std::string::npos ||
+                            line.find("plays " + n) != std::string::npos || line.find("resolves " + n) != std::string::npos ||
+                            line.find("resolves the edict " + n) != std::string::npos || line.find(n + " token on") != std::string::npos ||
+                            line.find("calls on " + n) != std::string::npos || line.find("purges " + n) != std::string::npos)  // (0.89.88: genomes, paradigms)
+                            ++stats[std::string(kind) + n];
+                    };
+                    for (int i = 0; i < kTfAbilityCount; ++i) tfCount("tf ability   ", kTfAbilities[i].name);
+                    for (int i = 0; i < kTfUpgradeCount; ++i) tfCount("tf upgrade   ", kTfUpgrades[i].name);
+                    for (int i = 0; i < kTfGenomeCount; ++i) tfCount("tf genome    ", kTfGenomes[i].name);
+                    for (int i = 0; i < kTfParadigmCount; ++i) tfCount("tf paradigm  ", kTfParadigms[i].name);
+                    for (int i = 0; i < kTfEdictCount; ++i) tfCount("tf edict     ", kTfEdicts[i].name);
+                    if (line.find("initiates") != std::string::npos && line.find("splice") != std::string::npos) ++stats["tf ~ splices"];
+                    if (line.find("instead of splicing") != std::string::npos || line.find("(faction technology)") != std::string::npos) ++stats["tf ~ faction techs"];
+                }
                 // (0.82.1) Monuments+: each monument raised, and each line its ability wrote (its name in it)
                 if (g.modules & kModMonuments)
                     for (int m = 0; m < kMonumentCount; ++m) {
@@ -1058,7 +1107,16 @@ int runSimulation(int games, int players, uint32_t seed, bool verbose) {
                                       "tomb tokens (Ancient Empire)", "captures 2 infantry (Ancient Empire)", "(Immortal)", "(Immortal: removed)",
                                       "(Dark Purpose)", "(Sacrotitan)", "(Immortal II)", "(Nokash)", "(Avhkan)", "to unlock Avhkan",
                                       "(Pharad'n the Immortal)", "(Death Binding)", "(Hidden Vaults)", "(Reality-Field Impactor)",
-                                      "(Mark of Pharad'n)", "raises their monument, Black Pyramid"})
+                                      "(Mark of Pharad'n)", "raises their monument, Black Pyramid",
+                                      // the Qhet Republic (0.87.0)
+                                      "(Data Recovery)", "(Black Ops)", "(Commando II)", "(Basilisk)", "(Zhroth Khuvad)", "(Ghaist Asmora)",
+                                      "Logistical Supremacy - War Unbound", "(Tvor Khage)", "(Alloy Shipments)", "(Duranium Outfitting)",
+                                      "unlocks their commander, Ghaist Asmora", "cannot be canceled",
+                                      // the Uydai Conclave (0.88.0)
+                                      "reveals their plan", "follows the path", "refuses the path", "(The Starlit Path)", "(Narrow Way)",
+                                      "(Harvest)", "(Garstil)", "(Reides Lupaat)", "Obsidian Gate", "(Navigation Relays)", "(Desert Sage)",
+                                      "(Messiah Protocols)", "(Eerie Predictions)", "(Death Commandos)", "unlocks their commander, Reides Lupaat",
+                                      "(Hidden Oasis)"})
                     if (line.find(k) != std::string::npos) ++stats[std::string("br      ") + k];
                 // Stage 5: faction abilities, leaders, notes
                 for (const char* k : {"unlocks their commander", "unlocks their hero", "exhausts their agent"}) {
@@ -1230,6 +1288,17 @@ int runSimulation(int games, int players, uint32_t seed, bool verbose) {
         // where the victory points came from
         ++vpGames;
         if (g.winner >= 0 && g.winner < 8) ++winsBySeat[g.winner];
+        if (tfOn(g))
+            for (int q = 0; q < g.numPlayers; ++q) {
+                const int k = tfKingOf(g, q);
+                if (k < 0 || k >= 8) continue;
+                ++kingSeats[k];
+                kingVp[k] += g.players[size_t(q)].vp;
+                kingCommTg[k] += g.players[size_t(q)].commTg;
+                kingPlanets[k] += int(controlledPlanets(g, q).size());
+                kingRounds[k] += g.round;
+                if (g.winner == q) ++kingWins[k];
+            }
         if (std::getenv("TI4_SIMRESULT"))  // (0.74.0, test only) one line per game: each seat's level, VP and the winner
             for (int q = 0; q < g.numPlayers; ++q)
                 std::printf("RESULT %u %d %d %d %d\n", s.seed, q, g.players[size_t(q)].aiLevel >= 0 ? int(g.players[size_t(q)].aiLevel) : int(g.aiLevel),
@@ -1332,6 +1401,18 @@ int runSimulation(int games, int players, uint32_t seed, bool verbose) {
         std::printf("wins by seat:");
         for (int q = 0; q < 8; ++q) std::printf(" s%d:%d", q, winsBySeat[q]);
         std::printf("\n");
+        if (kingSeats[0] + kingSeats[1] + kingSeats[2] + kingSeats[3] + kingSeats[4] + kingSeats[5] + kingSeats[6] + kingSeats[7] > 0) {
+            std::printf("Twilight's Fall kings (seats, win %%, avg VP):");
+            for (int k = 0; k < 8; ++k)
+                if (kingSeats[k])
+                    std::printf("  %s %d %.0f%% %.1f", kTfKings[k].key, kingSeats[k], 100.0 * kingWins[k] / kingSeats[k], double(kingVp[k]) / kingSeats[k]);
+            std::printf("\n");
+            std::printf("Twilight's Fall kings (trade goods from commodities / round, planets at the end):");
+            for (int k = 0; k < 8; ++k)
+                if (kingSeats[k])
+                    std::printf("  %s %.2f %.1f", kTfKings[k].key, double(kingCommTg[k]) / std::max(1, kingRounds[k]), double(kingPlanets[k]) / kingSeats[k]);
+            std::printf("\n");
+        }
         std::printf("scored in round (players public%%/secret%% | winner public%%/secret%%):");
         for (int r = 1; r < 10; ++r)
             if (roundPlayers[r])

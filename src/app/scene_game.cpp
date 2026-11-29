@@ -22,6 +22,7 @@
 #include "engine/deal.h"
 #include "engine/personality.h"
 #include "ui/deal_ui.h"
+#include "engine/tf.h"
 #include "ui/hits.h"
 #include "ui/play_area.h"
 #include "ui/decision_ui.h"
@@ -31,6 +32,7 @@
 #include "ui/speech.h"
 #include "ui/dice.h"
 #include "ui/icons.h"
+#include "ui/faction_table.h"
 #include "ui/info_screens.h"
 #include "ui/map_view.h"
 #include "ui/ground_battle.h"
@@ -43,6 +45,8 @@
 #include "ui/fracture_ripple.h"
 #include "ui/widgets.h"
 #include "ui/pcolors.h"
+#include "ui/tf_cards.h"
+#include "ui/art_card.h"
 
 using namespace ti;
 
@@ -124,7 +128,8 @@ public:
         ti::setThundersEdgeTexts(ti::teXxchaHero(session_->game()), ti::teNaalu(session_->game()));  // 0.57.1: TE's Xxekir Grom; Z'eu
         ti::setWormholeGeneratorOriginal(!ti::codexOn(session_->game()) && session_->game().fixes >= 13);
         ti::setMagmusReactorOriginal(ti::magmusOriginal(session_->game()));
-        ti::setStrategyTexts((session_->game().modules & ti::kModThundersEdge) != 0, (session_->game().modules & ti::kModMonuments) != 0);  // 0.43.3: TE's Construction / Warfare
+        ti::setStrategyTexts((session_->game().modules & ti::kModThundersEdge) != 0, (session_->game().modules & ti::kModMonuments) != 0,
+                             (session_->game().modules & ti::kModTwilight) != 0);  // 0.43.3: TE's Construction / Warfare
         ti::setMonumentsTexts((session_->game().modules & ti::kModMonuments) != 0);  // (0.82.0) Monuments to the Ages Omega (monoliths)
         intro_ = transition::pending;  // 0.28.0: the game-start transition continues here
         transition::pending = false;
@@ -482,7 +487,10 @@ public:
         return 0.f;
     }
     void drawGame(App& app, Canvas& c, uint32_t now) {
-        const Game& g = session_->game();
+        // (0.89.88) fog of war: the screens draw what the seat at the device knows - the other players' units and command
+        // tokens out of the systems it can't see, the units it last saw there put back; the map the same with them as ghosts
+        const fog::View* fv = session_->fogView();
+        const Game& g = fv ? fv->known() : session_->game();
         if (!wsPrepared_ && !g.warSunAge && !app.platform().headless()) {  // (the tests make it when they need it)
             warsun::prepare(c);
             wsPrepared_ = true;
@@ -501,7 +509,8 @@ public:
         layoutMap();
         drawSpaceBackground(c, false);
         if (const float cr = crimsonOf(now); cr > 0.f) ripple::crimson(c, cr, now - mapFx_.start);  // (0.73.8) behind the map
-        map_.setActiveSystem(g.activeSystem);
+        // (a system activated out of your sight isn't marked)
+        map_.setActiveSystem(fv && !fv->sees(g.activeSystem) && g.activePlayer != session_->human() ? -1 : g.activeSystem);
         map_.setViewer(session_->seat());
         {  // Caled's line (0.84.0): while the human picks a system to activate, or is asked to use a superweapon in a combat
             int from = -1, to = -1;
@@ -509,14 +518,17 @@ public:
             if (me >= 0 && session_->humanToAnswer() && !peek_ && swCardReady(g, me, kSwCaled)) {
                 const Decision& d = session_->engine().decision();
                 if (d.player == me && d.tag == Tag::Activate) from = superweaponSystem(g, kSwCaled);
-                if (d.player == me && d.tag == Tag::Faction && d.ability == int(Ab::BrSuperweapon) && g.activeSystem >= 0) {
+                if (d.player == me && d.tag == Tag::Faction && (d.ability == int(Ab::BrSuperweapon) || d.ability == int(Ab::BrCaledFire)) &&
+                    g.activeSystem >= 0) {
                     from = superweaponSystem(g, kSwCaled);
                     to = g.activeSystem;
                 }
             }
             map_.setCaled(from, to);
         }
-        map_.draw(c, g, now);
+        map_.setFog(fv);
+        map_.draw(c, fv ? fv->hidden() : g, now);
+        map_.setFog(nullptr);
         if (mapFx_.on(now) && now - mapFx_.start >= mapFx_.rippleAt) {  // (0.73.5) the map bends as the ripple goes out over it
             if (!mapFx_.tore) {  // (its sound comes with it: the Obsidian's after the screams)
                 mapFx_.tore = true;
@@ -543,12 +555,25 @@ public:
         bool agendaPanel = g.currentAgenda >= 0 || int32_t(now - agendaResultUntil_) < 0;  // (also Executive Order)
         // (0.73.5) while the Fracture's ripple runs, the side panel steps aside: the whole map, Styx too, is in sight
         const bool rippling = mapFx_.start && now - mapFx_.start < mapFx_.length() - 250 && !(combat_.open && !combat_.fireOnly);
+        // (0.89.92, the tester: "During splice the text overlay in the left is rendered over the card, move the card itself to the right
+        // so we can see them both side by side") a splice question: the card to the right of the question, the question narrower on a
+        // 4:3 screen to make room for it
+        const bool spliceSide = !rippling && !combat_.open && ui_ && !peek_ && tfSpliceQuestion(ui_->decision()) && !(agendaPanel && tab_ == 0) &&
+                                ui_->decision().tag != Tag::StrategyPick && leaderInPrompt(ui_->decision()) < 0;
+        decisionPanelWidth() = spliceSide ? spliceListW() : 410;
         if (!rippling) {
             TextHalo halo;  // the side panel is see-through: keep its text clear of the map under it
             if (combat_.open) drawCombatPanel(c, g, now);
             else if (agendaPanel && tab_ == 0 && !peek_) drawAgendaPanel(c, g);
             else if (ui_ && !peek_ && ui_->decision().tag == Tag::StrategyPick) drawStrategyPreview(c, g, ui_->highlightedValue());
             else if (ui_ && !peek_ && leaderInPrompt(ui_->decision()) >= 0) drawLeaderPreview(c, g, leaderInPrompt(ui_->decision()));
+            else if (ui_ && !peek_ && tfFactionChoice(ui_->decision())) {  // (0.89.1) the starting draft: the factions with their home tiles
+                drawTfFactionChoice(c, ui_->decision(), ui_->highlightedValue(), now, ui_->area());
+            }
+            else if (spliceSide) {  // (0.89.0) a splice: the card (0.89.92: beside the question, over the side panel)
+                const auto dc = tfPreviewCard(ui_->decision(), ui_->highlightedValue());
+                if (dc.first >= 0) drawTfCardPreview(c, dc.first, dc.second, now);
+            }
             else if (ui_ && !peek_ && ui_->decision().tag == Tag::MonumentAbility && ui_->decision().ability >= 0 &&
                      ui_->decision().ability < kMonumentCount)
                 drawMonumentPreview(c, ui_->decision().ability, now);  // (0.82.0) the monument card whose ability is asked about
@@ -627,7 +652,8 @@ public:
             drawWaitPrompt(c, g, now);
             return;
         }
-        const char* openWhat = map_.playPlayer() >= 0 ? "Cards in play" : map_.infoPlayer() >= 0 ? "Faction sheet" : "Open the tile";
+        const char* openWhat = map_.playPlayer() >= 0 ? "Cards in play" : map_.infoPlayer() >= 0 ? (factable::available() ? "Faction overview" : "Faction sheet")
+                                                                                                    : "Open the tile";
         if (peek_ && !ui_) hints = {{"D-PAD", "Look"}, {"A", openWhat}, {"L1/R1", "Zoom"}, {"R2", "Back"}};
         else if (peek_) hints = {{"D-PAD", "Look"}, {"A", openWhat}, {"L1/R1", "Zoom"}, {"R2", "Back to decision"}};
         else if (!ui_ && !holding && !combatHold && map_.infoPlayer() >= 0 && !hints.empty() && hints.back().first == "MENU")
@@ -653,6 +679,12 @@ public:
             drawWaypointButton(c);  // (0.56.0)
             drawEvents(c, g);  // (0.46.2: on top of everything on the map)
             if (pop_.on && pop_.min && !cutscene && !fullUi) drawPopStrip(c);  // (0.61.2: the folded window)
+        }
+        if (info_ && info_->wide()) {  // (0.88.2) the faction overview uses the whole width
+            info_->draw(c, now);
+            CentredView v(c);
+            drawWaitPrompt(c, g, now);
+            return;
         }
         CentredView v(c);  // (widescreen: the menus and screens over the map are laid out for 640, centred)
         if (overlay_ != Overlay::None) drawOverlay(app, c, g);
@@ -796,6 +828,12 @@ public:
             y += 13;
         }
         tileview::draw(c, g, s, Rect{20, kTopH + 46, 600, kHintY - kTopH - 50}, now);
+        if (const fog::View* fv = session_->fogView(); fv && !fv->sees(s)) {  // (0.89.88) out of sight (over the tile's corner)
+            const int seen = fv->lastSeen(s);
+            const std::string t = seen < 0 ? "Fog of war: not seen yet" : fv->remembers(s) ? "Fog of war: as seen in round " + std::to_string(seen)
+                                                                                              : "Fog of war: seen in round " + std::to_string(seen) + ", empty";
+            drawTextShadow(c, FONT_XS, 14, kTopH + 43, t, rgb(160, 190, 240));
+        }
         drawHintBar(c, {{"D-PAD", "Next tile"}, {"B", "Back to the map"}});
     }
 
@@ -857,6 +895,12 @@ private:
         map_.tick(g, now);
     }
 
+    // (0.88.2) a player's faction sheet: the faction overview on PC builds (owner: Windows and Steam Deck only), the old sheet on the Miyoo
+    static std::unique_ptr<InfoScreen> factionScreen(const Game& g, int viewer, int start) {
+        if (factable::available()) return factable::make(g, viewer, start);
+        return makeFactionSheet(g, viewer, start);
+    }
+
     // A in the map view: the tile under the cursor, large; on a faction's info tiles, its faction sheet.
     void openAtCursor(const Game& g) {
         if (const int q = map_.playPlayer(); q >= 0 && q < g.numPlayers && !playarea::of(g, q, session_->seat()).empty()) {
@@ -865,7 +909,7 @@ private:
         }
         const int p = map_.infoPlayer();
         if (p >= 0 && p < g.numPlayers) {
-            info_ = makeFactionSheet(g, session_->seat(), p);
+            info_ = factionScreen(g, session_->seat(), p);
             return;
         }
         if (map_.cursor() >= 0 && map_.cursor() < int(g.systems.size())) expanded_ = map_.cursor();
@@ -1121,8 +1165,11 @@ private:
                     cardBanner(12, e.count, e.player, kObjectives[e.count].name,
                                e.player == me ? std::string("You score it") : playerName(g, e.player) + " scores it", now, fx);
                 break;
-            case EventKind::CardDrawn:  // 0.29.0: your new action card, large (only the drawer's own)
-                if (session_->holding() && e.count >= 0) cardBanner(17, e.count, e.player, kActionCards[e.count].name, "New in your hand", now, fx);
+            case EventKind::CardDrawn:  // 0.29.0: your new action card, large (only the drawer's own); 0.89.x: a new secret objective too
+                if (session_->holding() && e.count >= 0) {
+                    if (e.card == 1) cardBanner(19, e.count, e.player, kObjectives[e.count].name, "New in your hand", now, fx);
+                    else cardBanner(17, e.count, e.player, kActionCards[e.count].name, "New in your hand", now, fx);
+                }
                 break;
             case EventKind::ObjectiveRevealed:  // 0.29.0: a new public objective, large
                 if (session_->holding() && e.count >= 0) cardBanner(18, e.count, -1, kObjectives[e.count].name, "Revealed", now, fx);
@@ -1348,6 +1395,18 @@ private:
                 break;
             case EventKind::Leader: {
                 static const char* kType[3] = {"agent", "commander", "hero"};
+                // (0.89.88) Twilight's Fall: the leader code is a genome's / paradigm's - its card, in its name
+                if (tfOn(g)) {
+                    const int gi = tfGenomeOfLeader(e.card), pi = tfParadigmOfLeader(e.card);
+                    if (gi >= 0 || pi >= 0) {
+                        const TfDeck d = gi >= 0 ? TfDeck::Genome : TfDeck::Paradigm;
+                        const int x = gi >= 0 ? gi : pi;
+                        std::string who = e.player == me ? std::string("Your ") : playerName(g, e.player) + "'s ";
+                        cardBanner(session_->holding() ? 33 : 32, int(d) * 1000 + x, e.player, tfCardName(d, x),
+                                   who + (gi >= 0 ? "genome is used" : "paradigm is used"), now, std::max<uint32_t>(fx, 1800));
+                        break;
+                    }
+                }
                 const LeaderDef& L = kLeaders[e.card];
                 std::string who = e.player == me ? std::string("Your ") : playerName(g, e.player) + "'s ";
                 bool unlock = e.label.find("unlocked") != std::string::npos;
@@ -1389,6 +1448,14 @@ private:
                     card_.until = now;
                     if (combat_.open && combat_.fireOnly) combat_.open = false;
                     audio::play(audio::Sfx::GalaxyScreams, 1.f);
+                    break;
+                }
+                // (0.89.1) Twilight's Fall: a card you gain (or reveal) - large until A, as a new action card
+                if (e.tfCard >= 0 && e.player == me && session_->holding()) {
+                    const TfDeck d = TfDeck(e.tfCard / 1000);
+                    cardBanner(31, e.tfCard, e.player, tfCardName(d, e.tfCard % 1000),
+                               e.count == 1 ? std::string("You reveal it") : "New on your faction sheet", now, fx);
+                    audio::play(audio::Sfx::Toggle, 0.6f);
                     break;
                 }
                 // (0.82.0, owner M18) a monument's bonus you get without a question: its card, large ("A: Continue")
@@ -1589,7 +1656,7 @@ private:
         // (0.60.0) the cards shown large until A (12-18: a scored objective, a relic used, a ruling, a component action, a leader, a
         // drawn card, a revealed objective) have no small banner - once A let them go, the leftover time showed a ruling as a
         // "TECHNOLOGY" card with the agenda's name
-        if ((card_.kind >= 12 && card_.kind <= 18) || card_.kind == 30) return;
+        if ((card_.kind >= 12 && card_.kind <= 19) || card_.kind == 30) return;  // (19: a secret objective drawn, 0.89.x)
         int a = fadeAlpha(now, card_.start, card_.until, 120, 300);
         if (a <= 0) return;
         int age = int(now - card_.start);
@@ -1654,9 +1721,11 @@ private:
                 drawTextAligned(c, FONT_XS, r.x, y, r.w, Align::Center, text[k], rgb(225, 220, 205), a);
                 y += 12;
             }
-        } else if (card_.kind == 6 || card_.kind == 7) {
+        } else if (card_.kind == 6 || card_.kind == 7 || card_.kind == 32) {
             static const char* kType[3] = {"AGENT", "COMMANDER", "HERO"};
-            std::string head = card_.kind == 6 ? std::string("LEADER \xC2\xB7 ") + kType[kLeaders[card_.card].type] : "FACTION ABILITY";
+            std::string head = card_.kind == 6    ? std::string("LEADER \xC2\xB7 ") + kType[kLeaders[card_.card].type]
+                               : card_.kind == 32 ? std::string(card_.card / 1000 == int(TfDeck::Genome) ? "GENOME" : "PARADIGM")
+                                                  : "FACTION ABILITY";
             c.fillRoundRect(r.x + 4, r.y + 4, r.w - 8, 26, 8, shade(base, 0.7f), a);
             drawTextAligned(c, FONT_SMB, r.x, r.y + 9, r.w, Align::Center, head, theme::text, a);
             if (card_.player >= 0) {
@@ -1669,7 +1738,9 @@ private:
                 drawTextAligned(c, FONT_MDB, r.x, y, r.w, Align::Center, lines[k], theme::text, a);
                 y += 19;
             }
-            std::string body = card_.kind == 6 ? std::string(leaderText(card_.card)) : card_.text;
+            std::string body = card_.kind == 6    ? std::string(leaderText(card_.card))
+                               : card_.kind == 32 ? std::string(tfCardText(TfDeck(card_.card / 1000), card_.card % 1000))
+                                                  : card_.text;
             auto text = wrapText(FONT_XS, body, r.w - 16);
             for (size_t k = 0; k < text.size() && k < 3; ++k) {
                 drawTextAligned(c, FONT_XS, r.x, y, r.w, Align::Center, text[k], rgb(225, 215, 235), a);
@@ -1850,7 +1921,7 @@ private:
         }
         const int start1 = 600, typed1 = age > start1 ? speech::typed(card_.sp, uint32_t(age - start1)) : 0;
         if (!card_.line.empty()) codec::speechBox(c, b1, upperName(g, bot), pcolor(g, bot), card_.sp, typed1, now, true, a);
-        const int start2 = start1 + card_.sp.chars * 1000 / 55 + 500;
+        const int start2 = start1 + card_.sp.chars * 1000 / 55 + int(speech::replyPause(card_.sp.chars));  // (0.89.92: time to read it)
         // (0.70.0) each speaker's voice as their words start
         if (age > start1 && !card_.said1) {
             card_.said1 = true;
@@ -2224,7 +2295,170 @@ private:
         drawText(c, FONT_SMB, x0 + kw + 6, by + 4, "Continue", theme::text, a);
         hits::addButton(Rect{bx, by, bw, 24}, Btn::A);
     }
+    // (0.89.0, owner 2026-11-26 17:26: "Go ahead and add them all in") action cards, exploration cards, relics, agendas and
+    // objectives shown large in the new card style (ui/tf_cards): a card just drawn, revealed or played from a hand comes in as its
+    // back - the deck's icon flaring - and turns over; a relic used or a public objective scored shows its face. Above it who and
+    // what; under it what kind of card it is, then Continue. False: not one of these (the old panel draws it).
+    // (0.89.93) the reveal of one of Mobius's cards: its back turns over (his stage I / II back for objectives, the relic deck's back
+    // for relics), the animated card with its words, what kind of card it is, Continue
+    struct ArtBack {
+        int stage;
+        uint32_t now;
+    };
+    static void artBackFn(Canvas& c, Rect r, int alpha, void* ctx) {
+        const ArtBack* b = static_cast<const ArtBack*>(ctx);
+        if (b->stage > 0) {
+            if (!artcard::back(c, b->stage, r, alpha)) cards::objectiveBack(c, b->stage, r, alpha);
+        } else {
+            tfcards::back(c, tfcards::Kind::Relic, r, b->now, alpha);
+        }
+    }
+    void drawArtDeckCard(Canvas& c, const Game& g, uint32_t now, artcard::Kind k, const std::string& kindLine, bool turn) {
+        const int age = int(now - card_.start);
+        const int a = std::min(255, 40 + age * 215 / 220);
+        c.fillRect(0, kTopH, mapW(), 480 - kTopH - 28, rgb(0, 0, 0), std::min(150, age * 150 / 220));
+        const int top = kTopH + 6, room = 480 - 28 - top - 22 - 46;
+        const Rect r = artcard::fit(k, Rect{12, top + 22, mapW() - 24, room});
+        const uint32_t who = card_.player >= 0 ? pcolours::readable(pcolor(g, card_.player)) : theme::text;
+        {
+            TextHalo halo;
+            drawTextAligned(c, FONT_SMB, 0, top, mapW(), Align::Center, card_.sub, who, a);
+        }
+        // a dark rim round the card
+        c.fillRoundRect(r.x - 3, r.y - 3, r.w + 6, r.h + 6, 6, rgb(0, 0, 0), std::min(200, a));
+        ArtBack b{k == artcard::Kind::Objective ? kObjectives[card_.card].kind : 0, now};
+        if (turn) artcard::reveal(c, k, card_.card, r, age, now, &artBackFn, &b);
+        else {
+            const int dy = age < 220 ? (220 - age) * 24 / 220 : 0;
+            artcard::draw(c, k, card_.card, Rect{r.x, r.y + dy, r.w, r.h}, now, a, 2);
+        }
+        const int faceAt = turn ? artcard::kRevealMs - 150 : 120;
+        const int la = std::max(0, std::min(255, (age - faceAt) * 255 / 300));
+        const uint32_t base = k == artcard::Kind::Relic ? rgb(220, 190, 60) : kObjectives[card_.card].kind == 2 ? rgb(90, 160, 240) : rgb(240, 150, 50);
+        int y = r.y + r.h + 5;
+        {
+            TextHalo halo;
+            for (const std::string& l : wrapText(FONT_XS, kindLine, mapW() - 40)) {
+                drawTextAligned(c, FONT_XS, 0, y, mapW(), Align::Center, l, mix(base, rgb(255, 255, 255), 120), la);
+                y += 13;
+            }
+        }
+        const int cx = mapW() / 2;
+        const int pulse = 170 + int(85 * (0.5f + 0.5f * std::sin(float(age) / 260.f)));
+        const int bw = 130, bx = cx - bw / 2, by = std::min(480 - 28 - 26, y + 3);
+        c.fillRoundRect(bx, by, bw, 24, 8, shade(base, 0.4f), la);
+        c.frameRoundRect(bx, by, bw, 24, 8, shade(base, 1.2f), 1, std::min(la, pulse));
+        continueKey(c, bx, by, bw, la);
+    }
+    bool drawDeckCard(Canvas& c, const Game& g, uint32_t now) {
+        const int kind = card_.kind;
+        tfcards::Kind k = tfcards::Kind::ActionCard;
+        tfcards::Face f;
+        bool turn = true;
+        std::string kindLine;
+        switch (kind) {
+            case 3:
+            case 17:
+                if (!tfcards::baseFace(tfcards::Deck::Action, card_.card, k, f)) return false;
+                kindLine = kind == 17 ? "Action card - new in your hand (MENU > Your cards)." : "Action card - discarded once it is played.";
+                break;
+            case 4:
+                if (!tfcards::baseFace(tfcards::Deck::Explore, card_.card, k, f)) return false;
+                switch (kExploreCards[card_.card].kind) {
+                    case ExploreKind::Attach: kindLine = "Attachment - it stays on the planet."; break;
+                    case ExploreKind::Fragment: kindLine = "Relic fragment - kept in the play area."; break;
+                    case ExploreKind::Token: kindLine = "Token - placed on the board."; break;
+                    default: kindLine = std::string(exploreTypeName(kExploreCards[card_.card].type)) + " exploration."; break;
+                }
+                break;
+            case 5:
+            case 13:
+                if (!tfcards::baseFace(tfcards::Deck::Relic, card_.card, k, f)) return false;
+                turn = kind == 5;
+                kindLine = keyText("Relic - kept in the play area (MENU > Your cards > Relics).");
+                break;
+            case 8:
+                if (!tfcards::baseFace(tfcards::Deck::Agenda, card_.card, k, f)) return false;
+                kindLine = kAgendas[card_.card].law ? "Law - if it passes, it stays in play." : "Directive - a one-time effect.";
+                break;
+            case 33: {  // (0.89.88) a Twilight's Fall genome / paradigm used (the leader code's moment)
+                const int d = card_.card / 1000, x = card_.card % 1000;
+                if (!tfcards::tfFace(d, x, k, f)) return false;
+                kindLine = d == int(TfDeck::Genome) ? "Genome - exhausted until the status phase." : "Paradigm - used.";
+                turn = false;  // (face up on the sheet already)
+                break;
+            }
+            case 31: {  // (0.89.1) a Twilight's Fall card gained
+                const int d = card_.card / 1000, x = card_.card % 1000;
+                if (!tfcards::tfFace(d, x, k, f)) return false;
+                static const char* const kWhat[4] = {"Ability", "Unit upgrade", "Genome", "Paradigm"};
+                const bool hidden = card_.player >= 0 && card_.player < g.numPlayers && g.tf.veiled &&
+                                    ((d == 0 && g.players[size_t(card_.player)].tf.abHidden.has(x)) ||
+                                     (d == 1 && g.players[size_t(card_.player)].tf.upHidden.has(x)) ||
+                                     (d == 2 && g.players[size_t(card_.player)].tf.genHidden.has(x)) ||
+                                     (d == 3 && g.players[size_t(card_.player)].tf.parHidden.has(x)));
+                kindLine = std::string(kWhat[d & 3]) + (hidden ? " - face down: secret, no effect until you reveal it." : keyText(" - on your faction sheet (MENU > Faction sheet)."));
+                break;
+            }
+            case 12:
+            case 18:
+            case 19: {
+                if (!tfcards::baseFace(tfcards::Deck::Objective, card_.card, k, f)) return false;
+                const int ok = kObjectives[card_.card].kind, pts = kObjectives[card_.card].points;
+                turn = kind != 12 || ok == 3;  // (a public objective scored is already face up)
+                kindLine = std::string(ok == 3 ? "Secret objective" : ok == 2 ? "Public objective, stage II" : "Public objective, stage I") + " - " +
+                           std::to_string(pts) + (pts == 1 ? " victory point" : " victory points") +
+                           (kind == 18 ? ", newly revealed." : kind == 19 ? keyText(", new in your hand (MENU > Objectives).") : ".");
+                break;
+            }
+            default: return false;
+        }
+        // (0.89.93) Mobius's cards: a public objective first revealed, a relic gained or used - his animated pixel card
+        if ((kind == 18 && kObjectives[card_.card].kind != 3 && artcard::has(artcard::Kind::Objective, card_.card)) ||
+            ((kind == 5 || kind == 13) && artcard::has(artcard::Kind::Relic, card_.card))) {
+            drawArtDeckCard(c, g, now, kind == 18 ? artcard::Kind::Objective : artcard::Kind::Relic, kindLine, turn);
+            return true;
+        }
+        const int age = int(now - card_.start);
+        const int a = std::min(255, 40 + age * 215 / 220);
+        c.fillRect(0, kTopH, mapW(), 480 - kTopH - 28, rgb(0, 0, 0), std::min(150, age * 150 / 220));
+        // the card: as large as fits between the line above it and the two under it (a long agenda makes a taller card)
+        const int top = kTopH + 6, room = 480 - 28 - top - 22 - 46;
+        int lw = 250, lh = 350;
+        tfcards::faceLayout(k, f, lw, lh);
+        const float s = std::min({228.f / 250.f, float(room) / float(lh), float(mapW() - 24) / float(lw)});
+        const int w = int(float(lw) * s), h = tfcards::faceHeight(k, f, w);
+        const int cx = mapW() / 2;
+        const Rect r{cx - w / 2, top + 22, w, h};
+        const uint32_t who = card_.player >= 0 ? pcolours::readable(pcolor(g, card_.player)) : theme::text;
+        {
+            TextHalo halo;
+            drawTextAligned(c, FONT_SMB, 0, top, mapW(), Align::Center, card_.sub, who, a);
+        }
+        if (turn) tfcards::reveal(c, k, f, r, age, now);
+        else tfcards::face(c, k, f, Rect{r.x, r.y + (age < 220 ? (220 - age) * 24 / 220 : 0), r.w, r.h}, now, a);
+        // under it, once the face is up: what kind of card, and Continue
+        const int faceAt = turn ? tfcards::kRevealMs - 150 : 120;
+        const int la = std::max(0, std::min(255, (age - faceAt) * 255 / 300));
+        const uint32_t base = tfcards::kindColour(k);
+        int y = r.y + r.h + 5;
+        {
+            TextHalo halo;
+            for (const std::string& l : wrapText(FONT_XS, kindLine, mapW() - 40)) {
+                drawTextAligned(c, FONT_XS, 0, y, mapW(), Align::Center, l, mix(base, rgb(255, 255, 255), 120), la);
+                y += 13;
+            }
+        }
+        const int pulse = 170 + int(85 * (0.5f + 0.5f * std::sin(float(age) / 260.f)));
+        const int bw = 130, bx = cx - bw / 2, by = std::min(480 - 28 - 26, y + 3);
+        c.fillRoundRect(bx, by, bw, 24, 8, shade(base, 0.4f), la);
+        c.frameRoundRect(bx, by, bw, 24, 8, shade(base, 1.2f), 1, std::min(la, pulse));
+        continueKey(c, bx, by, bw, la);
+        return true;
+    }
+
     void drawHeldCard(Canvas& c, const Game& g, uint32_t now) {
+        if (drawDeckCard(c, g, now)) return;  // (0.89.0: the cards in the new style)
         static const uint32_t kDeckCol[4] = {rgb(80, 130, 220), rgb(210, 80, 70), rgb(80, 180, 100), rgb(150, 130, 190)};
         // kinds: 3 action card, 4 exploration, 5 relic gained, 8 agenda, 12 secret objective
         // scored, 13 relic used, 14 agenda ruling, 15 component action (0.16.0: owner - cards
@@ -2232,7 +2466,7 @@ private:
         const int kind = card_.kind;
         const bool relic = kind == 5 || kind == 13;
         const bool agenda = kind == 8;
-        const bool ruling = kind == 14, action = kind == 3 || kind == 17, secret = kind == 12 || kind == 18, comp = kind == 15,
+        const bool ruling = kind == 14, action = kind == 3 || kind == 17, secret = kind == 12 || kind == 18 || kind == 19, comp = kind == 15,
                    leader = kind == 16;
         if (drawExploreReveal(c, now)) return;
         const uint32_t base = agenda || ruling ? agendaColor(card_.card)
@@ -2306,7 +2540,7 @@ private:
             const int ok = kObjectives[card_.card].kind;
             kindLine = std::string(ok == 3 ? "Secret objective" : ok == 2 ? "Public objective, stage II" : "Public objective, stage I") +
                        " - " + std::to_string(pts) + (pts == 1 ? " victory point" : " victory points") +
-                       (kind == 18 ? ", newly revealed." : ".");
+                       (kind == 18 ? ", newly revealed." : kind == 19 ? keyText(", new in your hand (MENU > Objectives).") : ".");
         } else if (comp) {
             kindLine = "Component action - it takes the player's action for this turn.";
         } else if (leader) {
@@ -2518,6 +2752,9 @@ private:
     std::vector<int> menuIds() const {
         std::vector<int> v;
         for (int i = 0; i < 18; ++i) {
+            // (0.88.2, owner: "it would be redundant to keep those options like technology and breakthroughs, or units on there since
+            // its all incased in this overview") on PC builds the Faction overview holds Units, Technology and Planets
+            if (factable::available() && i >= 6 && i <= 8) continue;
             v.push_back(i);
             if (i == 3 && session_ && (session_->game().modules & kModMonuments)) v.push_back(18);
         }
@@ -2526,6 +2763,7 @@ private:
     static const char* barName(int i) {
         static const char* const kNames[kBarBtns] = {"Objectives", "Laws",    "Your cards", "Faction sheet", "Units",
                                                      "Technology", "Planets", "Players",    "Game log"};
+        if (i == 3 && factable::available()) return "Faction overview";  // (0.88.2: Units / Technology / Planets open its areas)
         return kNames[i];
     }
     // ---- The screen buttons in the top banner (0.67.0, owner 2026-11-19 - Placements, Draft C: players liked the SCREENS panel
@@ -2710,6 +2948,12 @@ private:
         pop_.on = false;
         if (same) {
             audio::play(audio::Sfx::Back);
+            return;
+        }
+        if (factable::available() && i >= 3 && i <= 6) {  // (0.88.2) the faction overview: full screen, opened at that area
+            static const int kZone[4] = {factable::kZUnits, factable::kZUnits, factable::kZTech, factable::kZPlanets};
+            info_ = factable::make(g, h, -1, kZone[i - 3], i != 3);
+            audio::play(audio::Sfx::Confirm);
             return;
         }
         switch (i) {
@@ -3029,6 +3273,295 @@ private:
 
     // Choosing a strategy card: the highlighted card and both its abilities.
     // 0.29.0 (owner): when a question is about using a leader, its card is shown beside it to read first.
+    // (0.89.1, owner's T2: "make sure it's a home tile selection next to the name of the faction") the starting draft's questions - keep
+    // a faction card, reveal one for its priority, use one's home system: each faction drawn over the map with its home system's tile
+    static bool tfFactionChoice(const Decision& d) {
+        return d.tag == Tag::Faction && (d.ability == int(Ab::TfHome) || d.ability == int(Ab::TfDraftKeep) ||
+                                          d.ability == int(Ab::TfPriority) || d.ability == int(Ab::TfKing));
+    }
+    void drawTfFactionChoice(Canvas& c, const Decision& d, int highlighted, uint32_t now, Rect avoid) {
+        (void)avoid;
+        const bool king = d.ability == int(Ab::TfKing);  // (Determine King: option = kTfKings index)
+        std::vector<int> fs;
+        for (const Option& o : d.options) {
+            const int f = king ? (o.id >= 0 && o.id < kTfKingCount ? kTfKings[o.id].faction : -1) : o.id;
+            if (f >= 0 && f < kFactionCount) fs.push_back(f);
+        }
+        if (fs.empty()) return;
+        if (king && highlighted >= 0 && highlighted < kTfKingCount) highlighted = kTfKings[highlighted].faction;
+        // in the side panel, beside the question's list: one card per faction - its home system's tile next to its name
+        const Rect P{mapW() + 6, kTopH + 4, W() - mapW() - 10, kHintY - kTopH - 8};
+        drawPanel(c, P, theme::panel, theme::border, 8, kSideAlpha + 40);
+        const char* head = king ? "MAHACT KINGS" : d.ability == int(Ab::TfHome) ? "HOME SYSTEMS" : d.ability == int(Ab::TfPriority) ? "PRIORITY" : "FACTION CARDS";
+        drawTextAligned(c, FONT_SMB, P.x, P.y + 5, P.w, Align::Center, head, theme::gold);
+        if (king) {
+            drawTfKingChoice(c, fs, highlighted, P, now);
+            return;
+        }
+        const int n = int(fs.size()), gap = 5, top = P.y + 24;
+        const int ch = std::min(150, (P.h - 30 - gap * (n - 1)) / std::max(1, n));
+        for (int i = 0; i < n; ++i) {
+            const int f = fs[size_t(i)];
+            const Rect r{P.x + 5, top + i * (ch + gap), P.w - 10, ch};
+            const bool sel = f == highlighted;
+            c.fillRoundRect(r.x, r.y, r.w, r.h, 8, sel ? theme::panelHi : rgb(12, 16, 30), 240);
+            c.frameRoundRect(r.x, r.y, r.w, r.h, 8, sel ? theme::gold : theme::border, sel ? 2 : 1);
+            // the tile on the left
+            const int home = kFactions[f].homeSystem;
+            const float ts = std::min({30.f, float(ch) * 0.27f, float(r.w) * 0.18f});
+            if (home >= 0) MapView::drawTile(c, home, float(r.x) + ts + 5.f, float(r.y) + ts + 6.f, ts, now);
+            // the name, the priority number
+            const int tx = r.x + int(ts * 2.f) + 10, tw = r.x + r.w - tx - 4;
+            int ty = r.y + 4;
+            if (icons::available()) drawFactionIcon(c, f, r.x + r.w - 22, r.y + 4, 18);
+            for (const std::string& l : wrapText(FONT_SMB, kFactions[f].name, tw - 20)) {
+                drawText(c, FONT_SMB, tx, ty, l, sel ? theme::text : rgb(200, 206, 220));
+                ty += 14;
+                if (ty > r.y + 32) break;  // (up to 3 lines, as before)
+            }
+            const int pr = tfPriority(f);
+            int prY = -1;  // (0.89.96) the priority line (the home's total goes at its right when there's no room under the planets)
+            if (pr > 0) {
+                drawText(c, FONT_XS, tx, ty + 1, "Priority " + std::to_string(pr), theme::gold);
+                prY = ty;
+                ty += 13;
+            }
+            // (0.89.92, the tester: "When drafting a home system it would help massively to see the influence and resource of each
+            // planet") the home planets beside the tile, each with its resources and influence (and its specialty), and their total
+            ty += 2;
+            if (home >= 0) {
+                const int np = std::min(3, int(kSystems[home].planetCount));
+                int tr = 0, ti = 0;
+                for (int k = 0; k < int(kSystems[home].planetCount); ++k) {
+                    tr += kPlanets[kSystems[home].planets[k]].res;
+                    ti += kPlanets[kSystems[home].planets[k]].inf;
+                }
+                // (a 3-planet home under a 2-line name or a fleet on two rows: tighter rows, and the total only if the starting units
+                // still fit under it)
+                int fleetOf = f;
+                if (d.ability == int(Ab::TfHome))
+                    for (const Option& o : d.options)
+                        if (o.id != f && o.id >= 0 && o.id < kFactionCount) fleetOf = o.id;
+                const int fleetH = 13 + 20 * startFleetRows(fleetOf, r.w - 8) + 2;
+                // (0.89.96, the tester: "TF first draft total is only calculated for the top system") every home shows its total: under
+                // the planets (tighter rows if need be), or - no room there (a two-line name and a two-row fleet) - at the right of the
+                // priority line
+                const int room = r.y + r.h - 3 - fleetH;
+                const bool tight = np > 2 || ty + np * 15 + 14 > room;
+                const int step = tight ? 13 : 15, totalH = tight ? 13 : 14;
+                const bool total = ty + np * step + totalH <= room || prY < 0;
+                const int px = tx, pw = r.x + r.w - 5 - tx;
+                for (int k = 0; k < np; ++k) {
+                    const PlanetDef& pd = kPlanets[kSystems[home].planets[k]];
+                    const int iy = ty + step / 2;
+                    const bool sk = pd.skip != TechColor::None;
+                    drawText(c, FONT_XS, px, ty + (step - 11) / 2, fitText(FONT_XS, pd.name, pw - (sk ? 52 : 38)), sel ? theme::text : rgb(196, 202, 218));
+                    if (sk) drawSkipIcon(c, pd.skip, px + pw - 50, iy - 6, 12);
+                    drawResourceIcon(c, px + pw - 27, iy, step, pd.res, FONT_XS, false);
+                    drawResourceIcon(c, px + pw - 9, iy, step, pd.inf, FONT_XS, true);
+                    ty += step;
+                }
+                if (np > 0) {  // the home's total, under the planets' numbers (or on the priority line)
+                    const int y0 = total ? ty : prY;
+                    if (total) c.fillRect(px + pw - 37, y0 + 1, 37, 1, theme::border);
+                    drawTextAligned(c, FONT_XS, px, y0 + 2, pw - 40, Align::Right, "total", theme::faint);
+                    drawTextAligned(c, FONT_SMB, px + pw - 37, y0 + 1, 18, Align::Center, std::to_string(tr), theme::resource);
+                    drawTextAligned(c, FONT_SMB, px + pw - 19, y0 + 1, 18, Align::Center, std::to_string(ti), theme::influence);
+                    if (total) ty += totalH;
+                }
+            }
+            // (0.89.2, owner T2) the starting units under it: this card's own - or, choosing the home system, the other card's (they
+            // are placed in this home)
+            int fleetOf = f;
+            if (d.ability == int(Ab::TfHome))
+                for (const Option& o : d.options)
+                    if (o.id != f && o.id >= 0 && o.id < kFactionCount) fleetOf = o.id;
+            const int yy = std::max(ty + 3, r.y + int(ts * 2.f) + 10);
+            if (yy + 13 + 18 > r.y + r.h) continue;  // (no room: a very short card)
+            const std::string lab = fleetOf == f ? std::string("Starting units") : std::string("Starting units (") + kFactions[fleetOf].name + ")";
+            drawText(c, FONT_XS, r.x + 6, yy, fitText(FONT_XS, lab, r.w - 12), fleetOf == f ? theme::dim : theme::gold);
+            drawStartFleet(c, fleetOf, Rect{r.x + 4, yy + 13, r.w - 8, r.y + r.h - yy - 15}, pcolor(session_->game(), d.player));
+        }
+    }
+    // (0.89.92) a king's commodity value: the commodity icon with the number beside it
+    void drawCommodities(Canvas& c, int x, int y, int value, bool bright) {
+        const bool icon = icons::available() && icons::draw(c, "commodity", x, y, 14);
+        drawText(c, FONT_SMB, x + (icon ? 16 : 0), y, std::to_string(value), bright ? theme::gold : rgb(200, 190, 150));
+    }
+    // (0.89.92, the tester: "Include flagship and king rules when drafting kings") Determine King: the king under the cursor in full -
+    // commodities, flagship and mech with their numbers and abilities, as on the kings' sheet - the others one line each
+    void drawTfKingChoice(Canvas& c, const std::vector<int>& fs, int highlighted, const Rect& P, uint32_t now) {
+        (void)now;
+        const int n = int(fs.size()), gap = 3, top = P.y + 24, rowH = 22;
+        const int bigH = P.y + P.h - 5 - top - (n - 1) * (rowH + gap);
+        int y = top;
+        for (int i = 0; i < n; ++i) {
+            const int f = fs[size_t(i)];
+            const bool sel = f == highlighted || (highlighted < 0 && i == 0);
+            const Rect r{P.x + 5, y, P.w - 10, sel ? bigH : rowH};
+            c.fillRoundRect(r.x, r.y, r.w, r.h, 7, sel ? theme::panelHi : rgb(12, 16, 30), 240);
+            c.frameRoundRect(r.x, r.y, r.w, r.h, 7, sel ? theme::gold : theme::border, sel ? 2 : 1);
+            const FactionDef& fd = kFactions[f];
+            if (!sel) {
+                if (icons::available()) drawFactionIcon(c, f, r.x + 4, r.y + 3, 16);
+                drawText(c, FONT_SMB, r.x + 26, r.y + 4, fitText(FONT_SMB, fd.name, r.w - 56), rgb(200, 206, 220));
+                drawCommodities(c, r.x + r.w - 26, r.y + 3, fd.commodities, false);
+                y += rowH + gap;
+                continue;
+            }
+            // the king in full
+            if (icons::available()) drawFactionIcon(c, f, r.x + 5, r.y + 5, 30);
+            int ty = r.y + 4;
+            int nameLines = 0;
+            for (const std::string& l : wrapText(FONT_SMB, fd.name, r.w - 48)) {
+                if (++nameLines > 2) break;
+                drawText(c, FONT_SMB, r.x + 42, ty, l, theme::text);
+                ty += 14;
+            }
+            drawText(c, FONT_XS, r.x + 42, ty + 2, "Commodities", theme::gold);
+            drawCommodities(c, r.x + 42 + textWidth(FONT_XS, "Commodities") + 4, ty, fd.commodities, true);
+            ty = std::max(ty + 16, r.y + 40);
+            const int x = r.x + 7, w = r.w - 14, bottom = r.y + r.h - 4;
+            const UnitDef* fl = nullptr;
+            const UnitDef* me = nullptr;
+            for (int16_t u : fd.units)
+                if (u >= 0) {
+                    if (kUnits[u].type == UnitType::Flagship) fl = &kUnits[u];
+                    if (kUnits[u].type == UnitType::Mech) me = &kUnits[u];
+                }
+            auto unit = [&](const char* what, const UnitDef* u, int maxLines) {
+                if (!u || ty > bottom - 24) return;
+                const int lw = drawText(c, FONT_XS, x, ty, what, theme::gold);
+                drawText(c, FONT_XS, x + lw + 5, ty, fitText(FONT_XS, u->name, w - lw - 5), theme::text);
+                ty += 12;
+                std::string st;
+                if (u->cost2 > 0) st += "cost " + std::to_string(u->cost2 / 2);
+                if (u->combat > 0) st += std::string(st.empty() ? "" : ", ") + "combat " + std::to_string(u->combat) + (u->combatDice > 1 ? "x" + std::to_string(u->combatDice) : "");
+                if (u->move > 0) st += ", move " + std::to_string(u->move);
+                if (u->capacity > 0) st += ", capacity " + std::to_string(u->capacity);
+                if (u->sustain) st += ", sustain damage";
+                for (const std::string& l : wrapText(FONT_XS, st, w)) {  // (the numbers: two lines if need be)
+                    drawText(c, FONT_XS, x, ty, l, theme::cyan);
+                    ty += 11;
+                }
+                ty += 1;
+                if (const char* ab = tfKingUnitText(u->key)) {
+                    const int room = std::max(1, (bottom - ty) / 11);
+                    std::vector<std::string> ls = wrapText(FONT_XS, ab, w);
+                    const int keep = std::min(maxLines, room);
+                    if (int(ls.size()) > keep) {
+                        ls.resize(size_t(keep));
+                        ls.back() = fitText(FONT_XS, ls.back() + " ...", w);
+                    }
+                    for (const std::string& l : ls) {
+                        drawText(c, FONT_XS, x, ty, l, rgb(196, 202, 218));
+                        ty += 11;
+                    }
+                }
+                ty += 5;
+            };
+            // the mech gets what the flagship leaves (both fit on every screen size so far)
+            int flagLines = 7;
+            if (fl)
+                if (const char* ab = tfKingUnitText(fl->key)) flagLines = std::min(7, int(wrapText(FONT_XS, ab, w).size()));
+            unit("FLAGSHIP", fl, flagLines);
+            unit("MECH", me, 7);
+            y += bigH + gap;
+        }
+    }
+    // (0.89.2) a faction's starting units as unit pictures with their counts (ships first, then the ground forces and structures),
+    // wrapped to the box
+    // (0.89.92) how many rows drawStartFleet takes for a faction in that width
+    static int startFleetRows(int faction, int w) {
+        if (faction < 0 || faction >= kFactionCount) return 1;
+        const FactionDef& fd = kFactions[faction];
+        bool seen[kUnitTypes] = {};
+        int kinds = 0;
+        for (int i = 0; i < fd.fleetCount; ++i)
+            if (fd.fleet[i].count > 0 && !seen[int(fd.fleet[i].type)]) seen[int(fd.fleet[i].type)] = true, ++kinds;
+        return kinds && w / kinds < 30 ? 2 : 1;
+    }
+    void drawStartFleet(Canvas& c, int faction, Rect box, uint32_t col) {
+        static const char* const kArt[] = {"unit/carrier", "unit/cruiser", "unit/destroyer", "unit/dreadnought", "unit/flagship", "unit/warsun",
+                                           "unit/fighter", "unit/infantry", "unit/mech", "unit/pds", "unit/spacedock"};
+        static const UnitType kOrder[] = {UnitType::Flagship, UnitType::WarSun, UnitType::Dreadnought, UnitType::Carrier, UnitType::Cruiser,
+                                          UnitType::Destroyer, UnitType::Fighter, UnitType::Mech, UnitType::Infantry, UnitType::PDS, UnitType::SpaceDock};
+        auto art = [&](UnitType t) -> const char* {
+            switch (t) {
+                case UnitType::Carrier: return kArt[0];
+                case UnitType::Cruiser: return kArt[1];
+                case UnitType::Destroyer: return kArt[2];
+                case UnitType::Dreadnought: return kArt[3];
+                case UnitType::Flagship:
+                case UnitType::Flagship2: return kArt[4];
+                case UnitType::WarSun: return kArt[5];
+                case UnitType::Fighter: return kArt[6];
+                case UnitType::Infantry: return kArt[7];
+                case UnitType::Mech: return kArt[8];
+                case UnitType::PDS: return kArt[9];
+                case UnitType::SpaceDock: return kArt[10];
+                default: return nullptr;
+            }
+        };
+        const FactionDef& fd = kFactions[faction];
+        int counts[kUnitTypes] = {};
+        for (int i = 0; i < fd.fleetCount; ++i) counts[int(fd.fleet[i].type)] += fd.fleet[i].count;
+        int kinds = 0;
+        for (UnitType t : kOrder) kinds += counts[int(t)] > 0;
+        if (!kinds) return;
+        // one row when it fits (narrower cells first), else two
+        const int perRow = box.w / kinds >= 30 ? kinds : (kinds + 1) / 2;
+        const int cellW = std::min(44, box.w / std::max(1, perRow)), cellH = 20;
+        const int iw = cellW - 15;
+        int x = box.x, y = box.y, inRow = 0;
+        for (UnitType t : kOrder) {
+            const int n = counts[int(t)];
+            if (n <= 0) continue;
+            if (inRow == perRow) {
+                x = box.x;
+                y += cellH;
+                inRow = 0;
+            }
+            const char* a = art(t);
+            const bool big = t == UnitType::WarSun || t == UnitType::Dreadnought || t == UnitType::Flagship || t == UnitType::Carrier;
+            if (!a || !icons::drawUnitArt(c, a, float(x + iw / 2 + 1), float(y + cellH / 2), big ? iw + 2 : iw - 1, big ? 14 : 13, col))
+                drawTextAligned(c, FONT_XS, x, y + 4, iw, Align::Center, unitTypeShort(t), col);
+            drawText(c, FONT_XS, x + iw + 2, y + 5, "x" + std::to_string(n), theme::text);
+            x += cellW;
+            ++inRow;
+        }
+    }
+    // (0.89.0) Twilight's Fall: the card a splice question's highlighted option is (deck, card), {-1, -1} none
+    static std::pair<int, int> tfPreviewCard(const Decision& d, int id) {
+        if (d.tag != Tag::Faction || id < 0) return {-1, -1};
+        if (d.ability != int(Ab::TfSplicePick) && d.ability != int(Ab::TfSpliceKeep) && d.ability != int(Ab::TfReveal)) return {-1, -1};
+        if (d.value >= 0 && d.value < 4) return id < 1000 ? std::make_pair(d.value, id) : std::make_pair(-1, -1);
+        if (id >= 1000 * 4) return {-1, -1};  // (the inaugural splice: deck * 1000 + card)
+        return {id / 1000, id % 1000};
+    }
+    static bool tfSpliceQuestion(const Decision& d) {
+        return d.tag == Tag::Faction &&
+               (d.ability == int(Ab::TfSplicePick) || d.ability == int(Ab::TfSpliceKeep) || d.ability == int(Ab::TfReveal));
+    }
+    // (0.89.92) the question's width beside the card: 410 when the card still gets 400 (widescreen), else down to 280
+    int spliceListW() const { return std::max(280, std::min(410, W() - 26 - 400)); }
+    // ... drawn large, as it looks when it is spliced (0.89.92: to the right of the question, side by side - it was in the middle of
+    // the map, under the question)
+    void drawTfCardPreview(Canvas& c, int deck, int card, uint32_t now) {
+        tfcards::Kind k;
+        tfcards::Face f;
+        if (!tfcards::tfFace(deck, card, k, f)) return;
+        const Rect q = decisionPanelRect();
+        const int x0 = q.x + q.w + 10, x1 = W() - 8;
+        const int w = std::min(400, x1 - x0);
+        int h = tfcards::faceHeight(k, f, w);
+        const int room = kHintY - kTopH - 16;
+        int ww = w;
+        while (h > room && ww > 200) h = tfcards::faceHeight(k, f, ww -= 10);  // (a tall card: narrower, so all of it shows)
+        const Rect r{x0 + (x1 - x0 - ww) / 2, std::max(kTopH + 8, (kHintY + kTopH - h) / 2), ww, h};
+        c.fillRoundRect(r.x - 6, r.y - 6, r.w + 12, r.h + 12, 12, rgb(0, 0, 0), 150);
+        tfcards::face(c, k, f, r, now);
+    }
     int leaderInPrompt(const Decision& d) const {
         if (d.prompt == leaderPromptKey_) return leaderPromptHit_;
         leaderPromptKey_ = d.prompt;
@@ -3215,6 +3748,15 @@ private:
         std::string title = sy.home >= 0 ? playerName(g, sy.home) + " home" : d.name;
         drawText(c, FONT_MDB, x, y, fitText(FONT_MDB, title, w), sy.home >= 0 ? pcolours::readable(pcolor(g, sy.home)) : theme::gold);
         y += 19;
+        if (const fog::View* fv = session_->fogView(); fv && !fv->sees(s)) {  // (0.89.88) out of sight
+            const int seen = fv->lastSeen(s);
+            const std::string t = seen < 0 ? "Fog of war: not seen yet" : fv->remembers(s) ? "Fog of war: units as last seen, round " + std::to_string(seen)
+                                                                                            : "Fog of war: last seen in round " + std::to_string(seen);
+            for (const std::string& l : wrapText(FONT_XS, t, w)) {
+                drawText(c, FONT_XS, x, y, l, rgb(160, 190, 240));
+                y += 13;
+            }
+        }
         std::string kind = std::string("Tile ") + d.key;
         if (d.anomalies & kAsteroid) kind += " \xC2\xB7 asteroid field";
         if (d.anomalies & kNebula) kind += " \xC2\xB7 nebula";
@@ -3378,8 +3920,10 @@ private:
             const int nx = x + 8 + (is ? is + 3 : 0);
             const std::string shownName = fitText(FONT_SMB, name, w - 50 - (is ? is + 3 : 0));
             drawText(c, FONT_SMB, nx, y, shownName, pl.passed ? theme::dim : pcolours::readable(pcolor(g, q)));
+            const bool tyrant = tfOn(g) && q == g.tf.tyrant;  // (0.89.0) Twilight's Fall: the tyrant token after the name
+            if (tyrant) drawTyrantToken(c, float(nx + textWidth(FONT_SMB, shownName) + 14), float(y + 1), 22.f, pl.passed ? 140 : 255, 0);
             if (q < int(leagueNames_.size()) && !leagueNames_[size_t(q)].empty()) {  // (0.80.11) the rival commander in that seat
-                const int cx = nx + textWidth(FONT_SMB, shownName) + 6, room = x + w - 50 - cx;
+                const int cx = nx + textWidth(FONT_SMB, shownName) + 6 + (tyrant ? 26 : 0), room = x + w - 50 - cx;
                 if (room > 30) drawText(c, FONT_XS, cx, y + 3, fitText(FONT_XS, leagueNames_[size_t(q)], room), theme::dim);
             }
             drawTextAligned(c, FONT_SMB, x, y, w, Align::Right, std::to_string(pl.vp) + " VP", theme::gold);
@@ -3687,6 +4231,12 @@ private:
                     switch (mid) {
                         case 0: overlay_ = Overlay::None; break;
                         case 1:
+                            if (!factionsChosen(g)) {  // (0.89.93: Twilight's Fall before the kings - nobody to negotiate with yet)
+                                overlay_ = Overlay::None;
+                                info_ = makeNotYetScreen(g);
+                                fromMenu_ = true;
+                                break;
+                            }
                             menuWeb_ = true;
                             if (webSel_ < 0 || webSel_ >= g.numPlayers || webSel_ == h) webSel_ = firstWebPick();
                             break;
@@ -3701,7 +4251,7 @@ private:
                             break;
                         case 5:
                             overlay_ = Overlay::None;
-                            info_ = makeFactionSheet(g, h);
+                            info_ = factionScreen(g, h, -1);
                             break;
                         case 6:
                             overlay_ = Overlay::None;
@@ -3734,7 +4284,7 @@ private:
                 break;
             }
             case Overlay::Log: {
-                int total = int(session_->game().log.size());
+                int total = session_->fogOn() ? int(session_->fogLog().size()) : int(session_->game().log.size());  // (0.89.88)
                 if (in.pressed(Btn::Up)) logScroll_ = std::min(total, logScroll_ + 1);
                 if (in.pressed(Btn::Down)) logScroll_ = std::max(0, logScroll_ - 1);
                 if (in.pressed(Btn::L1) || in.pressed(Btn::Left)) logScroll_ = std::min(total, logScroll_ + 20);
@@ -3873,7 +4423,7 @@ private:
         FactionWeb w = factionWebLayout(g, kWebArea, session_->seat());
         std::vector<bool> ok = webAllowed();
         drawFactionWeb(c, g, w, session_->seat(), menuWeb_ ? webSel_ : -1, now, &ok);
-        for (int q = 0; q < w.n; ++q)  // the mouse (0.28.0): point at a faction, click to make an offer
+        for (int q = 0; q < w.n && factionsChosen(g); ++q)  // the mouse (0.28.0): point at a faction, click to make an offer
             if (q != session_->seat() && q < int(ok.size()) && ok[size_t(q)]) {
                 const Rect r{int(w.x[q]) - 26, int(w.y[q]) - 26, 52, 52};
                 // 0.32.1 (owner): passing over the web while the menu list has the focus moved the focus to
@@ -3919,7 +4469,9 @@ private:
                                        {"Objectives", "Public and secret objectives"},
                                        {"Laws", "Laws in play and every agenda"},
                                        {"Your cards", "Action cards and promissory notes in your hand"},
-                                       {"Faction sheet", "Command tokens, trade goods, leaders, abilities"},
+                                       factable::available()
+                                           ? MenuItem{"Faction overview", "Your table: leaders, units, technology, planets, tokens and play area - and everyone else's"}
+                                           : MenuItem{"Faction sheet", "Command tokens, trade goods, leaders, abilities"},
                                        {"Units", "Unit cards: costs, stats and abilities"},
                                        breakthroughsOn(g) ? MenuItem{"Technology & Breakthroughs", "Your technology and breakthrough cards, and what you can research"}
                                                           : MenuItem{"Technology", "Your technology cards and what you can research"},
@@ -3936,7 +4488,11 @@ private:
                                        // 0.27.0: sound
                                        {volumeLabel("Music", audio::musicVolume()), "\xE2\x97\x80 \xE2\x96\xB6 music volume (0 = off)"},
                                        {volumeLabel("Sounds", audio::soundVolume()), "\xE2\x97\x80 \xE2\x96\xB6 sound effects volume (0 = off)"},
-                                       {"Save and quit", "Continue later from the title screen"},
+                                       // (0.89.91) where it continues: casual games from the title, leagues from Career,
+                                       // Twilight's Fall from Campaigns - each kind keeps its own save
+                                       {"Save and quit", !session_->league().empty()                       ? "Continue later from Career, in its league"
+                                                         : (session_->game().modules & ti::kModTwilight) ? "Continue later from Campaigns > Twilight's Fall"
+                                                                                                         : "Continue later from the title screen"},
                                        // (0.82.0) id 18, shown after Laws in Monuments+ games (menuIds)
                                        {"Monuments", "Every player's monument: where it stands, and its card"}};
         {  // the rows in menuIds order
@@ -3967,7 +4523,7 @@ private:
         Rect r{10, 10, 620, 432};
         drawPanel(c, r, theme::panel, theme::gold, 12);
         drawText(c, FONT_LG, r.x + 14, r.y + 10, "Players", theme::gold);
-        drawTextAligned(c, FONT_XS, r.x, r.y + 16, r.w - 14, Align::Right, "in turn order \xC2\xB7 \xE2\x98\x85 = speaker", theme::faint);
+        drawTextAligned(c, FONT_XS, r.x, r.y + 16, r.w - 14, Align::Right, tfOn(g) ? "in turn order \xC2\xB7 \xE2\x98\x85 = speaker \xC2\xB7 gold crown = tyrant" : "in turn order \xC2\xB7 \xE2\x98\x85 = speaker", theme::faint);
         const char* heads[] = {"Faction", "VP", "Strategy", "Tokens T/F/S", "TG", "Comm", "Action", "Planets", "Res/Inf", "Techs"};
         int cols[] = {r.x + 14, r.x + 168, r.x + 198, r.x + 262, r.x + 342, r.x + 372, r.x + 412, r.x + 455, r.x + 510, r.x + 575};
         int y = r.y + 44;
@@ -3983,8 +4539,11 @@ private:
             const int fx = icons::available() ? 30 : 0;
             if (fx) drawFactionIcon(c, pl.faction, cols[0], y + 1, 26);
             std::string name = playerName(g, q) + (q == session_->human() ? " (you)" : "") + (q == g.speaker ? " \xE2\x98\x85" : "");
-            drawText(c, FONT_SMB, cols[0] + fx, y, fitText(FONT_SMB, name, 150 - fx), pcolours::readable(pcolor(g, q)));
-            std::string sub = kFactions[pl.faction].name;
+            const bool tyrant = tfOn(g) && q == g.tf.tyrant;  // (0.89.0) the tyrant token after the name
+            const std::string shown = fitText(FONT_SMB, name, 150 - fx - (tyrant ? 26 : 0));
+            drawText(c, FONT_SMB, cols[0] + fx, y, shown, pcolours::readable(pcolor(g, q)));
+            if (tyrant) drawTyrantToken(c, float(cols[0] + fx + textWidth(FONT_SMB, shown) + 14), float(y + 1), 22.f, 255, 0);
+            std::string sub = pl.faction >= 0 && pl.faction < kFactionCount ? kFactions[pl.faction].name : "no faction yet";  // (0.89.93: TF draft)
             if (archetypesRevealed(g) && isBot(g, q)) sub = archName(g, q) + " \xC2\xB7 " + sub;  // after round 3
             const bool cmd = q < int(leagueNames_.size()) && !leagueNames_[size_t(q)].empty();
             if (cmd) sub = leagueNames_[size_t(q)];  // (0.80.11) the rival commander in that seat
@@ -4288,11 +4847,16 @@ private:
         drawPanel(c, r, theme::panel, theme::gold, 12);
         drawText(c, FONT_LG, r.x + 14, r.y + 10, "Game log", theme::gold);
         const int lineH = 15, maxLines = (r.h - 50) / lineH;
-        int end = int(g.log.size()) - logScroll_;
+        // (0.89.88) fog of war: only what you were shown
+        const bool fogged = session_->fogOn();
+        const auto& flog = session_->fogLog();
+        const int count = fogged ? int(flog.size()) : int(g.log.size());
+        if (fogged) drawTextAligned(c, FONT_XS, r.x, r.y + 16, r.w - 14, Align::Right, "Fog of war: what you saw", rgb(160, 190, 240));
+        int end = count - logScroll_;
         int start = std::max(0, end - maxLines);
         int y = r.y + 42;
         for (int i = start; i < end; ++i) {
-            const std::string& l = g.log[i];
+            const std::string& l = fogged ? flog[size_t(i)] : g.log[size_t(i)];
             uint32_t col = theme::text;
             if (l.rfind("---", 0) == 0) col = theme::gold;
             else if (l.find("victory point") != std::string::npos) col = theme::green;
@@ -4300,7 +4864,7 @@ private:
             drawText(c, FONT_XS, r.x + 14, y, fitText(FONT_XS, l, r.w - 28), col);
             y += lineH;
         }
-        const int total = int(g.log.size());  // (0.81.1, owner) a slim scroll bar
+        const int total = count;  // (0.81.1, owner) a slim scroll bar
         drawScrollBar(c, Rect{r.x + r.w - 9, r.y + 42, 4, maxLines * lineH - 2}, start, maxLines, total, [this, total, maxLines](int dir) {
             logScroll_ = std::max(0, std::min(std::max(0, total - maxLines), logScroll_ - dir * maxLines));
         });

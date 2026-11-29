@@ -79,6 +79,7 @@ bool brSustains(const Game& g, int p, UnitType t, int sys) {
 
 // Modular Designs' Sustain Damage: 1 unit of a type without it - 1 while that unit is undamaged
 int modularSustainLeft(const Game& g, int p, UnitType t, int sys, int planet) {
+    if (const int d = duraniumSustainLeft(g, p, t, planet)) return d;  // (0.87.0) Duranium Outfitting (Qhet breakthrough)
     if (!modularAt(g, p, t, sys, -2, 1) || sys < 0 || unitSustainsAt(g, p, t, sys, planet)) return 0;
     if (sustainBlockedAt(g, p, t, sys, planet)) return 0;
     const SystemState& s = g.systems[size_t(sys)];
@@ -253,10 +254,73 @@ bool brPharadn(const Game& g, int p) {
 bool markOfPharadn(const Game& g, int p) { return g.phase != Phase::Setup && brPharadn(g, p); }
 int pharCaptured(const Game& g, int p) { return capturedCount(g, p, UnitType::Infantry); }
 
+// ---------------------------------------------------------------- the Qhet Republic (0.87.0)
+bool brQhet(const Game& g, int p) {
+    return (g.modules & kModBlueReverie) && p >= 0 && p < g.numPlayers && isFaction(g, p, "qhet");
+}
+bool qhetCommando(const Game& g, int p) {
+    return brQhet(g, p) && !std::strncmp(unitDef(g, p, UnitType::Infantry).key, "qhet_infantry", 13);
+}
+int qhetTokensOf(const Game& g, int qhet, int q) {
+    if (!brQhet(g, qhet) || q < 0 || q >= 8) return 0;
+    return g.players[size_t(qhet)].qhetTokens[q];
+}
+int qhetTokensTotal(const Game& g, int qhet) {
+    int n = 0;
+    for (int q = 0; q < g.numPlayers; ++q) n += qhetTokensOf(g, qhet, q);
+    return n;
+}
+// Tempest Squads: "While you are the active player, 2 infantry in the active system do not count against your ships' capacity." (the
+// owner's answer to Q3 decides; read: the 2 travel with ships moving in, and once the action ends capacity counts them again)
+int tempestSquadsFree(const Game& g, int p, int sys, int infantry) {
+    if (infantry <= 0 || sys < 0 || sys != g.activeSystem || p != g.activePlayer || g.phase != Phase::Action || !brQhet(g, p)) return 0;
+    return std::min(2, infantry);
+}
+// Duranium Outfitting: "At the start of ground combat, choose 1 of your plastic-piece infantry participating in that combat; that
+// plastic-piece unit gains SUSTAIN DAMAGE until the end of that combat." (any 1 infantry - the game doesn't tell plastic from tokens)
+int duraniumSustainLeft(const Game& g, int p, UnitType t, int planet) {
+    if (t != UnitType::Infantry || planet < 0 || planet != g.qhetDurPlanet || p != g.qhetDurPlayer) return 0;
+    const Force& f = g.planets[size_t(planet)].units[size_t(p)];
+    if (f.dmg[int(t)] > g.qhetDurDmg0) return 0;  // (it has sustained already)
+    return f.n[int(t)] > f.dmg[int(t)] ? 1 : 0;
+}
+// Battlecruiser II: "If the active system contains another player's units, this unit may move through systems that contain ships
+// controlled by different other players." - read (Q5): players other than those whose units are in the active system. -1 = no pass;
+// else the players whose ships still block it (bit q; bit 8: the neutral units, Thunder's Edge).
+int battlecruiserPass(const Game& g, int p, int to, UnitType t) {
+    if (t != UnitType::Cruiser || !brQhet(g, p) || std::strcmp(unitDef(g, p, t).key, "qhet_cruiser2") != 0) return -1;
+    if (to < 0 || to >= int(g.systems.size()) || to != g.activeSystem) return -1;
+    int mask = 0;
+    for (int q = 0; q < g.numPlayers; ++q)
+        if (q != p && hasUnits(g, q, to)) mask |= 1 << q;
+    if (neutralUnitsIn(g, to)) mask |= 1 << 8;
+    return mask ? mask : -1;  // (none there: no pass)
+}
+
 // Black Pyramid (Monuments+): "This unit is treated as a structure and a ground force."
 bool pyramidOn(const Game& g, int p, int planet) {
     if (!(g.modules & kModMonuments) || planet < 0 || !brPharadn(g, p)) return false;
     return g.planets[size_t(planet)].units[size_t(p)].count(UnitType::Monument) > 0;
+}
+
+// ---------------------------------------------------------------- the Uydai Conclave (0.88.0)
+bool brUydai(const Game& g, int p) {
+    return (g.modules & kModBlueReverie) && p >= 0 && p < g.numPlayers && isFaction(g, p, "uydai");
+}
+int pathTokensOf(const Game& g, int p) { return brUydai(g, p) ? g.players[size_t(p)].pathTokens : 0; }
+int uikosPlanet(const Game& g) {
+    for (size_t x = 0; x < g.planets.size(); ++x)
+        if (!std::strcmp(kPlanets[g.planets[x].def].key, "uikos") && !g.planets[x].destroyed) return int(x);
+    return -1;
+}
+const char* uydaiPlanName(int plan) {
+    switch (plan) {
+        case 1: return "Tactical Action";
+        case 2: return "Component Action";
+        case 3: return "Strategic Action";
+        case 4: return "Pass";
+        default: return "none";
+    }
 }
 
 }  // namespace ti

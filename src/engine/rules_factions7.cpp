@@ -286,7 +286,9 @@ void Rules::heavensEye(int att, int def, int sys) {
 // promised that player its agent. Experimental Battlestation and the Seidr Project can't fire at those ships either
 // (G.fx.myruThrough marks the protected player for the rest of the tactical action).
 void Rules::myruVos25(int p, int sys) {
-    if (G.fx.myruThrough >= 0 || playerOfFaction(G, "firmament") < 0) return;
+    // (0.89.88, fixes 46 - the Twilight's Fall debug pass) in Twilight's Fall the Mirror Genome has Myru Vos's words and nobody is the
+    // Firmament: the card's holder (canUseAgent below) - it was never offered there
+    if (G.fx.myruThrough >= 0 || (playerOfFaction(G, "firmament") < 0 && !(tfOn() && G.fixes >= 46))) return;
     // the ships that could move in, without and with the way through
     bool canMove = false, opens = false;
     {
@@ -327,7 +329,7 @@ void Rules::myruVos25(int p, int sys) {
                whose + " moving ships this tactical action, and ships transporting nothing may move through other players' ships.";
     };
     auto apply = [&](int user) {
-        spendAgent(user, "firmament");
+        if (!spendAgent(user, "firmament")) return;  // (Shatter)
         agentDone(user, p);
         G.fx.solarFlare = true;
         G.fx.myruThrough = int8_t(p);
@@ -399,7 +401,7 @@ void Rules::myruVos(int p, int sys) {
     curFor_ = -1;
     curValue_ = 0;
     if (!use) return;
-    spendAgent(user, "firmament");
+    if (!spendAgent(user, "firmament")) return;  // (Shatter)
     agentDone(user, p);
     G.fx.solarFlare = true;
     if (G.fixes >= 2) G.fx.myruThrough = int8_t(p);
@@ -654,6 +656,7 @@ std::vector<Option> Rules::factionActionOptions9(int p) {
     if (fac(p, "obsidian") && heroUnlocked(G, p)) add(Ab::ObsidianHero, "Hero: Sharsiss Hollow", "Ready all your planets. Purged afterwards.");
     if (brOn()) brActionOptions(p, o);  // (0.84.0) Classified Developments (Belkosea)
     if (brOn()) pharActionOptions(p, o);  // (0.85.0) Avhkan's unlocking ACTION (Pharad'n)
+    if (brOn()) qhetActionOptions(p, o);  // (0.87.0) Tvor Khage's ACTION (Qhet)
     return o;
 }
 
@@ -701,6 +704,7 @@ bool Rules::factionAction9(int p, Ab ab) {
             return true;
         }
         default:
+            if (int(ab) >= int(Ab::QhetBlackOps)) return qhetAction(p, ab);  // (0.87.0) the Qhet (rules_br4.cpp)
             if (int(ab) >= int(Ab::PharTombs)) return pharAction(p, ab);    // (0.85.0) the Pharad'n (rules_br3.cpp)
             if (int(ab) >= int(Ab::BrClassified)) return brAction(p, ab);  // (0.84.0) Blue Reverie (rules_br2.cpp)
             if (int(ab) >= int(Ab::DsZealous)) return dsAction(p, ab);  // Discordant Stars (rules_ds.cpp)

@@ -531,6 +531,14 @@ float playValue(const Game& g, const Decision& d, int card) {
     const int opp = d.targetPlayer;
     auto is = [&](const char* k) { return key(card, k); };
     const Win w = Win(d.window);
+    // ---- Twilight's Fall (0.89.0): a card that plays like an older one borrows its value
+    if (tfCard(card)) {
+        if (const char* eq = aiTfEquivalent(card)) {
+            const int e = findActionCard(eq);
+            if (e >= 0) return playValue(g, d, e);
+        }
+        return aiTfPlayValue(g, d, card);
+    }
     // ---- Uncharted Space (0.33.0)
     if (usCard(card)) {
         if (is("arbitrage")) return 2.5f;
@@ -882,6 +890,12 @@ Answer cardTarget(const Game& g, const Decision& d) {
         if (aiMonCardTarget(g, d, a)) return a;
         return one(first(d));
     }
+    // ---- Twilight's Fall (0.89.0)
+    if (tfCard(c)) {
+        Answer a;
+        if (aiTfCardTarget(g, d, a)) return a;
+        return one(first(d));
+    }
     // ---- Thunder's Edge (0.34.0)
     if (teCard(c)) {
         if (isYesNoOptions(d)) {  // Exchange Program, asked of us: agree unless they're an enemy (or we've fleet to spare)
@@ -1094,6 +1108,7 @@ bool aiWantsCancel(const Game& g, int p, int card, int by) {
 
 float aiComponentValue(const Game& g, int p, int option) {
     const Player& me = g.players[p];
+    if (option >= 7000 && option < 7200) return aiTfComponentValue(g, p, option);  // (0.89.0) Twilight's Fall's paradigms
     if (option >= 6000) return aiFactionComponentValue(g, p, option);
     if (option >= 3000) return aiExploreComponentValue(g, p, option);
     if (option >= 2000) {  // Sling Relay (0.44.7: only with money we'd really spend and room in a fleet for the ship -
@@ -1111,6 +1126,7 @@ float aiComponentValue(const Game& g, int p, int option) {
     int c = option - 1000;
     auto is = [&](const char* k) { return key(c, k); };
     if (monCard(c)) return aiMonCardValue(g, p, c);  // Monuments+ (0.82.0)
+    if (tfCard(c)) return aiTfComponentCardValue(g, p, c);  // Twilight's Fall (0.89.0)
     if (teCard(c)) {  // Thunder's Edge (0.34.0)
         if (is("overrule")) return 1.8f;
         if (is("strategize")) {

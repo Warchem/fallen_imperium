@@ -460,6 +460,23 @@ def k_desert(T, P, s):
     T.atmo = "sand"
 
 
+def k_oasis(T, P, s):
+    """(0.88.0) Uikos, the Uydai Conclave's seer world: dune bands with scattered oases (teal water ringed with green) and
+    thin streaks of fulgurite - sand turned to glass by lightning - that glint as the planet turns."""
+    n = N3(s, fmin=1.5, fmax=10)(P)
+    band = 0.5 + 0.32 * np.sin(P[..., 1] * 7.0 + 5.0 * (n - 0.5))
+    T.put("sand", 0.3 + 0.7 * band)
+    o = N3(s + 7, fmin=6, fmax=16)(P)
+    T.put("jungle", 0.45 + 0.4 * o, o > 0.76)
+    T.put("teal", 0.55 + 0.3 * o, o > 0.81)
+    g = N3(s + 11, fmin=7, fmax=18)(P)
+    glass = (np.abs(g - 0.5) < 0.014) & (n > 0.42)
+    T.put("delta", 0.85, glass)
+    T.flags[glass] = 1
+    T.extra = np.where(glass, np.mod(g * 30.0 / TAU, 1.0), 0.0)
+    T.atmo = "sand"
+
+
 def k_rust(T, P, s):
     n = N3(s, fmin=1.5, fmax=12)(P)
     cr = N3(s + 5, fmin=8, fmax=18)(P)
@@ -635,7 +652,7 @@ def k_stormgiant(T, P, s):
 KINDS = {"ocean": k_ocean, "lush": k_lush, "jungle": k_jungle, "lavender": k_lavender, "desert": k_desert,
          "rust": k_rust, "lava": k_lava, "ice": k_ice, "toxic": k_toxic, "gas": k_gas, "barren": k_barren,
          "steel": k_steel, "city": k_city, "mallice": k_mallice, "dark": k_dark, "mirage": k_mirage, "cabal": k_cabal,
-         "stormgiant": k_stormgiant}
+         "stormgiant": k_stormgiant, "oasis": k_oasis}
 
 # planets with a look of their own (by name, lower case without spaces); the rest by trait
 NAMED = {
@@ -653,6 +670,9 @@ NAMED = {
     "magna": "steel",  # (0.83.0 Blue Reverie: the Atokera's living-metal homeworld)
     "iterum": "ice",  # (0.84.0 Blue Reverie: the Belkosea's frozen fortress world; Conviction is their space station)
     "phar": "desert",  # (0.85.0 Blue Reverie: the Pharad'n Order's tomb world)
+    "qhet": "rust",  # (0.87.0 Blue Reverie: the Qhet Republic's fortified war world)
+    "drakkol": "barren",  # (0.87.0: the Qhet's second home world, a garrison moon)
+    "uikos": "oasis",  # (0.88.0 Blue Reverie: the Uydai Conclave's seer world - dunes, oases, fulgurite glass)
 }
 BY_TRAIT = {1: ["ocean", "lush", "jungle", "lavender", "lush", "ocean"],      # cultural
             2: ["lava", "ice", "toxic", "gas", "barren", "lava"],             # hazardous

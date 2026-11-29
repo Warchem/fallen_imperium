@@ -209,27 +209,46 @@ void Rules::brOutcomeResolved(int a, int outcome, const std::vector<int>& votedF
 // a player's votes (the Atokera's own, or a player Magruda was promised to): the more votes it gives
 int Rules::brMagruda(int p, const std::vector<int>& spent) {
     if (!brOn() || G.phase != Phase::Agenda || spent.empty()) return 0;
-    const int user = agentUser(p, "atokera");
-    if (user < 0) return 0;
+    // who may use it: before fixes 45 its owner for themselves or a player it was promised to (agentUser); fixes 45 (the Blue Reverie
+    // debug pass - as the Discordant Stars agents): a person holding it for any player ("not again this round"); a bot only for
+    // itself or a promise
+    std::vector<int> users;
+    if (G.fixes >= 45) {
+        for (int o : initiativeOrder(G))
+            if (!G.players[size_t(o)].eliminated && canUseAgent(o, "atokera") &&
+                (o == p || G.agentFor[size_t(o)] == p || (G.players[size_t(o)].human && magrudaQuiet_[o] != G.round)))
+                users.push_back(o);
+    } else if (const int u = agentUser(p, "atokera"); u >= 0) {
+        users.push_back(u);
+    }
+    if (users.empty()) return 0;
     std::vector<Option> opts;
     for (int x : spent)
         if (planetResources(G, x) > 0) opts.push_back({x, planetName(x), "+" + std::to_string(planetResources(G, x)) + " votes, and it is readied"});
     if (opts.empty()) return 0;
     std::sort(opts.begin(), opts.end(), [&](const Option& a, const Option& b) { return planetResources(G, a.id) > planetResources(G, b.id); });
     opts.push_back({-1, "Don't", ""});
-    curFor_ = p;
-    const int x = fpick(user, Ab::BrMagruda,
-                        user == p ? std::string("Magruda: one of the planets you exhausted votes with its resources and influence?")
-                                  : "Magruda: let " + pn(p) + "'s planet vote with its resources and influence?",
-                        opts, "Exhaust Magruda: the planet counts its resources and its influence, then it is readied.", false, true);
-    curFor_ = -1;
-    if (x < 0) return 0;
-    spendAgent(user, "atokera");
-    agentDone(user, p);
-    G.planets[size_t(x)].exhausted = false;
-    brEvent(E, user, "Magruda",
-            pn(p) + "'s " + planetName(x) + " counts its resources and influence and is readied (Magruda).", G.planets[size_t(x)].system);
-    return planetResources(G, x);
+    for (int user : users) {
+        std::vector<Option> oo = opts;
+        if (G.fixes >= 45 && user != p && G.agentFor[size_t(user)] != p && G.players[size_t(user)].human)
+            oo.push_back({-2, "Don't, and don't ask again this round", "You'll be asked again next round."});
+        curFor_ = p;
+        const int x = fpick(user, Ab::BrMagruda,
+                            user == p ? std::string("Magruda: one of the planets you exhausted votes with its resources and influence?")
+                                      : "Magruda: let " + pn(p) + "'s planet vote with its resources and influence?",
+                            oo, "Exhaust Magruda: the planet counts its resources and its influence, then it is readied.", false, true);
+        curFor_ = -1;
+        if (x == -2) magrudaQuiet_[user] = int16_t(G.round);
+        if (x < 0) continue;
+        spendAgent(user, "atokera");
+        if (G.fixes >= 45) agentUsedFor(user, p);
+        else agentDone(user, p);
+        G.planets[size_t(x)].exhausted = false;
+        brEvent(E, user, "Magruda",
+                pn(p) + "'s " + planetName(x) + " counts its resources and influence and is readied (Magruda).", G.planets[size_t(x)].system);
+        return planetResources(G, x);
+    }
+    return 0;
 }
 
 // ================================================================== invasion

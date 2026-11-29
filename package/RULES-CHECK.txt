@@ -1,16 +1,578 @@
-RULES-CHECK - version 0.86.0 (bots that defend; Blue Reverie voices)
-====================================================================
+RULES-CHECK - version 0.89.96 (your tester's Twilight's Fall reports; nothing new to answer)
+===========================================================================================================================
+
+0.89.96 - YOUR TESTER'S TWILIGHT'S FALL REPORTS (nothing to answer; rules level 49 for new
+   games - saved games keep what they did).
+Twilight's Fall has no Thunder's Edge expedition (Thunder's Edge's tiles
+   still follow the module). Captain's Genome / Captain Mendosa: the sped-up
+   ship counts when the game checks whether anything can move into the
+   active system. Lakoe's Roots and The Sharpened Edge also for a mech /
+   flagship produced by Freelancers or Integrated Economy (the cards say
+   "When this unit is produced" / "When your flagship is placed").
+
+0.89.95 - CLEANER CARD TEXT (nothing to answer; pictures only, saves unchanged).
+
+0.89.94 - TWILIGHT'S FALL REPORTS (nothing to answer; screens only, saves unchanged).
+A crash in the starting draft (Negotiations / Faction overview before the
+   kings) fixed; the draft shows planets' resources / influence, the king's
+   flagship and mech, and the splice card beside the question.
+
+0.89.93 - MOBIUS'S CARDS (nothing to answer; pictures only, saves unchanged).
+Public objectives (when first revealed) and relics (gained, used, in play)
+   show Mobius's cards as animated pixel art; the words on them are the
+   game's own wording (the same as everywhere else in the game).
+Credits: a "Card Art Design" section (Mobiusuchronic, Cacotopos).
+
+0.89.92 - YOUR NOTES (nothing to answer; screens only, saves unchanged).
+Talk: the second faction answers after a pause that grows with the first
+   line (0.9 s + a little per letter, at most 3.6 s).
+Career: the D-pad walks the league list in the order it is drawn, and the
+   map to the nearest league in the direction pressed.
+
+0.89.91 - YOUR NOTES AND A TESTER'S REPORT (nothing to answer).
+Twilight's Fall saves on its own (twilights-fall.ti4 next to savegame.ti4):
+   casual games continue from the title, leagues from Career, Twilight's
+   Fall from Campaigns (A: continue, X: new game). An older Twilight's Fall
+   save in savegame.ti4 moves there by itself.
+Minor Factions (galactic event; rules level 48): Blue Reverie factions
+   were drawn as minor factions in any game - now only when the game has
+   them (unlocked), as Mercenaries for Hire. Saved games keep their board.
+
+0.89.90 - A TESTER'S REPORT (nothing to answer).
+Terragenesis (Titans of Ul) "made me move sleeper tokens once I had 3,
+   though there are 5": the rules were right (the card says "place or
+   move", and "Place a new sleeper token" was offered), but with sleeper
+   tokens in 2 or more systems the question opened on the map with only
+   the moves lit up and the new token in a small "Also:" line. It is a
+   list again, "Place a new sleeper token (N left)" first and chosen.
+   Screens only - games and saves are unchanged.
+
+0.89.89 - YOUR 0.89.88 ANSWERS, DONE (nothing new to answer).
+Z1 "Go ahead with the unlock banner": winning a league that unlocks a Blue
+   Reverie faction now shows its banner - the faction's portrait drawn
+   large in Retrowave pixels, its emblem beside it - with the league's
+   emblem and colour banners.
+Y1-Y6 "Follow the text of the cards first" (Twilight's Fall games started
+   with 0.89.89 on; older saves keep what they did):
+   Y1 Valiant Genome: after ANY player's unit is destroyed in combat
+      ("a player's unit") - and "their opponent must choose": the player
+      who loses a unit picks which. You aren't asked for the opponent's
+      own losses (they'd destroy their own unit); you can answer "not
+      again in this battle".
+   Y2 Experimental Genome: when ANY player spends resources - you exhaust
+      it, and "that player" chooses how many of their infantry to remove.
+      Bots never offer it to another player; you can answer "not again
+      this round".
+   Y3 Intelligence Unshackled: unchanged - its text needs galvanized units
+      and nothing galvanizes in Twilight's Fall.
+   Y4 Poison of the Nefishh may claim Bio-Synthetic Synergy itself (it
+      protects "your OTHER abilities"); its holder must give it then (the
+      other abilities are shielded, so "2 other abilities" isn't possible).
+   Y5 The Sharpened Edge: also when the flagship is produced (producing
+      places it). Its mech - and The Scarlet Knife - come only from your
+      reinforcements (Living Rules 30.2: DEPLOY places only a unit in your
+      reinforcements; before, a flagship already on the board counted).
+   Y6 Splices that run out of cards: the rulebook says exactly that ("have
+      their command tokens and other costs refunded") - unchanged.
+X1-X10 "Follow the Living Rules Reference": checked - Materialize may take
+   your monument off the board only from a system without your command
+   token (Living Rules 23.4a); The Serrated Throne's DEPLOY only from your
+   reinforcements (30.2); the others have no Living Rules point against
+   them - unchanged.
+Also fixed (found by the test games): a paradigm that borrows a hero's ACTION
+   (Diaspora = The Helmsman, Blessing of the Yin, ...) is offered only when
+   that action has something to do - Diaspora with no flagship or
+   dreadnought on the board was offered, did nothing and came back; The
+   Helmsman offers only systems some of your ships would come to.
+F1-F6 OK, and "the ghost concepts should apply to the structures as well":
+   they do - other players' space docks, PDS and monuments out of sight
+   are hidden like their ships and come back as ghosts where you last saw
+   them.
+
+0.89.88 - TWILIGHT'S FALL DEBUG PASS, ITS MONUMENTS, FOG OF WAR (ANSWERED, see 0.89.89).
+Your 0.89.2 answers: W1 and W2 good. The unlock banner: yes, I meant the
+faction unlock banner (#710 - the banner that shows a faction / colour /
+emblem you unlocked by winning a league), not unlocking Twilight's Fall.
+Z1 Shall I show that banner after a league win in the next build? (It is
+   drawn and ready; nothing shows it yet.)
+
+THE DEBUG PASS. Every Twilight's Fall ability, genome, paradigm, action
+card and edict was read against its card and tested, with staged checks
+(each card's moment set up and played out) and bot games with chosen cards
+dealt to the bots. Fixed (new games only - Twilight's Fall games saved
+with 0.89.x continue as they were): Splitting Genome (any unit destroyed
+in combat: up to 2 fighters there), Awakening (ready any planet you
+control), Amalgamation (no structures captured), Terraform (a monument is
+a structure), Event Horizon (capacity checked when the ships come back),
+Production Biomes, the Helix / Evolve / Scarab decks, Rise / Arise skip the
+DMZ, Bone Picked Clean, the Ravenous Genome and the Mirror Genome (they
+were never offered: they looked for the base-game factions), and the
+feed and questions now use the Twilight's Fall names (no "Brother Milor",
+"Letani Ospha"... in this mode). My readings - please check:
+Y1 Valiant Genome: "After a player's unit is destroyed during combat" -
+   offered when one of YOUR units is destroyed in combat. Or any player's
+   (a third player could make the other side destroy a unit too)?
+Y2 Experimental Genome: "When a player spends resources" - offered for
+   your own payments only. Or for any player's (you'd let another player
+   remove their infantry to pay less - e.g. as part of a deal)?
+Y3 Intelligence Unshackled: "When one of your galvanized units is
+   destroyed" - no Twilight's Fall card galvanizes units, so it can never
+   trigger in this mode. Leave it (a dead card), or should it count
+   something else?
+Y4 Poison of the Nefishh vs Bio-Synthetic Synergy ("Your OTHER abilities
+   cannot be taken"): the holder of Bio-Synthetic Synergy is skipped
+   entirely now. By the wording, the Bio-Synthetic Synergy card itself
+   could be claimed. Allow that?
+Y5 The Sharpened Edge (red king's mech): "When your flagship is placed" -
+   offered when The Scarlet Knife places the flagship (its DEPLOY). Should
+   producing the flagship count as "placed" too?
+Y6 A splice that runs out of cards: the players who got nothing get back
+   what they paid to join it. OK?
+
+M+ MONUMENTS+ IN TWILIGHT'S FALL (with the Monuments+ module ticked)
+The 8 kings' monuments (the white king's is left out, as you said - "the
+normal 8 kings"), the 2 Twilight's Fall action cards and Monuments+'s
+Civitas card, with the cards' exact words. My readings - please check:
+X1 Civitas: Monuments+'s Civitas card replaces Twilight's Fall's (as in the
+   base game, where its Construction card replaces the others): primary
+   "...If your monument is not on the board, you may place it.",
+   secondary "...1 non-monument structure...". The "Monumental" card (the
+   variant kept beside the normal Civitas) is not used. OK?
+X2 Dematerialize and Materialize: 1 of each, in the Twilight's Fall action
+   deck only with Monuments+ (Monuments+'s 3 standard action cards are not
+   in it - Twilight's Fall uses only its own deck). Materialize may also
+   take your monument off the board to place it elsewhere (as Construction
+   may, Living Rules 23.4a) - or only from your reinforcements?
+X3 The Serrated Throne (red): DEPLOY only from your reinforcements (the
+   Monuments+ FAQ), only on a planet its placement icons allow (hazardous,
+   industrial or in the Fracture, not legendary), whoever controls it.
+   If you deployed it on an enemy planet and lose the ground combat, it
+   stands on a planet you don't control - I destroy it. OK?
+X4 The Starlit Redoubt (orange): "At the start of an action" - asked at the
+   start of each tactical action (the only actions with ground or space
+   combat), and only when the active system is its system or next to it
+   (the only actions where the +1 can matter). The
+   +1 goes to the chosen players' mechs that fight in or next to its
+   system during that action. A person can answer "the same for the rest
+   of this round" so it isn't asked every turn. OK?
+X5 Aura Vault (yellow): tokens go on the card at every splice you take part
+   in (from your reinforcements - they're out of them while on the card),
+   even while the monument isn't on the board; they cancel hits only
+   while it is, and only hits against your own units (the card doesn't
+   say whose). Should it cancel hits against other players' units too?
+X6 The Crown of Thorns (green): the hit goes against the attacker's or the
+   defender's units (you choose); "cannot be placed into coexistence in
+   this system" stops Ambassador, Pacifist and the Deepwrought genome's
+   infantry there. OK?
+X7 Caracas (blue): choosing ships costs nothing, so all your destroyers and
+   cruisers without a capacity in its system get capacity 1, every
+   tactical action (yours and other players'). OK?
+X8 Halo Cortex (purple): placed in the space area of a system with a planet
+   you control (AsyncTI4 says "an empty system"; the card wins). PRODUCTION
+   3 and CAPACITY 3 there; 1 ship there doesn't count against your fleet
+   limit. If you later lose that system's planets it stays. OK?
+X9 Avatar of Mirrors (pink): a ground force wherever it is - ships carry it
+   (1 capacity), it can be committed, it fights with COMBAT 4 x2 and
+   SUSTAIN DAMAGE, it takes planets, and the Redoubt's +1 counts it as a
+   mech. It does not count toward the 4-mech limit and mech-only cards
+   don't affect it otherwise. OK?
+X10 The Flesh Cathedral (black): "all infantry destroyed in this system" -
+   everyone's, yours too (as tokens; the infantry go back to their
+   owners' reinforcements). "Producing units on this planet" - any
+   production in its system (its own PRODUCTION 2 or a space dock there).
+   Your own infantry too, or only other players'?
+
+F  FOG OF WAR (New Game > Game options > Fog of war; off by default)
+Your plan (2026-11-26): a homebrew galactic event and a handicap for the
+person at the table only - the computer players still see everything. It
+changes nothing in the rules: the same game plays out the same with it on
+or off (checked); only the screens change. Any game, any modules (it
+doesn't need Thunder's Edge's galactic events list).
+F1 What you see: every system with any of your units (ships, ground
+   forces, structures) or a planet you control, and every system next to
+   one with your ships or a PDS of yours ("next to" = the game's
+   adjacency, so wormholes and hyperlanes count). OK?
+F2 What the fog hides there: the other players' units (ships, ground
+   forces, space docks and PDS too) and their command tokens. What stays
+   known: the tiles, planet control (the control tokens are on the board
+   for everyone), attachments, frontier and other tokens, your own
+   command token. Should space docks / PDS stay visible (structures don't
+   move), or hidden as now?
+F3 Ghosts: the units you last saw in a system stay there, faded and cold
+   under the mist, with "seen R3" (the round) when zoomed in; the side
+   panel and the expanded tile say "units as last seen, round 3". A
+   system you've never seen shows nothing. OK?
+F4 What happens out of your sight is not shown and not written in the
+   feed or on the Log screen (Y): activations, moves, landings,
+   production, combats (dice and losses too), and the lines about them -
+   unless you take part (your units, your PDS firing, a question to you).
+   Still shown: turns, strategy cards, action cards, scoring, agendas,
+   deals, planets changing hands (control is known, so the planet still
+   flashes), the moments that change the whole board (the Fracture). OK?
+F5 The other screens still show what is public at a real table: the
+   faction sheets, reinforcements on the Units screen, commodities /
+   trade goods / cards in hand as counts. OK, or should some of them be
+   fogged too?
+F6 Saved games keep the fog. After loading one, the ghosts start empty
+   (what you saw before isn't saved) and the feed starts empty (the log
+   would tell what the fog hid). Hot-seat: each person has their own fog
+   and their own ghosts. Watching a game: no fog. The fog lifts when the
+   game ends. OK?
+
+
+
+0.89.2 - TWILIGHT'S FALL: THE KINGS' TABLE AND SMARTER KINGS (ANSWERED: W1 and W2 good).
+Your 0.89.1 answers: V1-V14 OK "for now". T2 follow-up done: the starting
+draft shows each faction's starting units with its home tile ("it looks
+great!"). "The Dragon, Fred" was a misspelling in the source data - it is
+"The Dragon, Freed" now everywhere.
+
+W1 The 1.5D faction table (Windows / Steam Deck) in Twilight's Fall: the
+   technology corner shows your abilities and unit upgrades sorted by
+   colour, the leaders corner your genomes and paradigms (ready /
+   exhausted), the faction-abilities corner your king (commodities,
+   flagship, mech with their abilities). A on any card shows it large; X
+   on Abilities opens the kings' sheet with every card. With Veiled Heart,
+   another player's face-down cards show as a count only - not even the
+   colour column. (Before, the table showed base-game content in this
+   mode.) OK?
+W2 King balance: the commodity values stay as printed (red 2, orange 4,
+   yellow 6, green 3, blue 3, purple 4, pink 3, black 2). The gap in bot
+   games came mostly from the bots not using their kings' units, so I
+   taught them (your chosen order): (1) every king builds its mechs and,
+   where it helps, its flagship early; (2) the black king's A Strangled
+   Whisper carries all the infantry it can into invasions, the red king
+   redeploys with the Scarlet Knife; (3) pink values its unit upgrades,
+   yellow and black take the splices that feed their flagship / mechs.
+   Test: 304 six-player bot games, the same seeds before and after
+   (fair share 16.7% each):
+             before  after   (win %; avg VP before -> after)
+     red      12.8   17.0    6.3 -> 6.5
+     orange   21.3   19.5    6.9 -> 6.8
+     yellow   14.6   16.6    6.5 -> 6.7
+     green    18.8   16.9    6.7 -> 6.7
+     blue     19.4   13.9    6.7 -> 6.4
+     purple   13.6   14.6    6.6 -> 6.7
+     pink     17.2   16.3    6.5 -> 6.6
+     black    12.8   20.0    6.2 -> 6.5
+   Red and black were the two lowest (12.8% each) and are now at 17% and
+   20%; every king now wins 14-20% of its games, about as close to even as
+   a test of this size can tell apart. (The bigger test also showed the
+   first, smaller one overstated the gap: orange's 30% was mostly luck.
+   The bots pick red and black least in the starting draft, so those two
+   have the fewest games behind their numbers.)
+   Is that even enough, or should the kings be closer still?
+
+
+0.89.1 - TWILIGHT'S FALL, SECOND BUILD (ANSWERED: V1-V14 OK for now). It is now on the title screen's
+Campaigns list (your call: separate from the main game): Campaigns >
+Twilight's Fall > A opens its own New Game screen. It is no longer on the
+Modules list.
+NOTE: Twilight's Fall games saved with 0.89.0 may not continue in 0.89.1
+(the mode is still being built: new questions came in). Base-game and
+module games are unchanged - all saves replay as before.
+
+Your 0.89.0 answers ("use your best judgement if it aligns with how we've
+been implementing the cards"), and what I did:
+T1 OK (you).
+T2 Done: in the starting draft each faction shows its home system's tile
+   beside its name.
+T3 It is in the rules (rulebook p.10, Faction Technology): "Faction
+   technologies can be selected during the inaugural splice, but not until
+   players have completed the draft and are making their final
+   decisions." Kept.
+T4 Kept: AsyncTI4 also keeps Censure until the status phase's cleanup.
+T5 Changed: Shatter can now cancel ANY genome - all 31 - as the card says
+   ("When a player exhausts a genome").
+T12 Changed to AsyncTI4's reading: Ignis needs a non-home system with
+   another player's units, and destroys an enemy unit there.
+T6-T11, T13-T24 kept as built: each follows the card's words the way the
+   matching base-game cards already work (Airo Shir Aur, Confused Sage,
+   Sabotage, the Quietus ...).
+
+New in 0.89.1 - my readings, V1-V14. Please mark each OK or tell me how it
+should go:
+V1 The Veiled Heart variant: New Game > Game options > a new "Twilight's
+   Fall" section (off by default). Spliced cards and paradigms are gained
+   face down; the cards drawn for a splice stay secret as they are passed.
+V2 Revealing "at any time": offered on your turn (action list: "Reveal
+   face-down cards" - it doesn't use your action), at the start of every
+   combat you are in, and at the start of the strategy phase. Not inside
+   every card window - tell me if you want more moments.
+V3 A face-down card someone else targets (Transpose, Genophage) shows as
+   "a face-down ... card"; a card that changes hands stays face down for
+   its new owner. Your own face-down cards are marked on the kings' sheet.
+V4 The computer players reveal their cards at their first chance (they
+   don't keep secret cards back - the hidden information only helps you).
+V5 Morphwing: your fighters may land in your invasions (as the Matriarch
+   did); after the combat you choose, per planet, how many become infantry -
+   the rest go back to the space area.
+V6 The Dragon, Freed: when it bombards, it also rolls its bombardment
+   against every other planet with ground forces in its system and in each
+   adjacent system - yours too - one roll per planet (the controller's
+   ground forces take the hits). With nothing to bombard in its own system
+   you are asked whether to use it on the planets around.
+V7 Prototype War Sun: other players' units in its system lose Planetary
+   Shield; it moves into and through supernovas, and so do ships moving in
+   the same move as a war sun.
+V8 Ambassador: "units transported by Ambassadors" - taken as "you have a
+   carrier in that system" (the game doesn't record which ship carried
+   which unit). Asked when a planet you commit to holds another player's
+   ground forces.
+V9 Enigma (Il Na Viroset's flagship): ignores every anomaly for its
+   movement - asteroid fields, nebulae, supernovas, gravity rifts (no +1,
+   no roll).
+V10 Nightbloom: production in the system it left and in each system on its
+   way - a shortest way, since the game doesn't keep the route.
+V11 Tizona +1 move with 4 units aboard, Enigma -1 per unit aboard: the
+   fighters and ground forces moving out of its system with it (other
+   ships' capacity used first).
+V12 Colada: each transported mech gives the best ship with capacity in its
+   system 1 more combat die. Bone Picked Clean: each captured infantry
+   spent rerolls one mech's missed dice. The Faces of Janovet: the unit
+   abilities (barrage, bombardment, space cannon, sustain) of the
+   destroyer / cruiser / dreadnought upgrades you own.
+V13 A card you gain (or reveal) is shown large until A, as a new action
+   card is.
+V14 The computer players now pick their Mahact king with a taste of their
+   own, so every king gets played (before: always the same six).
+
+0.89.0 - TWILIGHT'S FALL (ANSWERED - see 0.89.1 above; then on the Modules list). You
+play one of the eight Mahact kings: the starting draft of faction reference
+cards gives your seat, home system and starting units, then Determine King
+and the inaugural splice. Abilities, unit upgrades, genomes and paradigms
+are spliced during the game with the eight Twilight's Fall strategy cards
+(Lux .. Aeterna); edicts replace agendas (the benediction phase, the
+tyrant); no technology deck. All 50 action cards (44 kinds) are in, with
+the cards' exact wording. The kings' sheet (MENU > Faction sheet) shows
+every card you own; A opens one. The tyrant token shows wherever the
+speaker token does. My readings, T1-T24 - please mark each OK or tell me
+how it should go:
+T1 Seats are fixed by the starting draft (no reseating afterwards).
+T2 Each player chooses their home system before the galaxy is built (the
+   galaxy needs the homes).
+T3 The inaugural splice's final keep may take a faction technology
+   (Wavelength / Antimatter) instead of a card.
+T4 Censure lasts until the end of the next status phase.
+T5 Shatter on a genome: so far only the genomes the Twilight's Fall rules
+   exhaust themselves (Experimental, Hyper, Research, Valiant) can be
+   cancelled - not yet the genomes with a faction agent's ability.
+T6 Magnificence: any player's units (as Airo Shir Aur); the fight is with
+   the player who has the most ships in that system.
+T7 Lash: a unit of ANOTHER player in that system that costs the same or
+   less.
+T8 Atomize: every other unit in the system - every player's ships, and
+   the ground forces and structures on its planets.
+T9 Meddle / Meld: on combat rolls and unit ability rolls (space cannon,
+   barrage, bombardment), as Confused Sage - not on other dice.
+T10 Timestop: your action happens in the middle of the active player's
+   tactical action; theirs then goes on as it was.
+T11 Locust: infantry on planets or in space areas; "a different player
+   than the previous infantry, if able".
+T12 Ignis: any unit in that system (structures too, any player's).
+T13 Unravel on your own relic: The Fracture needs Thunder's Edge ticked;
+   without it nothing more happens.
+T14 Divinity: any destruction (hits, abilities), not a removal; one unit.
+T15 Reflect: the commodities first, then the conversions.
+T16 Trine: all your space cannon units within 2 systems (not only deep
+   space cannon ones).
+T17 Starflare: 3 units per player in EACH of those systems.
+T18 Twinning: only when you could resolve that card's action yourself now.
+T19 Triune: any 3 of your fighters in systems with or next to that
+   player's units (the ones from the biggest groups go first).
+T20 Smothering Presence: as the Quietus - no Production, Planetary Shield,
+   Sustain Damage, space cannon, barrage or bombardment for those units.
+T21 Starlancer XI fights as a ship in space combat at its printed combat
+   value (no Z-Grav penalty).
+T22 Lakoe's Roots: each new mech may be moved to any planet you control
+   right after it is produced.
+T23 Production Biomes: once per production in a system with your space
+   dock; the other player is your choice.
+T24 Guild Agents: once per action, after your tactical move puts infantry
+   (in space) into a system with another player's units.
+Still to come (all done in 0.89.1): Nightbloom, Tizona, Colada, Enigma and
+The Faces of Janovet (king units), Bone Picked Clean's reroll; Morphwing's
+invasion, The Dragon, Freed's bombardment, Prototype War Sun's supernovas,
+Ambassador (unit upgrades); the Veiled Heart variant; the cards drawn
+large when you splice them.
+
+0.88.0 - Blue Reverie's fifth and last faction: the Uydai Conclave, a
+secret unlockable like the others (its own Career league, "Starlit
+Pilgrimage"). The cards' exact wording. My readings, Q1-Q16 - please mark
+each OK or tell me how it should go:
+Q1 The plan cards: their own text isn't in any source I could reach (the
+   faction sheet only says "plan cards"). Built as AsyncTI4 plays them:
+   four plans - Tactical Action, Component Action, Strategic Action (only
+   while they hold a strategy card they haven't used) and Pass (only when
+   they have none left). Revealed at the start of their turn: ACCEPT it =
+   gain 1 path token (at most 8) and that turn's action must be of that
+   kind; REFUSE it = lose 1 path token. If you have the plan cards' real
+   text, send it and I'll match it.
+Q2 "if able": a plan that can't be carried out when it is revealed (a
+   Tactical Action with no tactic token left, a Component Action with none
+   available) does nothing - no token gained or lost.
+Q3 The first turn of each round has no plan to reveal (a plan is only
+   placed at the end of a turn on which they didn't pass). Only the Uydai
+   can read their face-down plan; everyone else sees "face down".
+Q4 Following a plan: free things (Negotiate, Narrow Way, Reides Lupaat,
+   Messiah Protocols...) aren't actions and stay open; the plan only
+   decides the turn's action. A Component Action = any component action
+   (action card, technology, relic, faction ability...).
+Q5 The Starlit Path: "any strategy card" = any of the 8, held by anyone or
+   by nobody, their own included. 5 path tokens: it costs a strategy token
+   as a secondary normally does (Leadership's needs none); 8 path tokens:
+   no token. The secondary's other costs stay (Technology's resources...).
+Q6 Narrow Way "At any time": offered on their own turn (a free option) and
+   when another player invades one of their planets, before the ground
+   combat - not at every moment of the game (too many prompts). The 2
+   infantry come from anywhere on the board (planets, or aboard ships in
+   space) - not a move, no distance. The redistributed command token moves
+   between their tactic / fleet / strategy pools.
+Q7 Harvest (Uikos, their legendary home planet): 1 commodity goes on the
+   card each time anyone gains a path token (only the Uydai have them). The
+   holder of Uikos takes them when they pass, up to their commodity value;
+   the card empties (the rest go back to the supply).
+Q8 Garstil (agent): any player's draws - action cards (one of the cards
+   drawn at once), secret objectives, exploration cards and relics. Not
+   agendas or public objectives (those are revealed, not drawn); not during
+   setup. For another player: the Uydai exhaust it and gain 1 commodity
+   when they offer; that player then decides whether to swap the card.
+Q9 Reides Lupaat (commander): once in each of their turns (a free option);
+   "non-objective common deck" = action cards, agendas, the 4 exploration
+   decks, relics. Only they see the card. Unlock "Lose control of a
+   planet": any way of losing one counts.
+Q10 Londor II (hero): after they activate a non-home system, every unit of
+   theirs counts as adjacent to it this tactical action - their ships may
+   move in from anywhere (as with the Spatial Conduit Cylinder) and their
+   PDS anywhere may fire space cannon at it. Ground forces still travel on
+   ships. Purged when used.
+Q11 Messiah Protocols: a free option during their turns in the action
+   phase (it doesn't use the action); trade goods count as influence; 1
+   infantry per planet, as many planets as influence spent, limited by
+   their reinforcements.
+Q12 Navigation Relays: offered after they activate a system, only when a
+   ship of theirs held by a command token could reach it.
+Q13 Desert Sage (flagship): after the dice of each round of combat in its
+   system (space combat, or ground combat on a planet there), they choose:
+   reroll one of their own misses, or make the opponent reroll one of their
+   hits. Fulgurite (mech): +1 in round 2, +2 in round 3, ... of a combat.
+Q14 Prescient Warriors (breakthrough - Thunder's Edge games): with Infantry
+   II, their infantry become Death Commandos. Each one destroyed (not
+   removed) rolls: 6+ goes on the card, otherwise they may destroy 1
+   infantry on that planet (any other player's, or a neutral one). Those on
+   the card come back at the end of the Uydai's turn onto a legendary planet
+   they control (with none, they wait). Infantry II's own return roll
+   doesn't happen for them.
+Q15 Eerie Predictions (note): its holder uses it at the start of the status
+   phase - any 1 deck, objective decks included - then it goes back to the
+   Uydai. Hidden Oasis (Monuments+): at the start of their turn, with a
+   command token of theirs in the monument's system, exhaust it to swap the
+   face-down plan for another one.
+Q16 Their setup, from AsyncTI4's data: 3 carriers, 4 fighters and 5
+   infantry - no space dock and no PDS - on Uikos (1 resource, 1
+   influence), commodities 5, starting with Gravity Drive and Dacxive
+   Animators. Built as given: they produce nothing until they build a
+   space dock, so the bots take Construction first (with that, 25 wins in
+   150 Competitive test games - the fair share; without it, 15). Is that
+   their real setup?
+Fixed on the way (found by the test games, new games only - older saves
+replay as they were): Colonial Redistribution (Absol's agendas) with the
+Atokera's Living Metals - units it keeps on the elected planet aren't
+"removed" (so not placed at home a second time), and nobody places 3
+infantry beside them (Living Metals also forbids placing other players'
+units on a planet the Atokera control). Before, two players' ground forces
+could end up sharing that planet.
+
+THE BLUE REVERIE DEBUG PASS (2026-11-25, your request 11:49 - the Faction
+Review Process, checkpoint 1 for all five; reports sent in the chat):
+- Caled (Belkosea) - YOUR ANSWER 11:53 "Any active system": it fires once a
+  system is active - right after the activation (before anything moves),
+  after movement and at each combat round - when its line reaches another
+  player's ships there (that player picks the ship). The turn menu shows it
+  greyed with when it can fire. (The designer's note in AsyncTI4 says
+  "combat only"; your call was the card's own "active system".)
+- Razalka Gris (Belkosea) and Magruda (Atokera): a person holding them is
+  asked for ANY player (activation / votes), with "don't ask again this
+  round" - as the Discordant Stars agents; bots only for themselves or a
+  promise. Zhroth Khuvad (Qhet) and Garstil (Uydai) got the same "don't ask
+  again this round" answer.
+- Colonial Redistribution with Living Metals (see above).
+- Your calls: Ciphus Gault only in space combat, all barrage units at once
+  (B2); Mirrorshard I's text (A3); Nokash on their turn only (P1); the Uydai
+  readings Q1-Q16 above.
+
+0.87.0 - Blue Reverie's fourth faction: the Qhet Republic, a secret
+unlockable like the others (its own Career league). The cards' exact
+wording. These are the readings I sent you on 2026-11-24 (21:06, Q1-Q14).
+
+YOUR ANSWERS 2026-11-25 06:17: all OK as built - Q5 "your initial
+interpretation was correct", Q10 "Ok, and yes", Q13 "that makes sense".
+Listed here by the ability's name:
+Q1 Data Recovery: automatic, once per action - during ANOTHER player's
+   action (any phase step of it), the first time 1 or more Qhet units are
+   destroyed, 1 of that active player's control tokens goes on the Qhet
+   sheet. Not during the Qhet's own actions (their own token would do
+   nothing). Units removed (not destroyed) don't count.
+Q2 Black Ops: after the Qhet win a combat as the attacker (the active
+   player - space combat or invasion) against a player with 3 or more of
+   their tokens on the sheet: return 3 of them for a command token, 2
+   action cards or a secret objective. (The hero's token removal comes
+   first when both apply.)
+Q3 Tempest Squads: while the Qhet are the active player, 2 infantry in the
+   active system don't count against their ships' capacity - also when the
+   ships carry them there in this tactical action (2 more infantry can come
+   along into the active system).
+Q4 Commando I / II: no space cannon fires at them - space cannon defense
+   only shoots at their mechs (and nobody is asked when only Commandos
+   land). Commando II: destroyed ones always go on the card (no roll) and
+   come back at the start of the Qhet's turn on planets with their space
+   docks, one at a time; with no such planet they wait on the card.
+Q5 Battlecruiser II: when the active system contains another player's
+   units, the cruiser may move through systems with ships of OTHER players
+   - not past the ships of the players whose units are in the active system.
+Q6 Basilisk (mech): after the Qhet gain control of the planet it is on,
+   produce up to 2 infantry there at the usual cost (1 resource for 2) -
+   asked for each Basilisk on that planet.
+Q7 Khage (flagship) / Q8 Alloy Shipments: hits that cannot be canceled are
+   assigned first and can't be cancelled by SUSTAIN DAMAGE or by cards
+   (Shields Holding, Carapace Plating, ...); a Planetary Shield still stops
+   the Khage's bombardment (that isn't cancelling a hit). Alloy Shipments:
+   its holder plays it at the start of a round of combat they fight,
+   choosing up to 3 of their units; it goes back to the Qhet after that
+   round.
+Q9 Zhroth Khuvad (agent): after any system is activated, the Qhet may
+   exhaust it; the ACTIVE player picks a non-faction unit upgrade they
+   could research (not one they own) and has it until the end of that
+   tactical action, then returns it. Sellable in Negotiations ("use your
+   agent for me").
+Q10 Ghaist Asmora (commander): after an action in which they won a combat,
+   an additional action - again after that one, if they win again. Unlock
+   "Win 2 combats in 1 turn": any player's turn counts.
+Q11 Tvor Khage (hero): an ACTION; until the end of the game round, each
+   combat they win against a player with a token on their sheet removes 1
+   of their command tokens from the active system (if one is there). Purged
+   at the end of the round.
+Q12 Duranium Outfitting (breakthrough): at the start of ground combat, 1 of
+   their infantry there gains SUSTAIN DAMAGE for that combat (the game
+   doesn't tell plastic pieces from tokens: any 1 infantry).
+Q13 Sacred Pools (Monuments+): when Qhet infantry would be destroyed, they
+   may exhaust the card to place them on the monument's planet instead -
+   not for infantry already on that planet (they'd stay where they are).
+Q14 The Qhet are unlocked by their own Career league, like the other Blue
+   Reverie factions; once unlocked, the bots can play them too.
 
 0.86.0 - no new rules questions: Competitive bots guard their systems
 against attacks a rival would really make, and the three Blue Reverie
-factions have their voices. The 0.85.3 reading below still waits for you.
+factions have their voices. Your answer of 2026-11-24 20:06 to the 0.85.3
+reading below: once you unlock a Blue Reverie faction, the bots can play it
+too - which is how the game already works (since 0.85.3), so nothing changed.
 
 0.85.3 - your answers of 2026-11-24 13:08: P1 back to the card (only the
 Pharad'n purge a tomb, when they take its planet - games started in 0.85.0
 to 0.85.2 keep the old way); the Blue Reverie factions are secret
 unlockables (nobody plays one until you finish its league; no Modules box).
-One reading to check: once unlocked, a faction is in every game you set up
-for everyone - you and the bots. Say if bots should never play them.
+Once unlocked, a faction is in every game you set up for everyone - you and
+the bots (YOUR ANSWER 20:06: yes, bots should be able to play them too).
 
 0.85.2 - the three Blue Reverie leagues and the new league descriptions.
 

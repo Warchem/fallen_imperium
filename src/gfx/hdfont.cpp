@@ -1,5 +1,6 @@
 #include "gfx/hdfont.h"
 
+#include <cstdlib>
 #include <map>
 
 #include "gfx/canvas.h"
@@ -58,7 +59,10 @@ int faceOf(const FontData& f) {
 
 }  // namespace
 
-bool available() { return faces()[0].ok; }
+bool available() {
+    static const bool off = std::getenv("TI4_NO_HDFONT") != nullptr;  // (test only: draw as the Miyoo does - the bitmap letters)
+    return !off && faces()[0].ok;
+}
 
 const Glyph* glyph(const FontData& f, uint32_t cp, float scale) {
     static std::map<uint64_t, Glyph> cache;

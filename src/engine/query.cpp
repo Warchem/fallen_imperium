@@ -1,10 +1,12 @@
 #include "engine/query.h"
+#include "engine/tf.h"
 #include "engine/breakthroughs.h"
 #include "engine/map.h"
 
 #include <algorithm>
 #include <cstring>
 #include <deque>
+#include <map>
 #include <set>
 
 namespace ti {
@@ -52,6 +54,7 @@ bool x89Omega(const Game& g, int p) {
 }
 
 bool ownsTechKey(const Game& g, int p, const char* key) {
+    if (tfOn(g)) return tfOwnsTechKey(g, p, key);  // (0.89.0) Twilight's Fall: no technologies - abilities with their words
     int t = techByKey(key);
     if (t < 0 || p < 0 || p >= g.numPlayers) return false;
     if (t == g.fx.blankTech && p == g.fx.blankOwner) return false;  // Sanctification Field (Discordant Stars): no text now
@@ -69,6 +72,7 @@ bool ownsTechKey(const Game& g, int p, const char* key) {
 std::string playerName(const Game& g, int p) {
     if (p == kNeutral) return "Neutral";
     if (p < 0 || p >= g.numPlayers) return "?";
+    if (g.players[p].faction < 0) return "Player " + std::to_string(p + 1);  // (0.89.0: Twilight's Fall before Determine King)
     return factionShortName(g.players[p].faction);
 }
 
@@ -120,7 +124,7 @@ uint8_t qeWormholes(const Game& g, int sys) {
     return uint8_t(w & (kAlpha | kBeta));
 }
 bool qeLinked(const Game& g, int p, int a, int b) {
-    return a != b && p >= 0 && p < g.numPlayers && isFaction(g, p, "ghost") && qeWormholes(g, a) && qeWormholes(g, b);
+    return a != b && p >= 0 && p < g.numPlayers && facAb(g, p, "ghost", tfa::QuantumEntanglement) && qeWormholes(g, a) && qeWormholes(g, b);
 }
 
 bool areNeighbours(const Game& g, int a, int b) {
@@ -142,7 +146,7 @@ bool areNeighbours(const Game& g, int a, int b) {
     // (fixes 24, LRR 60.3) neighbours with the Creuss where Quantum Entanglement makes the systems adjacent for them
     if (g.fixes >= 24)
         for (int c : {a, b}) {
-            if (!isFaction(g, c, "ghost")) continue;
+            if (!facAb(g, c, "ghost", tfa::QuantumEntanglement)) continue;
             for (int x : c == a ? pa : pb)
                 for (int y : c == a ? pb : pa)
                     if (qeLinked(g, c, x, y)) return true;
@@ -176,7 +180,7 @@ bool neighboursWithAll(const Game& g, int p) {
     }
     for (int q = 0; q < g.numPlayers; ++q)
         if (q != p && !g.players[q].eliminated && !(((tie && !isFaction(g, q, "empyrean") ? untied : touched) >> q) & 1) &&
-            !(g.fixes >= 24 && (isFaction(g, p, "ghost") || isFaction(g, q, "ghost") || g.fx.taivra) && areNeighbours(g, p, q)))  // (LRR 60.3)
+            !(g.fixes >= 24 && (facAb(g, p, "ghost", tfa::QuantumEntanglement) || facAb(g, q, "ghost", tfa::QuantumEntanglement) || g.fx.taivra) && areNeighbours(g, p, q)))  // (LRR 60.3)
             return false;
     return true;
 }
@@ -233,6 +237,7 @@ void attachBonus(const Game& g, int planet, int& res, int& inf, int& skips) {
     if (ps.owner >= 0 && ps.owner < g.numPlayers && ps.units[size_t(ps.owner)].n[int(UnitType::SpaceDock)]) {
         const char* k = kUnits[g.players[size_t(ps.owner)].unit[int(UnitType::SpaceDock)]].key;
         if (!std::strncmp(k, "bastion_spacedock", 17)) res += k[17] == '2' ? 2 : 1;
+        if (!std::strcmp(k, "tf-heliosentity")) res += 2;  // (0.89.0) Twilight's Fall's Helios Entity
     }
     // Branch Offices (Veldyr notes, Discordant Stars): Tax Haven / Broadcast Hub +1 influence, Reserve Bank / Orbital Shipyard +1 resource
     if (g.modules & kModDiscordant)
@@ -355,8 +360,10 @@ std::vector<int> dhonrazTargets(const Game& g, int p) {
     }
     return out;
 }
+int g_tfCommodityTest = -1;  // (0.89.2, test only: TI4_SIMTFCOMM) every Twilight's Fall king's commodity value
 int commodityValue(const Game& g, int p) {
     if (p < 0 || p >= g.numPlayers) return 0;
+    if (g_tfCommodityTest >= 0 && tfOn(g)) return g_tfCommodityTest + stationsOf(g, p);
     // C.M.O. Ranc (Bentor commander, Discordant Stars): +1
     const int ranc = (g.modules & kModDiscordant) && commanderUsable(g, p, "bentor") ? 1 : 0;
     // Exploit (Olradin, "-" side of The Economy): commodity value 2
@@ -419,6 +426,22 @@ bool scarAt(const Game& g, int sys) {
 // The Quietus (Crimson flagship): while it is in a system with an active breach, other players' units in systems with
 // active breaches lose their unit abilities
 bool quietusAt(const Game& g, int p, int sys) {
+    // (0.89.0) Smothering Presence (Twilight's Fall): "Other players' units in or adjacent to systems that contain your structures lose
+    // all of their unit abilities." - the same as the Quietus for those units
+    if (tfOn(g) && p >= 0 && p < g.numPlayers && sys >= 0 && sys < int(g.systems.size()))
+        for (int c = 0; c < g.numPlayers; ++c) {
+            if (c == p || !tfAbility(g, c, tfa::Smothering)) continue;
+            auto structuresIn = [&](int s) {
+                const SystemState& sy = g.systems[size_t(s)];
+                if (sy.space[size_t(c)].structures()) return true;
+                for (int16_t x : sy.planets)
+                    if (g.planets[size_t(x)].units[size_t(c)].structures()) return true;
+                return false;
+            };
+            if (structuresIn(sys)) return true;
+            for (int16_t a : g.systems[size_t(sys)].adj)
+                if (structuresIn(a)) return true;
+        }
     if (!(g.modules & kModThundersEdge) || p < 0 || p >= g.numPlayers || sys < 0 || sys >= int(g.systems.size()) || g.systems[size_t(sys)].breach != 2)
         return false;
     for (int c = 0; c < g.numPlayers; ++c) {
@@ -446,7 +469,15 @@ bool hasTraitOf(const Game& g, int planet, Trait t) {
     if (t == Trait::None) return false;
     const PlanetDef& d = kPlanets[g.planets[planet].def];
     // Terraform: all three traits; TE: two; Minor Factions (galactic event): a minor faction's planets all three
-    return d.trait == t || d.trait2 == t || g.planets[planet].terraform || g.planets[planet].minor >= 0;
+    if (d.trait == t || d.trait2 == t || g.planets[planet].terraform || g.planets[planet].minor >= 0) return true;
+    // (0.89.0) Twilight's Fall's Terraform: "Planets that contain your structures are treated as having all 3 planet traits"
+    if (tfOn(g))
+        for (int q = 0; q < g.numPlayers; ++q)
+            if (tfAbility(g, q, tfa::Terraform) &&
+                (g.planets[size_t(planet)].units[size_t(q)].count(UnitType::PDS) || g.planets[size_t(planet)].units[size_t(q)].count(UnitType::SpaceDock) ||
+                 (g.fixes >= 46 && g.planets[size_t(planet)].units[size_t(q)].count(UnitType::Monument))))  // (0.89.88: a monument is a structure)
+                return true;
+    return false;
 }
 std::vector<Trait> traitsOf(const Game& g, int planet) {
     std::vector<Trait> v;
@@ -701,6 +732,85 @@ const UnitDef& unitDef(const Game& g, int p, UnitType t) {
         return none[int(t)];
     }
     const UnitDef& d = kUnits[g.players[p].unit[int(t)]];
+    // (0.89.0) Twilight's Fall: the mech unit upgrades add to the king's mech (Valefar Prime: cost -1; Eidolon Terminus: combat -1;
+    // Eidolon Landwaster: +1 die), Echo of Ascension to the flagship (combat -1, +1 die, +1 move, +2 capacity)
+    // (0.89.0) Helios Entity: "This unit's PRODUCTION value is equal to 2 more than the resource value of this planet" (the data gave a
+    // flat 2)
+    // ... and both it and Production Biomes: "Up to 3 fighters in this system do not count against your ships' capacity" (the dock's
+    // capacity is its fighter slots here)
+    if (tfOn(g) && t == UnitType::SpaceDock && (!std::strcmp(d.key, "tf-heliosentity") || !std::strcmp(d.key, "tf-productionbiomes"))) {
+        static UnitDef docks[2];
+        static bool madeD[2] = {false, false};
+        const int i = !std::strcmp(d.key, "tf-heliosentity") ? 0 : 1;
+        if (!madeD[i]) {
+            docks[i] = d;
+            if (i == 0) docks[i].productionPlusResources = true;
+            docks[i].capacity = 3;
+            madeD[i] = true;
+        }
+        return docks[i];
+    }
+    if (tfOn(g) && (t == UnitType::Mech || t == UnitType::Flagship)) {
+        int bits = 0;
+        if (t == UnitType::Mech) {
+            if (tfHasUp(g, p, tfu::ValefarPrime)) bits |= 1;
+            if (tfHasUp(g, p, tfu::EidolonTerminus)) bits |= 2;
+            if (tfHasUp(g, p, tfu::EidolonLandwaster)) bits |= 4;
+        } else if (tfHasUp(g, p, tfu::EchoOfAscension)) {
+            bits = 8;
+        }
+        // (0.89.1) The Faces of Janovet (El Nen Janovet's flagship): "This unit gains the unit abilities ... of your destroyer, cruiser,
+        // and dreadnought unit upgrade technologies." - their ANTI-FIGHTER BARRAGE, BOMBARDMENT, SPACE CANNON, SUSTAIN DAMAGE
+        uint64_t faces = 0;
+        if (t == UnitType::Flagship && tfKingIs(g, p, "pinktf"))
+            for (int u = 0; u < kTfUpgradeCount; ++u)
+                if (tfHasUp(g, p, u) && (kTfUpgrades[u].type == UnitType::Destroyer || kTfUpgrades[u].type == UnitType::Cruiser ||
+                                         kTfUpgrades[u].type == UnitType::Dreadnought))
+                    faces |= uint64_t(1) << u;
+        if (faces) {
+            static std::map<uint64_t, UnitDef> madeF;
+            const uint64_t key = (uint64_t(g.players[p].unit[int(t)]) << 40) | (uint64_t(bits) << 32) | faces;
+            auto it = madeF.find(key);
+            if (it == madeF.end()) {
+                UnitDef x = d;
+                if (bits & 8) {
+                    x.combat = int8_t(std::max(1, x.combat - 1));
+                    x.combatDice = int8_t(x.combatDice + 1);
+                    x.move = int8_t(x.move + 1);
+                    x.capacity = int8_t(x.capacity + 2);
+                }
+                for (int u = 0; u < kTfUpgradeCount; ++u) {
+                    if (!((faces >> u) & 1) || kTfUpgrades[u].unit < 0) continue;
+                    const UnitDef& ud = kUnits[kTfUpgrades[u].unit];
+                    if (ud.afb > 0 && (x.afb <= 0 || ud.afb < x.afb)) x.afb = ud.afb, x.afbDice = ud.afbDice;
+                    if (ud.bombard > 0 && (x.bombard <= 0 || ud.bombard < x.bombard)) x.bombard = ud.bombard, x.bombardDice = ud.bombardDice;
+                    if (ud.cannon > 0 && (x.cannon <= 0 || ud.cannon < x.cannon)) x.cannon = ud.cannon, x.cannonDice = ud.cannonDice;
+                    x.sustain = x.sustain || ud.sustain;
+                }
+                it = madeF.emplace(key, x).first;
+            }
+            return it->second;
+        }
+        if (bits) {
+            static std::map<int, UnitDef> made;
+            const int key = g.players[p].unit[int(t)] * 16 + bits;
+            auto it = made.find(key);
+            if (it == made.end()) {
+                UnitDef x = d;
+                if (bits & 1) x.cost2 = int8_t(std::max(0, x.cost2 - 2));
+                if (bits & 2) x.combat = int8_t(std::max(1, x.combat - 1));
+                if (bits & 4) x.combatDice = int8_t(x.combatDice + 1);
+                if (bits & 8) {
+                    x.combat = int8_t(std::max(1, x.combat - 1));
+                    x.combatDice = int8_t(x.combatDice + 1);
+                    x.move = int8_t(x.move + 1);
+                    x.capacity = int8_t(x.capacity + 2);
+                }
+                it = made.emplace(key, x).first;
+            }
+            return it->second;
+        }
+    }
     // Sanctification Field (Rhodun, 0.43.0 D38): a silenced unit upgrade keeps its numbers but has no abilities
     if (p == g.fx.blankOwner && g.fx.blankTech >= 0 && d.tech == g.fx.blankTech && g.fixes >= 2) {
         static std::vector<UnitDef> mute(static_cast<size_t>(kUnitCount));
@@ -831,6 +941,7 @@ int unitLimit(UnitType t) {
 int unitLimitOf(const Game& g, int p, UnitType t) {
     int n = unitLimit(t);
     if (t == UnitType::Monument) return p >= 0 && p < g.numPlayers && g.players[size_t(p)].unit[int(t)] >= 0 ? 1 : 0;  // (Monuments+)
+    if (t == UnitType::WarSun && tfHasUp(g, p, tfu::DragonFreed)) return 1;  // (0.89.0) The Dragon, Freed: "you can only have 1 war sun"
     if (p < 0 || p >= g.numPlayers || !(g.modules & kModDiscordant)) return n;
     if (isFaction(g, p, "cheiran")) n += t == UnitType::Dreadnought ? 2 : t == UnitType::Mech ? 1 : 0;
     if (isFaction(g, p, "celdauri") && t == UnitType::SpaceDock) n += 1;
@@ -903,7 +1014,7 @@ bool monumentInSpace(const Game& g, int p) {
     int c[3];
     const int n = monumentCards(g, p, c);
     for (int i = 0; i < n; ++i)
-        if (kMonuments[c[i]].places & (kMonEmpty | kMonStation)) return true;
+        if (kMonuments[c[i]].places & (kMonEmpty | kMonStation | kMonSpaceOwned)) return true;
     return false;
 }
 
@@ -958,9 +1069,16 @@ bool monumentFitsSpace(const Game& g, int p, int sys) {
     const int n = monumentCards(g, p, c);
     int m = -1;
     for (int i = 0; i < n; ++i)
-        if (kMonuments[c[i]].places & (kMonEmpty | kMonStation)) m = c[i];
+        if (kMonuments[c[i]].places & (kMonEmpty | kMonStation | kMonSpaceOwned)) m = c[i];
     if (m < 0 || sys < 0 || sys >= int(g.systems.size())) return false;
     const SystemState& s = g.systems[size_t(sys)];
+    // (0.89.88) the Halo Cortex: "placed in the space area of a system that contains a planet you control"
+    if (kMonuments[m].places & kMonSpaceOwned) {
+        if (s.offBoard || s.def < 0 || s.isHyperlane()) return false;
+        for (int16_t x : s.planets)
+            if (g.planets[size_t(x)].owner == p && !g.planets[size_t(x)].destroyed && !isStation(g, x)) return true;  // (stations aren't planets)
+        return false;
+    }
     // (0.82.1) The Seraph Data Center (Last Bastion): "This unit is a space station and placed in the space area of a system that
     // contains your ships and exactly 1 non-legendary planet." Read as: the system's planets - space stations aren't planets (TE
     // rulebook) - are exactly 1, and that one isn't legendary (RULES-CHECK M32).
@@ -1072,7 +1190,7 @@ int capturedFrom(const Game& g, int owner, UnitType t) {
 }
 
 int amalgamationOwn(const Game& g, int p, UnitType t) {
-    if (g.fixes < 35 || p < 0 || p >= g.numPlayers || t == UnitType::Fighter || t == UnitType::Infantry || !isFaction(g, p, "cabal")) return 0;
+    if (g.fixes < 35 || p < 0 || p >= g.numPlayers || t == UnitType::Fighter || t == UnitType::Infantry || !facAb(g, p, "cabal", tfa::Amalgamation)) return 0;
     int n = 0;
     for (int16_t c : g.players[size_t(p)].captured)
         if (c / 16 == p && c % 16 == int(t)) ++n;
@@ -1137,9 +1255,23 @@ bool isAnomaly(const Game& g, int s) {
     return false;
 }
 
+// (0.89.0) Twilight's Fall: a space dock of p in sys, p owning Dimensional Tear's card (in a space area too: Floating Factories)
+bool dimensionalTearOf(const Game& g, int sys, int p) {
+    if (sys < 0 || p < 0 || p >= g.numPlayers || !tfAbility(g, p, tfa::DimensionalTear)) return false;
+    if (g.systems[size_t(sys)].space[size_t(p)].count(UnitType::SpaceDock)) return true;
+    for (int16_t x : g.systems[size_t(sys)].planets)
+        if (g.planets[size_t(x)].units[size_t(p)].count(UnitType::SpaceDock)) return true;
+    return false;
+}
+
 bool dimensionalTear(const Game& g, int sys) {
     // Dimensional Tear (Vuil'raith space dock): the system is a gravity rift
     if (sys < 0) return false;
+    if (tfOn(g)) {
+        for (int q = 0; q < g.numPlayers; ++q)
+            if (!g.players[size_t(q)].eliminated && dimensionalTearOf(g, sys, q)) return true;
+        return false;
+    }
     static const int cabal = findFaction("cabal");
     int c = -1;
     for (int q = 0; q < g.numPlayers && c < 0; ++q)
@@ -1150,15 +1282,40 @@ bool dimensionalTear(const Game& g, int sys) {
     return false;
 }
 
+bool helTitans(const Game& g, int p) { return tfOn(g) ? tfHasUp(g, p, tfu::HelTitan) : isFaction(g, p, "titans"); }
+
 int groundForcesOn(const Game& g, int p, int planet) {
     const Force& f = g.planets[planet].units[p];
     // Hel-Titan (Titans PDS): also a ground force
-    return f.groundForces() + (isFaction(g, p, "titans") ? f.count(UnitType::PDS) : 0) + (pyramidOn(g, p, planet) ? 1 : 0);  // (0.85.0 Black Pyramid)
+    return f.groundForces() + (helTitans(g, p) ? f.count(UnitType::PDS) : 0) + (pyramidOn(g, p, planet) ? 1 : 0)  // (0.85.0 Black Pyramid)
+           + avatarCount(g, p, f);  // (0.89.88) Avatar of Mirrors: a mech
+}
+
+bool avatarMech(const Game& g, int p) { return (g.modules & kModMonuments) && p >= 0 && p < g.numPlayers && monCardHas(g, p, "pinktf"); }
+int avatarCount(const Game& g, int p, const Force& f) { return f.count(UnitType::Monument) && avatarMech(g, p) ? f.count(UnitType::Monument) : 0; }
+
+int cathedralInfantry(const Game& g, int p, int sys) {
+    if (!(g.modules & kModMonuments) || p < 0 || p >= g.numPlayers || sys < 0) return 0;
+    int s = -1;
+    if (!monAbilityAt(g, p, "blacktf", &s) || s != sys) return 0;
+    int n = 0;
+    for (int16_t c : g.players[size_t(p)].captured) n += c % 16 == int(UnitType::Infantry) ? 1 : 0;
+    return n;
+}
+
+bool coexistBarred(const Game& g, int planet) {
+    if (!(g.modules & kModMonuments) || !(g.modules & kModTwilight) || planet < 0 || planet >= int(g.planets.size())) return false;
+    const int sys = g.planets[size_t(planet)].system;
+    for (int q = 0; q < g.numPlayers; ++q) {
+        int s = -1;
+        if (!g.players[size_t(q)].eliminated && monAbilityAt(g, q, "greentf", &s) && s == sys) return true;
+    }
+    return false;
 }
 
 int amalgamationSavings(const Game& g, int p, const int counts[kUnitTypes]) {
     // Amalgamation (Vuil'raith): each captured unit of a type pays for one produced unit of that type
-    if (!isFaction(g, p, "cabal") || g.players[p].captured.empty()) return 0;
+    if (!facAb(g, p, "cabal", tfa::Amalgamation) || g.players[p].captured.empty()) return 0;
     int rest[kUnitTypes];
     bool any = false;
     for (int t = 0; t < kUnitTypes; ++t) {
@@ -1194,6 +1351,17 @@ int forceCapacity(const Game& g, int p, const Force& f) {
     if (dock.spaceOnly) cap += f.count(UnitType::SpaceDock) * dock.capacity;
     const UnitDef& pds = unitDef(g, p, UnitType::PDS);  // Gauss Cannon II (Mirveda, Discordant Stars): capacity 1
     if (pds.spaceOnly) cap += f.count(UnitType::PDS) * pds.capacity;
+    if (f.count(UnitType::Monument)) {  // (0.89.88) the Halo Cortex (Il Na Viroset's monument): CAPACITY 3 in its space area
+        const UnitDef& mon = unitDef(g, p, UnitType::Monument);
+        if (mon.spaceOnly) cap += f.count(UnitType::Monument) * mon.capacity;
+    }
+    // (0.89.88) Caracas (the Saint of Swords' monument): the destroyers / cruisers chosen at the start of this tactical action have
+    // capacity 1 (those without a capacity) - up to as many as were chosen, wherever they are now
+    if (g.fx.caracasOwner == p && p >= 0) {
+        const UnitType dc[2] = {UnitType::Destroyer, UnitType::Cruiser};
+        for (int i = 0; i < 2; ++i)
+            if (g.fx.caracasN[i] && f.count(dc[i]) && unitDef(g, p, dc[i]).capacity <= 0) cap += std::min<int>(f.count(dc[i]), g.fx.caracasN[i]);
+    }
     if (g.dsCapBonus == p && cap > 0) {  // Strike Team Coordinator (Vaylerian commander): +2 this action
         // 0.43.4 (owner, D7: exactly as the card - 1 ship of your choice): only a group with that ship in it
         if (g.fixes < 5) cap += 2;
@@ -1258,6 +1426,15 @@ int capacityOverflow(const Game& g, int p, int sys) { return overflowOf(g, p, sy
 bool fightersFree(const Game& g, int p) { return unitDef(g, p, UnitType::Fighter).move > 0; }
 
 int overflowOf(const Game& g, int p, int sys, const Force& f) {
+    // (0.89.0) A Strangled Whisper (the Sickening Lurch's flagship): "This ship can transport any number of infantry and fighters and
+    // they do not count against this ship's capacity."
+    if (f.count(UnitType::Flagship) && (f.count(UnitType::Infantry) || f.count(UnitType::Fighter)) && tfKingIs(g, p, "blacktf")) {
+        Force fewer = f;
+        fewer.n[int(UnitType::Infantry)] = 0;
+        fewer.n[int(UnitType::Fighter)] = 0;
+        fewer.dmg[int(UnitType::Infantry)] = fewer.dmg[int(UnitType::Fighter)] = 0;
+        return overflowOf(g, p, sys, fewer);
+    }
     // Flotilla (Dih-Mohn, Discordant Stars): no more infantry than non-fighter ships in a space area
     if ((g.modules & kModDiscordant) && p >= 0 && p < g.numPlayers && isFaction(g, p, "dihmohn") && f.count(UnitType::Infantry) > f.nonFighterShips()) {
         Force fewer = f;
@@ -1266,7 +1443,9 @@ int overflowOf(const Game& g, int p, int sys, const Force& f) {
         return extra + overflowOf(g, p, sys, fewer);
     }
     const int cap = forceCapacity(g, p, f) - ladyCut(g, p, sys, f);
-    const int gf = f.groundForces() - (argentMechFree(g, p, f) || eidolonShip(g, p) ? f.count(UnitType::Mech) : 0);  // (Eidolon Maximum: a ship)
+    const int gf = f.groundForces() - (argentMechFree(g, p, f) || eidolonShip(g, p) ? f.count(UnitType::Mech) : 0)  // (Eidolon Maximum: a ship)
+                   - tempestSquadsFree(g, p, sys, f.count(UnitType::Infantry))                                        // (0.87.0) Tempest Squads (Qhet)
+                   + avatarCount(g, p, f);  // (0.89.88) Avatar of Mirrors, carried
     // Age of Fighters (galactic event): fighters that count against the fleet pool carry 1 ground force each
     if (fightersFree(g, p)) return std::max(0, gf - cap - (eventOn(g, kEvFighters) ? f.count(UnitType::Fighter) : 0));
     int fighters = std::max(0, f.count(UnitType::Fighter) - dockFighterSlots(g, p, sys));
@@ -1278,7 +1457,8 @@ int overflowOf(const Game& g, int p, int sys, const Force& f) {
 int excessFighters(const Game& g, int p, int sys, const Force& f) {
     if (!fightersFree(g, p)) return 0;
     const int cap = forceCapacity(g, p, f) - ladyCut(g, p, sys, f);
-    const int gf = f.groundForces() - (argentMechFree(g, p, f) || eidolonShip(g, p) ? f.count(UnitType::Mech) : 0);
+    const int gf = f.groundForces() - (argentMechFree(g, p, f) || eidolonShip(g, p) ? f.count(UnitType::Mech) : 0) -
+                   tempestSquadsFree(g, p, sys, f.count(UnitType::Infantry)) + avatarCount(g, p, f);  // (0.87.0) Tempest Squads (Qhet)
     int fighters = std::max(0, f.count(UnitType::Fighter) - dockFighterSlots(g, p, sys));
     if (const int rc = raiderCapacity(g, p, f)) return std::max(0, fighters - std::max(0, (cap - rc) - std::max(0, gf - rc)));
     if (curatorHalf(g, p)) return std::max(0, fighters - 2 * std::max(0, cap - gf));  // (two to a slot)
@@ -1287,6 +1467,11 @@ int excessFighters(const Game& g, int p, int sys, const Force& f) {
 
 int fleetUse(const Game& g, int p, int sys, const Force& f) {
     int n = f.nonFighterShips() + (eidolonShip(g, p) ? f.count(UnitType::Mech) : 0);  // (Eidolon Maximum, 0.44.4)
+    // (0.89.88) the Halo Cortex (Il Na Viroset's monument): "1 ship in this system does not count against your fleet limit."
+    if (n > 0 && sys >= 0 && (g.modules & kModMonuments) && p >= 0 && p < g.numPlayers) {
+        int hs = -1;
+        if (monAbilityAt(g, p, "purpletf", &hs) && hs == sys) --n;
+    }
     // Networked Command (Ghoti, Discordant Stars): up to 3 ships in their home system don't count
     if ((g.modules & kModDiscordant) && p >= 0 && p < g.numPlayers && sys == g.players[size_t(p)].homeSystem && owns(g, p, "dsghotg"))
         n = std::max(0, n - 3);
@@ -1297,7 +1482,7 @@ int fleetUse(const Game& g, int p, int sys, const Force& f) {
     if (!extra) return n;
     // Hybrid Crystal Fighter II (Naalu): each counts as half a ship, rounded up
     // (Eye of the Curator, 0.43.0 - 0.44.9 fixes 13: half a slot of capacity instead, a whole ship in the fleet pool)
-    if (!std::strcmp(unitDef(g, p, UnitType::Fighter).key, "naalu_fighter2") ||
+    if (!std::strcmp(unitDef(g, p, UnitType::Fighter).key, "naalu_fighter2") || tfHasUp(g, p, tfu::HybridCrystal) ||
         (!std::strcmp(unitDef(g, p, UnitType::Fighter).key, "mirveda_fighter3") && !curatorHalf(g, p)))
         extra = (extra + 1) / 2;
     return n + extra;
@@ -1657,6 +1842,16 @@ bool anyPuppet(const Game& g, int obs, int q) {
 }
 
 bool magmusProduction(const Game& g, int p, int sys) {
+    // (0.89.0) Twilight's Fall's card: "Each supernova that does not contain other players' units and each system that contains 1 or
+    // more of your war suns gains the PRODUCTION 5 ability as if it were one of your units."
+    if (tfOn(g)) {
+        if (!tfAbility(g, p, tfa::MagmusReactor) || sys < 0) return false;
+        if (g.systems[size_t(sys)].space[size_t(p)].count(UnitType::WarSun)) return true;
+        if (!(g.systems[size_t(sys)].d().anomalies & kSupernova)) return false;
+        for (int q = 0; q < kSides; ++q)
+            if (q != p && hasUnits(g, q, sys)) return false;
+        return true;
+    }
     // Magmus Reactor: a supernova with your units has Production 5
     return !magmusOriginal(g) && (g.systems[sys].d().anomalies & kSupernova) && owns(g, p, "mr") && hasUnits(g, p, sys);
 }
@@ -1750,7 +1945,7 @@ int fleetLimit(const Game& g, int p) {
     int edict = 0;  // Edict (Mahact): other players' tokens in the fleet pool count too
     for (int q = 0; q < g.numPlayers; ++q)
         if ((g.players[p].edict >> q) & 1) ++edict;
-    return g.players[p].fleet + edict + (isFaction(g, p, "letnev") ? 2 : 0);  // Armada
+    return g.players[p].fleet + edict + (facAb(g, p, "letnev", tfa::Armada) ? 2 : 0);  // Armada (0.89.0: or its card)
 }
 
 int unitCost2(const Game& g, int p, UnitType t) {
@@ -1769,6 +1964,7 @@ int unitsCostValue(const Game& g, int p, const int counts[kUnitTypes]) {
     return cost;
 }
 int productionCost(const Game& g, int p, const int counts[kUnitTypes]) {
+    if (tfOn(g) && g.tf.freeProduction) return 0;  // (0.89.0) Sanction of the Quieron
     int cost = 0, any = 0;
     const bool feng = counts[int(UnitType::Flagship)] > 0 && commanderUsable(g, p, "nomad");  // Navarch Feng
     for (int t = 0; t < kUnitTypes; ++t) {
@@ -1779,6 +1975,8 @@ int productionCost(const Game& g, int p, const int counts[kUnitTypes]) {
         cost += (counts[t] * unitCost2(g, p, UnitType(t)) + 1) / 2;
     }
     if (any && owns(g, p, "st") && !(g.fixes >= 9 && g.fx.noSarween)) cost = std::max(0, cost - 1);
+    // (0.89.0) Sled Factories: "When 1 or more of your units use PRODUCTION: Reduce the combined cost of the produced units by 2."
+    if (any && tfOn(g) && tfAbility(g, p, tfa::SledFactories) && !g.fx.noSarween) cost = std::max(0, cost - 2);
     if (any && relicHeld(g, p, "boon_of_the_cerulean_god")) cost = std::max(0, cost - 1);  // Accretion Engine
     return cost;
 }
@@ -1872,7 +2070,7 @@ uint8_t anomaliesFor(const Game& g, int p, int s) {
         }
     }
     if ((g.modules & kModBlueReverie) && availynNebula(g, s)) an |= kNebula;  // (0.84.0) Availyn (Belkosea superweapon)
-    if (isFaction(g, p, "empyrean")) an &= uint8_t(~kNebula);
+    if (facAb(g, p, "empyrean", tfa::Voidborn)) an &= uint8_t(~kNebula);
     if (dimensionalTear(g, s)) an |= kRift;  // Dimensional Tear (Vuil'raith)
     if ((g.modules & kModThundersEdge) && relicHeld(g, p, "circletofthevoid")) an &= kRift;  // Circlet of the Void: only rifts count
     return an;
@@ -1885,6 +2083,9 @@ bool riftRolls(const Game& g, int p, int s) {
     if ((g.modules & kModDiscordant) && s == g.dsWound) return true;  // the Wound is a gravity rift
     if (nivynRift(g, s)) return true;                                  // (fixes 29) the Nivyn home
     if (g.systems[s].d().anomalies & kRift) return true;
+    // (0.89.0) Twilight's Fall: Dimensional Tear's card ("your ships do not roll for these gravity rifts"); Crucible ("Your ships do not
+    // roll for gravity rifts")
+    if (tfOn(g)) return !tfAbility(g, p, tfa::Crucible) && !(tfAbility(g, p, tfa::DimensionalTear) && dimensionalTearOf(g, s, p));
     return !isFaction(g, p, "cabal");
 }
 }  // namespace
@@ -1926,6 +2127,27 @@ int moveValue(const Game& g, int p, int sys, UnitType t) {
             for (int16_t x : g.systems[size_t(sys)].planets) gf += g.planets[size_t(x)].units[size_t(p)].groundForces();
         }
         mv = std::min(gf, int(unitDef(g, p, t).capacity));
+    }
+    // (0.89.1) Twilight's Fall: Tizona (the Saint of Swords' flagship): "Apply +1 to the MOVE value of this ship if it would transport 4
+    // units." Enigma (Il Na Viroset's flagship): "Its MOVE value is reduced by 1 for each unit it would transport." - the fighters and
+    // ground forces moving out of its system with it (while a plan is checked; otherwise none), the other ships' capacity first
+    if (t == UnitType::Flagship && sys >= 0 && tfOn(g) && (tfKingIs(g, p, "bluetf") || tfKingIs(g, p, "purpletf"))) {
+        int load = 0, otherCap = 0;
+        if (g_movingShips) {
+            const auto it = g_movingShips->find(sys);
+            if (it != g_movingShips->end()) {
+                load += it->second.groundForces() + it->second.count(UnitType::Fighter);
+                for (int u : kShipIdx)
+                    if (u != int(UnitType::Flagship) && it->second.n[u]) otherCap += it->second.n[u] * unitDef(g, p, UnitType(u)).capacity;
+            }
+            if (g_movingFromPlanets) {
+                const auto jt = g_movingFromPlanets->find(sys);
+                if (jt != g_movingFromPlanets->end()) load += jt->second;
+            }
+        }
+        const int carried = std::min(int(unitDef(g, p, t).capacity), std::max(0, load - otherCap));
+        if (tfKingIs(g, p, "bluetf") && carried >= 4) ++mv;
+        if (tfKingIs(g, p, "purpletf")) mv = std::max(0, mv - carried);
     }
     // Gravleash Maneuvers (Letnev breakthrough): ships move as the fastest non-fighter ship that starts with them
     // (0.44.4 fixes 8: the fastest of the ships that MOVE from there - fighters too - when a plan is being checked)
@@ -1990,7 +2212,11 @@ int moveValue(const Game& g, int p, int sys, UnitType t) {
         // Slipstream (Creuss): ships starting at home or at an alpha / beta wormhole
         // (fixes 24: what the system really contains - Nexus Sovereignty doesn't hide the active nexus's; qeWormholes
         // is wormholesOf's alpha / beta before that)
-        if (isFaction(g, p, "ghost") && (sys == g.players[p].homeSystem || qeWormholes(g, sys))) ++mv;
+        if (tfOn(g)) {  // (0.89.0) Twilight's Fall: Slipstream's card ("a system that contains a wormhole"); the Echo cards (home)
+            if (tfAbility(g, p, tfa::Slipstream) && wormholesOf(g, sys)) ++mv;
+            if (g.players[size_t(p)].tf.echo >= 0 && sys == g.players[size_t(p)].homeSystem) ++mv;
+            if (tfAbility(g, p, tfa::Planesplitter) && g.systems[size_t(sys)].fracture) ++mv;  // (+1 starting in The Fracture)
+        } else if (isFaction(g, p, "ghost") && (sys == g.players[p].homeSystem || qeWormholes(g, sys))) ++mv;
     }
     return mv;
 }
@@ -2020,12 +2246,28 @@ uint8_t moveAnomalies(const Game& g, int p, int s) {
         an = uint8_t(an & kRift);
     return an;
 }
+// (0.89.1) Prototype War Sun (Twilight's Fall unit upgrade): "This unit and other units moving at the same time can move into and through
+// supernovas." - the war sun's own reach, or a move whose ships include a war sun (checkMovePlan's g_movingShips)
+int g_reachType = -1;  // the unit type whose reach shipReach is working out (-1 none)
+struct ReachTypeScope {
+    int was;
+    explicit ReachTypeScope(int t) : was(g_reachType) { g_reachType = t; }
+    ~ReachTypeScope() { g_reachType = was; }
+};
+bool pwsSupernova(const Game& g, int p) {
+    if (!tfOn(g) || !tfHasUp(g, p, tfu::PrototypeWarSun)) return false;
+    if (g_reachType == int(UnitType::WarSun)) return true;
+    if (g_movingShips)
+        for (const auto& kv : *g_movingShips)
+            if (kv.second.count(UnitType::WarSun) > 0) return true;
+    return false;
+}
 bool canEnter(const Game& g, int p, int s) {
     if (g.systems[s].isHyperlane()) return false;
     if (paranoiaHome(g, p, s)) return true;
     uint8_t an = moveAnomalies(g, p, s);
-    if ((an & kSupernova) && !owns(g, p, "mr")) return false;  // Magmus Reactor: into supernovas
-    if ((an & kAsteroid) && !owns(g, p, "amd")) return false;
+    if ((an & kSupernova) && !owns(g, p, "mr") && !pwsSupernova(g, p)) return false;  // Magmus Reactor: into supernovas
+    if ((an & kAsteroid) && !owns(g, p, "amd") && !(g.fx.tfAsteroid && p == g.activePlayer)) return false;  // (0.89.0: Command)
     return true;
 }
 // Can p's ships step into s on the way (Gashlai Physiology: through supernovas)?
@@ -2033,15 +2275,29 @@ bool canStep(const Game& g, int p, int s) {
     if (canEnter(g, p, s)) return true;
     if (g.systems[s].isHyperlane()) return false;
     uint8_t an = moveAnomalies(g, p, s);
-    if ((an & kAsteroid) && !owns(g, p, "amd")) return false;
-    return (an & kSupernova) && isFaction(g, p, "muaat");
+    if ((an & kAsteroid) && !owns(g, p, "amd") && !(g.fx.tfAsteroid && p == g.activePlayer)) return false;
+    return (an & kSupernova) && (isFaction(g, p, "muaat") || (tfOn(g) && tfAbility(g, p, tfa::MagmusReactor)) || pwsSupernova(g, p));
 }
+// (0.87.0) Battlecruiser II (Qhet): while its route is worked out, the players whose ships still block it (bit 8: neutral ships)
+int g_bcBlock = -1;
+struct BcScope {
+    int was;
+    explicit BcScope(int m) : was(g_bcBlock) { g_bcBlock = m; }
+    ~BcScope() { g_bcBlock = was; }
+};
 bool canPassThrough(const Game& g, int p, int s, int from = -1, bool ignoreShips = false) {
     if (!canStep(g, p, s)) return false;
+    if (ignoreShips && g_bcBlock >= 0) {  // (0.87.0) Battlecruiser II: not past the ships of the players in the active system
+        if (((g_bcBlock >> 8) & 1) && neutralShipsIn(g, s)) return false;
+        for (int q = 0; q < g.numPlayers; ++q)
+            if (q != p && ((g_bcBlock >> q) & 1) && hasShips(g, q, s)) return false;
+    }
     if (mawBlocks(g, p, s)) return false;  // (0.82.3) The Maw (Nivyn monument): not through it
     // (0.44.8, fixes 12) Magmus Reactor lets ships move INTO a supernova, not through it - only the Muaat pass through
     // (Gashlai Physiology; LRR 86.1)
-    if (g.fixes >= 12 && (moveAnomalies(g, p, s) & kSupernova) && !isFaction(g, p, "muaat") && !paranoiaHome(g, p, s)) return false;
+    if (g.fixes >= 12 && (moveAnomalies(g, p, s) & kSupernova) && !isFaction(g, p, "muaat") && !(tfOn(g) && tfAbility(g, p, tfa::MagmusReactor)) && !paranoiaHome(g, p, s) &&
+        !pwsSupernova(g, p))
+        return false;
     if ((moveAnomalies(g, p, s) & kNebula) && !lawInPlay(g, "shared_research")) return false;
     // In the Silence of Space: ships from the chosen system pass enemy ships.
     bool silence = from >= 0 && from == g.fx.silenceSystem && p == g.activePlayer;
@@ -2050,7 +2306,7 @@ bool canPassThrough(const Game& g, int p, int s, int from = -1, bool ignoreShips
         if (q != p && hasShips(g, q, s) && !(q == g.fx.aetherFrom && p == g.activePlayer) &&
             !(s == g.fx.razalkaSys && p == g.activePlayer))  // (0.84.0) Razalka Gris (Belkosea agent)
             blocked = true;  // Aetherpassage
-    if (blocked && !owns(g, p, "lwd") && !silence && !ignoreShips) return false;
+    if (blocked && !owns(g, p, "lwd") && !silence && !ignoreShips && !(g.fx.tfCloak && p == g.activePlayer)) return false;  // (0.89.0: Cloak)
     // Aerie Hololattice (Argent): other players can't move ships through systems with their structures
     for (int q = 0; q < g.numPlayers; ++q) {
         if (q == p || !owns(g, q, "ah")) continue;
@@ -2188,6 +2444,32 @@ bool canEndMoveIn(const Game& g, int p, int s) { return s >= 0 && s < int(g.syst
 
 bool passableFor(const Game& g, int p, int sys) { return canPassThrough(g, p, sys); }
 
+// (0.89.1) the systems a ship of type t passes through on a shortest way from 'from' to 'to' (fewest steps; not 'from' or 'to' -
+// empty when they are next to each other or there is no way) - Nightbloom
+std::vector<int> movePathFor(const Game& g, int p, int from, int to, UnitType t) {
+    std::vector<int> out;
+    const int n = int(g.systems.size());
+    if (from < 0 || to < 0 || from >= n || to >= n || from == to) return out;
+    ReachTypeScope reachType(int(t));
+    std::vector<int> prev(size_t(n), -2);
+    std::deque<int> q{from};
+    prev[size_t(from)] = -1;
+    while (!q.empty() && prev[size_t(to)] == -2) {
+        const int u = q.front();
+        q.pop_front();
+        if (u != from && !canPassThrough(g, p, u, from)) continue;
+        for (int v : routeNeighbors(g, p, u))
+            if (v >= 0 && v < n && prev[size_t(v)] == -2 && canStep(g, p, v)) {
+                prev[size_t(v)] = u;
+                q.push_back(v);
+            }
+    }
+    if (prev[size_t(to)] == -2) return out;
+    for (int v = prev[size_t(to)]; v >= 0 && v != from; v = prev[size_t(v)]) out.push_back(v);
+    std::reverse(out.begin(), out.end());
+    return out;
+}
+
 std::vector<int> routeNeighbors(const Game& g, int p, int u) {
     std::vector<int> out(g.systems[u].adj.begin(), g.systems[u].adj.end());
     // (fixes 30) Enforced Travel Ban / Nexus Sovereignty: links movement can't use (adjacent for everything else)
@@ -2216,12 +2498,26 @@ std::vector<int> routeNeighbors(const Game& g, int p, int u) {
     if (g.modules & kModMonuments) hallsOfValorLinks(g, p, u, out);  // (0.82.2) Halls of Valor (Ghemina monument)
     if (g.modules & kModMonuments) mawLinks(g, p, u, out);  // (0.82.3) The Maw (Nivyn monument): next to the Wound
     // Quantum Entanglement (Creuss): every alpha and beta wormhole is adjacent to every other one
-    if (g.fixes >= 24 && isFaction(g, p, "ghost")) {  // (fixes 24: game effects can't prevent it - Nexus Sovereignty)
+    if (g.fixes >= 24 && facAb(g, p, "ghost", tfa::QuantumEntanglement)) {  // (fixes 24: game effects can't prevent it - Nexus Sovereignty)
         if (qeWormholes(g, u))
             for (int v = 0; v < n; ++v)
                 if (qeWormholes(g, v)) add(v);
-    } else if ((wu & (kAlpha | kBeta)) && isFaction(g, p, "ghost")) {
+    } else if ((wu & (kAlpha | kBeta)) && facAb(g, p, "ghost", tfa::QuantumEntanglement)) {
         addAll(kAlpha | kBeta);
+    }
+    // (0.89.0) Twilight's Fall's Lazax Gate Folding: "During your tactical actions: Treat systems that contain legendary planets you do
+    // not control as if they contain both an alpha and beta wormhole."
+    if (tfOn(g) && p >= 0 && p == g.activePlayer && g.phase == Phase::Action && tfAbility(g, p, tfa::LazaxGateFolding)) {
+        auto legendary = [&](int v) {
+            for (int16_t x : g.systems[size_t(v)].planets)
+                if (isLegendaryPlanet(g, x) && g.planets[size_t(x)].owner != p) return true;
+            return false;
+        };
+        const bool uLeg = legendary(u);
+        if (uLeg) addAll(kAlpha | kBeta);
+        if (uLeg || (wu & (kAlpha | kBeta)))
+            for (int v = 0; v < n; ++v)
+                if (legendary(v)) add(v);
     }
     // Lazax Gate Folding (Winnu, 0.44.7 fixes 11): also while the Winnu choose what to activate on their turn (the
     // planner and the "can't reach" warning missed it), not under Enforced Travel Ban; Sever cuts it like a wormhole
@@ -2462,6 +2758,14 @@ Reach shipReach(const Game& g, int p, int from, int to, UnitType t, int bonus) {
         w.colish = w.ok;
         return w.ok ? w : r;
     }
+    ReachTypeScope reachType(int(t));  // (0.89.1: the Prototype War Sun)
+    if (tfOn(g) && t == UnitType::Flagship && tfKingIs(g, p, "purpletf")) {  // (0.89.1) Enigma: "This unit ignores the effects of all anomalies."
+        const int prev = g_dsAnomalyIgnore;
+        g_dsAnomalyIgnore = 2;
+        const Reach a = shipReachCore(g, p, from, to, t, bonus);
+        g_dsAnomalyIgnore = prev;
+        return a;
+    }
     if ((g.modules & kModDiscordant) && t == UnitType::Carrier && p >= 0 && p < g.numPlayers &&
         !std::strncmp(unitDef(g, p, t).key, "kjalengard_carrier", 18)) {
         const int prev = g_dsAnomalyIgnore;
@@ -2498,21 +2802,30 @@ Reach shipReachCore(const Game& g, int p, int from, int to, UnitType t, int bonu
     // The Table's Grace (Mentak breakthrough, 0.44.4 fixes 8): Corsairs move through systems with other players' ships
     // when the active system holds another player's non-fighter ships
     auto corsairThrough = [&]() {
-        if (t != UnitType::Cruiser || g.fixes < 8 || !breakthroughIs(g, p, "mentak") || unitDef(g, p, t).tech < 0) return false;
+        if (t != UnitType::Cruiser || g.fixes < 8) return false;
+        // (0.89.0) Twilight's Fall's Corsair (cruiser upgrade) has the breakthrough's words
+        if (!(breakthroughIs(g, p, "mentak") && unitDef(g, p, t).tech >= 0) && !tfHasUp(g, p, tfu::Corsair)) return false;
         if (to < 0 || to >= int(g.systems.size())) return false;
         for (int q = 0; q < g.numPlayers; ++q)
             if (q != p && g.systems[size_t(to)].space[size_t(q)].nonFighterShips() > 0) return true;
         return false;
     };
-    const bool through = (t == UnitType::Flagship && flagshipText(g, p, "yssaril")) || corsairThrough() ||
-                         (t == UnitType::Destroyer && !std::strcmp(unitDef(g, p, t).key, "tnelis_destroyer2")) ||  // (Blockade Runner II)
-                         (g.fx.myruThrough == p && !g_noMyru);  // Myru Vos (0.43.0: checkMovePlan keeps their cargo out)
+    const bool through0 = (t == UnitType::Flagship && flagshipText(g, p, "yssaril")) || corsairThrough() ||
+                          (t == UnitType::Destroyer && !std::strcmp(unitDef(g, p, t).key, "tnelis_destroyer2")) ||  // (Blockade Runner II)
+                          (t == UnitType::Destroyer && tfHasUp(g, p, tfu::Exile)) ||  // (0.89.0: Exile - "can move through systems that contain other player's ships")
+                          (g.fx.myruThrough == p && !g_noMyru);  // Myru Vos (0.43.0: checkMovePlan keeps their cargo out)
+    const int bc = through0 ? -1 : battlecruiserPass(g, p, to, t);  // (0.87.0) Battlecruiser II (Qhet)
+    BcScope bcScope(bc);
+    const bool through = through0 || bc >= 0;
     const bool deep = t == UnitType::Flagship && flagshipText(g, p, "deepwrought");  // (Thunder's Edge)
     Route safe = fromRift ? Route() : bestRoute(g, p, from, to, false, through, deep);
     Route rift = bestRoute(g, p, from, to, true, through, deep);
     // (fixes 26, the Vuil'raith review - owner 2026-11-12) Crucible: "apply an additional +1 to the move value of each of your
     // ships that would move out of or through a gravity rift" - on top of the rift's own bonus, once per ship
-    const int crucible = g.fixes >= 26 && g.fx.crucible && p == g.activePlayer && (rift.exits > 0 || fromRift) ? 1 : 0;
+    const int crucible = g.fixes >= 26 && (g.fx.crucible || (tfOn(g) && tfAbility(g, p, tfa::Crucible))) && p == g.activePlayer &&
+                                 (rift.exits > 0 || fromRift)
+                             ? 1
+                             : 0;  // (0.89.0: Twilight's Fall's Crucible card - always)
     for (int b = 0; b <= bonus; ++b) {
         int budget = mv + b;
         // A ship takes a rift-free route whenever one is in range; it only uses
@@ -2581,14 +2894,20 @@ Reach shipReachViaCore(const Game& g, int p, int from, const std::vector<int>& v
         return r;
     }
     auto corsairThrough = [&]() {
-        if (t != UnitType::Cruiser || g.fixes < 8 || !breakthroughIs(g, p, "mentak") || unitDef(g, p, t).tech < 0) return false;
+        if (t != UnitType::Cruiser || g.fixes < 8) return false;
+        // (0.89.0) Twilight's Fall's Corsair (cruiser upgrade) has the breakthrough's words
+        if (!(breakthroughIs(g, p, "mentak") && unitDef(g, p, t).tech >= 0) && !tfHasUp(g, p, tfu::Corsair)) return false;
         for (int q = 0; q < g.numPlayers; ++q)
             if (q != p && g.systems[size_t(to)].space[size_t(q)].nonFighterShips() > 0) return true;
         return false;
     };
-    const bool through = (t == UnitType::Flagship && flagshipText(g, p, "yssaril")) || corsairThrough() ||
-                         (t == UnitType::Destroyer && !std::strcmp(unitDef(g, p, t).key, "tnelis_destroyer2")) ||
-                         (g.fx.myruThrough == p && !g_noMyru);
+    const bool through0 = (t == UnitType::Flagship && flagshipText(g, p, "yssaril")) || corsairThrough() ||
+                          (t == UnitType::Destroyer && !std::strcmp(unitDef(g, p, t).key, "tnelis_destroyer2")) ||
+                          (t == UnitType::Destroyer && tfHasUp(g, p, tfu::Exile)) ||  // (0.89.0: Exile - "can move through systems that contain other player's ships")
+                          (g.fx.myruThrough == p && !g_noMyru);
+    const int bc = through0 ? -1 : battlecruiserPass(g, p, to, t);  // (0.87.0) Battlecruiser II (Qhet)
+    BcScope bcScope(bc);
+    const bool through = through0 || bc >= 0;
     const bool deep = t == UnitType::Flagship && flagshipText(g, p, "deepwrought");
     const Route route = pathRoute(g, p, from, via, to, through, deep, why);
     if (route.cost >= (1 << 20)) return r;
@@ -2626,6 +2945,14 @@ Reach shipReachVia(const Game& g, int p, int from, const std::vector<int>& via, 
         }
         if (why) *why = plainWhy;
         return r;
+    }
+    ReachTypeScope reachType(int(t));  // (0.89.1: the Prototype War Sun)
+    if (tfOn(g) && t == UnitType::Flagship && tfKingIs(g, p, "purpletf")) {  // (0.89.1) Enigma: ignores the effects of all anomalies
+        const int prev = g_dsAnomalyIgnore;
+        g_dsAnomalyIgnore = 2;
+        const Reach a = shipReachViaCore(g, p, from, via, to, t, bonus, why);
+        g_dsAnomalyIgnore = prev;
+        return a;
     }
     if ((g.modules & kModDiscordant) && t == UnitType::Carrier && p >= 0 && p < g.numPlayers &&
         !std::strncmp(unitDef(g, p, t).key, "kjalengard_carrier", 18)) {  // Star Dragons: the better of the two
@@ -2700,7 +3027,7 @@ bool canActivate(const Game& g, int p, int sys) {
     // Chaos Mapping (Saar): other players can't activate asteroid fields with their ships
     if (tileAnomalies(g, sys) & kAsteroid)  // (fixes 29: the Zelian home too)
         for (int q = 0; q < g.numPlayers; ++q)
-            if (q != p && hasShips(g, q, sys) && owns(g, q, "cm")) return false;
+            if (q != p && hasShips(g, q, sys) && (tfOn(g) ? tfAbility(g, q, tfa::Nomadic) : owns(g, q, "cm"))) return false;  // (0.89.0: Nomadic's card)
     // Artemiris (Keleres flagship): other players pay 2 influence to activate its system
     for (int q = 0; q < g.numPlayers; ++q)
         if (q != p && s.space[q].count(UnitType::Flagship) && (isFaction(g, q, "keleres") || (g.fixes >= 13 && flagshipAbility(g, q, "keleres"))) &&
@@ -2712,6 +3039,7 @@ bool canActivate(const Game& g, int p, int sys) {
 // ============================================================ technology
 int techCount(const Game& g, int p, TechColor c) {
     if (p < 0 || p >= g.numPlayers) return 0;  // (Thunder's Edge: not for neutral units)
+    if (tfOn(g)) return tfTechCount(g, p, c);  // (0.89.0) Twilight's Fall: the abilities of that colour
     int n = 0;
     for (int16_t t : g.players[p].techs)
         if (kTechs[t].color == c) ++n;
@@ -2887,7 +3215,15 @@ int leaderStatus(const Game& g, int p, int type, int nth) {
 
 bool agentReady(const Game& g, int p, int nth) { return leaderStatus(g, p, kAgent, nth) == kReady && !g.players[p].eliminated; }
 
-bool heroUnlocked(const Game& g, int p) { return leaderStatus(g, p, kHero) == kReady && !g.players[p].eliminated; }
+bool heroUnlocked(const Game& g, int p) {
+    if (tfOn(g)) {  // (0.89.0) Twilight's Fall: a paradigm with a hero's ability (its hero entry)
+        if (p < 0 || p >= g.numPlayers || g.players[size_t(p)].eliminated) return false;
+        for (const LeaderState& ls : g.players[size_t(p)].leaders)
+            if (ls.leader >= 0 && kLeaders[ls.leader].type == kHero && ls.status == kReady) return true;
+        return false;
+    }
+    return leaderStatus(g, p, kHero) == kReady && !g.players[p].eliminated;
+}
 
 int playerOfFaction(const Game& g, const char* key) {
     for (int q = 0; q < g.numPlayers; ++q)
@@ -2897,6 +3233,10 @@ int playerOfFaction(const Game& g, const char* key) {
 
 bool commanderUsable(const Game& g, int p, const char* factionKey) {
     if (p < 0 || p >= g.numPlayers || g.players[p].eliminated) return false;
+    if (tfOn(g)) {  // (0.89.0) Twilight's Fall: no leaders - the ability cards with a commander's words
+        const int a = tfAbilityOfCommander(factionKey);
+        return a >= 0 && tfAbility(g, p, a);
+    }
     int owner = playerOfFaction(g, factionKey);
     if (owner < 0 && !g.players[p].yinAlliances.empty() && breakthroughIs(g, p, "yin"))  // Yin Ascendant (Thunder's Edge)
         for (int8_t f : g.players[p].yinAlliances)
@@ -2927,6 +3267,10 @@ bool shieldsDown(const Game& g, int owner, int sys) {
     if (noAbilities(g, owner, sys)) return true;  // Thunder's Edge: no Planetary Shield inside an entropic scar (the Quietus)
     for (int q = 0; q < g.numPlayers; ++q)
         if (q != owner && flagshipAbility(g, q, "letnev") && flagshipIn(g, q, sys)) return true;  // Arc Secundus
+    // (0.89.1) Prototype War Sun (Twilight's Fall): "Other players' units in this system lose PLANETARY SHIELD."
+    if (tfOn(g) && sys >= 0 && sys < int(g.systems.size()))
+        for (int q = 0; q < g.numPlayers; ++q)
+            if (q != owner && tfHasUp(g, q, tfu::PrototypeWarSun) && g.systems[size_t(sys)].space[size_t(q)].count(UnitType::WarSun) > 0) return true;
     return false;
 }
 
@@ -3127,6 +3471,7 @@ int maxSameTrait(const Game& g, int p) {
 
 int upgradesOwned(const Game& g, int p) {
     if (p < 0 || p >= g.numPlayers) return 0;  // (Thunder's Edge: not for neutral units)
+    if (tfOn(g)) return tfUnitUpgradeCount(g, p);  // (0.89.0) Twilight's Fall: the unit upgrade cards
     int n = 0;
     for (int16_t t : g.players[p].techs)
         if (kTechs[t].unitUpgrade) ++n;
@@ -3137,7 +3482,10 @@ int upgradesOwned(const Game& g, int p) {
 
 // ============================================================ Thunder's Edge: breakthroughs and synergy (0.34.0)
 // 0.43.0 (owner D1): with Discordant Stars too (its factions get their own) - new games only
-bool breakthroughsOn(const Game& g) { return (g.modules & kModThundersEdge) && (!(g.modules & kModDiscordant) || g.fixes >= 2); }
+bool breakthroughsOn(const Game& g) {
+    if (tfOn(g)) return false;  // (0.89.0) Twilight's Fall: no breakthroughs
+    return (g.modules & kModThundersEdge) && (!(g.modules & kModDiscordant) || g.fixes >= 2);
+}
 bool hasBreakthrough(const Game& g, int p) {
     return p >= 0 && p < g.numPlayers && breakthroughsOn(g) && g.players[size_t(p)].breakthrough && !g.players[size_t(p)].eliminated;
 }
@@ -3165,6 +3513,10 @@ bool synergyOf(const Game& g, int p, TechColor& a, TechColor& b) {
 // technologies are split between the two colours as suits the threshold k best (each counts as one of them).
 void techColourCounts(const Game& g, int p, int k, int out[4]) {
     for (int c = 0; c < 4; ++c) out[c] = techCount(g, p, TechColor(c));
+    if (tfOn(g)) {  // (0.89.0) Twilight's Fall: ready planets with technology specialties count too (exhausted when scoring)
+        tfSpecialtyCounts(g, p, k, out, nullptr);
+        return;
+    }
     if (allSynergy(g, p)) {  // every coloured technology counts as any colour: fill the colours up to k in turn
         int total = out[0] + out[1] + out[2] + out[3];
         for (int c = 0; c < 4; ++c) {
@@ -3391,7 +3743,7 @@ bool meetsObjective(const Game& g, int p, int obj) {
     if (keyIs(obj, "distant_lands")) return distantLands(g, p);
     // --- secrets (status phase) ---
     if (keyIs(obj, "ans")) {
-        int n = 0;
+        int n = tfOn(g) ? __builtin_popcount(pl.tf.techs) : 0;  // (0.89.0: the king's faction technologies)
         for (int16_t t : pl.techs)
             if (kTechs[t].faction >= 0 && kTechs[t].color != TechColor::None) ++n;
             else if (kTechs[t].faction >= 0 && kTechs[t].unitUpgrade) ++n;
@@ -3591,7 +3943,7 @@ ObjProgress objectiveProgress(const Game& g, int p, int obj) {
     }
     // secrets
     else if (keyIs(obj, "ans")) {
-        int n = 0;  // (0.61.0: counted as meetsObjective does - not the Valefar Assimilators)
+        int n = tfOn(g) ? __builtin_popcount(pl.tf.techs) : 0;  // (0.61.0: counted as meetsObjective does - not the Valefar Assimilators)
         for (int16_t t : pl.techs)
             if (kTechs[t].faction >= 0 && (kTechs[t].color != TechColor::None || kTechs[t].unitUpgrade)) ++n;
         set(n, 2);
@@ -3697,7 +4049,7 @@ int fleetPoolCap(const Game& g, int p) {
 bool conventionsOfWar(const Game& g) { return lawInPlay(g, "conventions") || absolLaw(g, "absol_conventionswar"); }
 
 int actionCardLimit(const Game& g, int p) {
-    if (isFaction(g, p, "yssaril")) return 999;  // Crafty: no limit, nothing can change that
+    if (facAb(g, p, "yssaril", tfa::Crafty)) return 999;  // Crafty: no limit, nothing can change that
     // E6-G0 Network (Uncharted Space relic): 2 more, whatever else applies
     int base = lawInPlay(g, "sanctions") ? 3 : 7;
     if (const Law* l = absolLaw(g, "absol_sanctions")) base = p >= 0 && p < kMaxPlayers && l->tokens[size_t(p)] ? 5 : 3;  // (0.81.0, Absol)
@@ -3744,6 +4096,20 @@ int availableVotes(const Game& g, int p) {
     if (g.fixes >= 13 && bannerhalls(g, p)) v += oceansReady(g, p);  // (Bannerhalls, 0.44.9)
     else if (g.fixes >= 27 && g.players[size_t(p)].oceans > 0) v += oceansReady(g, p);  // (ocean cards - the Deepwrought review)
     return v;
+}
+
+std::string voteBlock(const Game& g, int p) {
+    if (p < 0 || p >= g.numPlayers) return "";
+    if (g.players[size_t(p)].eliminated) return "Out of the game";
+    // (the order of Rules::votingStep: Elder Qanoj lifts cards and notes, not Galactic Threat or a spent Stellar Atomics token)
+    if (isFaction(g, p, "nekro")) return "Galactic Threat: the Nekro never vote";
+    if (eventOn(g, kEvAtomics) && !g.players[size_t(p)].atomics) return "Stellar Atomics token spent";
+    const int why = g.voteWhy[p];
+    if (why == kVoteFree || commanderUsable(g, p, "xxcha")) return "";
+    if (why == kVoteSecret) return "Silenced by Political Secret";
+    if (why == kVoteExecution) return "Public Execution: no vote this agenda phase";
+    if (why == kVoteRider) return "Played a rider: predicts instead";
+    return "Assassinate Representative";
 }
 
 bool canPlayActionCards(const Game& g, int p) {

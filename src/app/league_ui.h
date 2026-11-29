@@ -29,6 +29,10 @@ void drawBackdrop(Canvas& c, uint32_t now);
 void drawLadder(Canvas& c, const std::vector<LadderEntry>& rows, int sel, uint32_t now);
 // B: the leagues as a map - the main ladder across the top, the side leagues hanging under the league that opens them
 void drawLadderMap(Canvas& c, const std::vector<LadderEntry>& rows, int sel, uint32_t now);
+// (0.89.92, owner: on the Miyoo "the selected option starts jumping around to a different league further down the map, then it
+// goes to one above it" - the D-pad stepped by the rows' order, not the order on screen) the league the D-pad moves to from sel:
+// the list - Up / Down through the rows as drawn (grouped), wrapping; the map - the nearest league in that direction on screen
+int ladderStep(const std::vector<LadderEntry>& rows, int sel, int dx, int dy, bool map);
 // a short note over the ladder ("Locked: finish the Bronze League first")
 void drawToast(Canvas& c, const std::string& text);
 

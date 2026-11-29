@@ -227,7 +227,8 @@ int main(int argc, char** argv) {
                                 e2.finished() ? "finished" : ("waiting: \"" + e2.decision().prompt + "\" (player " + std::to_string(e2.decision().player) + ")").c_str());
                 }
                 // board state (0.30.0 debugging): units per system, then each player's goods
-                static const char* kU[] = {"Fi", "De", "Cr", "Ca", "Dr", "Fl", "WS", "In", "Me", "PDS", "SD", "Fl2", "Mon"};
+                // (the UnitType order: Carrier, Cruiser, Destroyer, Dreadnought, Fighter, ... - the labels were shifted before 0.88.0)
+                static const char* kU[] = {"Ca", "Cr", "De", "Dr", "Fi", "Fl", "WS", "In", "Me", "PDS", "SD", "Fl2", "Mon"};
                 const ti::Game& g = e.game();
                 auto force = [&](const ti::Force& f) {
                     std::string s;
@@ -286,6 +287,7 @@ int main(int argc, char** argv) {
     // 0.85.1 (owner: progress lost with every update): the profile, settings and autosave in a folder every version finds
     if (backend != "headless") paths::init();
     GameSession::savePath() = backend == "headless" ? outDir + "/savegame.ti4" : paths::user("savegame.ti4");
+    GameSession::moveOldTwilightSave();  // (0.89.91) Twilight's Fall has its own save now
     // 0.43.3 (owner): after a crash the next start makes a bug report by itself (the title screen says where)
     if (backend != "headless" || std::getenv("TI4_CRASHCHECK")) bugreport::afterCrash();  // (TI4_CRASHCHECK: tests)
 

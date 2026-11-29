@@ -2,6 +2,7 @@
 // next game, your rival), the faction draft, the results after each game and the league won or lost. The logic lives in
 // game/league_run, the drawing in app/league_ui; these scenes join them to the buttons and start the league's games.
 #include <cstdlib>
+#include <cstring>
 #include <memory>
 
 #include "app/app.h"
@@ -33,6 +34,8 @@ uint32_t freshSeed(uint32_t now) {
 std::vector<LadderEntry> ladderFromProfile() {
     std::vector<LadderEntry> v;
     for (const league::LeagueDef* d : league::all()) {
+        // (0.88.6) a hidden league (its gate) stays off the ladder until it opens
+        if (d->gate && *d->gate && !profile::leagueOpen(d->id) && !profile::finished(d->id) && !leaguerun::active(d->id)) continue;
         LadderEntry e;
         e.def = d;
         if (leaguerun::active(d->id)) e.state = kInProgress, e.game = leaguerun::gamesPlayed(d->id), e.points = leaguerun::points(d->id, "you");
@@ -214,6 +217,20 @@ std::vector<unlockbanner::Unlock> unlocksOf(const Outcome& o) {
             u.source = std::string("Earned by winning the ") + d->name;
             v.push_back(u);
         }
+        // (0.89.89, owner Z1 "go ahead with the unlock banner") the Blue Reverie faction the league unlocks
+        if (d->unlockFaction && *d->unlockFaction) {
+            const int fi = ti::findFaction(d->unlockFaction);
+            if (fi >= 0) {
+                unlockbanner::Unlock u;
+                u.kind = unlockbanner::kFaction;
+                u.category = "FACTION";
+                u.faction = fi;
+                u.name = ti::kFactions[fi].name;
+                u.line = "A Blue Reverie faction for you to play - pick it in Casual Game's faction list.";
+                u.source = std::string("Earned by winning the ") + d->name;
+                v.push_back(u);
+            }
+        }
         if (d->colour >= 0) {
             unlockbanner::Unlock u;
             u.kind = unlockbanner::kColour;
@@ -237,6 +254,10 @@ public:
         v_.points = o.points, v_.games = o.games, v_.winner = o.winner;
         for (const league::LeagueDef* x : league::all())
             if (x->after && o.league == x->after && x != v_.def) v_.opens.push_back(x);
+        // (0.88.6) the last Blue Reverie faction won: the hidden league comes out of hiding
+        if (v_.won && v_.def && v_.def->unlockFaction && *v_.def->unlockFaction && profile::allBrUnlocked())
+            for (const league::LeagueDef* x : league::all())
+                if (x->gate && !std::strcmp(x->gate, "br") && !profile::finished(x->id)) v_.opens.push_back(x);
         const std::vector<leaguerun::Member> ms = leaguerun::members(v_.def);
         for (const auto& w : o.finalTable) {
             Standing s;
@@ -571,9 +592,12 @@ public:
         rows_ = ladderFromProfile();
         const int n = int(rows_.size());
         const bool map = app.settings().getInt("league_layout", 0) == 1;
-        int s = sel_;
-        if (in.pressed(Btn::Up) || (map && in.pressed(Btn::Left))) s = (s + n - 1) % n;
-        if (in.pressed(Btn::Down) || (map && in.pressed(Btn::Right))) s = (s + 1) % n;
+        int s = std::max(0, std::min(n - 1, sel_));
+        // (0.89.92) the D-pad follows the screen: the list's rows as drawn, the map's leagues by where they sit
+        if (in.pressed(Btn::Up)) s = leagueui::ladderStep(rows_, s, 0, -1, map);
+        if (in.pressed(Btn::Down)) s = leagueui::ladderStep(rows_, s, 0, 1, map);
+        if (map && in.pressed(Btn::Left)) s = leagueui::ladderStep(rows_, s, -1, 0, map);
+        if (map && in.pressed(Btn::Right)) s = leagueui::ladderStep(rows_, s, 1, 0, map);
         if (s != sel_) sel_ = s, audio::play(audio::Sfx::Toggle);
         if (in.pressed(Btn::Y)) {  // the list or the map of the leagues (owner: "do both")
             app.settings().setInt("league_layout", map ? 0 : 1);

@@ -37,6 +37,7 @@ std::string make(const char* suffix, bool gameLog) {
     const std::pair<std::string, const char*> files[] = {{"ti4.log", "ti4.log"},
                                                          {"ti4.prev.log", "ti4.prev.log"},
                                                          {GameSession::savePath(), "savegame.ti4"},
+                                                         {GameSession::twilightPath(), "twilights-fall.ti4"},  // (0.89.91: its own slot)
                                                          {paths::user("settings.cfg"), "settings.cfg"},
                                                          {paths::user("profile.cfg"), "profile.cfg"},
                                                          {"launch_log.txt", "launch_log.txt"}};

@@ -12,6 +12,7 @@
 #include <string>
 
 #include "engine/query.h"
+#include "game/fog.h"
 #include "gfx/font.h"
 #include "gfx/image.h"
 #include "ui/decor_tiles.h"
@@ -104,6 +105,16 @@ void MapView::setZoom(int z) {
     }
 }
 float MapView::tileSize() const { return size_ > 0.f ? size_ : levelSize(zoom_); }
+void MapView::setCamera(float fx, float fy, float size) {
+    free_ = true;
+    focusX_ = fx;
+    focusY_ = fy;
+    size_ = sizeTarget_ = size;
+    int best = 0;
+    for (int z = 1; z < kZoomLevels; ++z)
+        if (std::fabs(levelSize(z) - size) < std::fabs(levelSize(best) - size)) best = z;
+    zoom_ = best;
+}
 
 // ------------------------------------------------------------ the free camera (0.27.0)
 void MapView::bounds(const Game& g, float& minx, float& maxx, float& miny, float& maxy) const {
@@ -915,8 +926,10 @@ void MapView::draw(Canvas& c, const Game& g, uint32_t now) const {
         y += oy;
         if (x + size < area.x || x - size > area.x + area.w || y + size < area.y || y - size > area.y + area.h)
             continue;
-        drawSystem(c, g, int(i), x, y, size);
+        if (fog_ && !g.systems[i].isHyperlane() && !fog_->sees(int(i))) drawFogged(c, g, int(i), x, y, size, now);  // (0.89.88)
+        else drawSystem(c, g, int(i), x, y, size);
     }
+    if (fog_ && !g.draft.active) drawFogEdges(c, g, ox, oy, size, now);
     if (g.modules & kModBlueReverie)  // (0.84.0) Availyn: "This system is a nebula." - a violet haze drifting over the tile
         for (size_t s = 0; s < g.systems.size(); ++s) {
             if (g.systems[s].offBoard || (g.systems[s].d().anomalies & kNebula) || !availynNebula(g, int(s))) continue;

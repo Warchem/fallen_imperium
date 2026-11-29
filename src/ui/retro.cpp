@@ -842,14 +842,19 @@ const Scaled& scaledArt(Comp& cp, float s, bool smooth) {
 }  // namespace
 
 bool available() { return pack().ok; }
-bool tilesetAvailable(int t) { return t == kSimplistic || (t == kRetrowave && available()) || (t == kVoidfall && voidfall::available()); }
+bool tilesetAvailable(int t) {
+    return t == kSimplistic || (t == kRetrowave && available()) || (t == kVoidfall && voidfall::available(0)) ||
+           (t == kHatred && voidfall::available(1)) || (t == kArtificial && voidfall::available(2));
+}
 int tileset() { return tilesetAvailable(g_tileset) ? g_tileset : kSimplistic; }
 bool on() { return tileset() == kRetrowave; }
-bool hd() { return tileset() == kVoidfall; }
+bool hd() { const int t = tileset(); return t == kVoidfall || t == kHatred || t == kArtificial; }
 bool art() { return tileset() != kSimplistic; }
 void setTileset(int t) { g_tileset = t >= 0 && t < kTilesets ? t : kSimplistic; }
 void setOn(bool v) { g_tileset = v ? kRetrowave : kSimplistic; }
-const char* tilesetName(int t) { return t == kRetrowave ? "Retrowave" : t == kVoidfall ? "Voidfall" : "Simplistic"; }
+const char* tilesetName(int t) {
+    return t == kRetrowave ? "Retrowave" : t == kVoidfall ? "Voidfall" : t == kHatred ? "Cosmic Hatred" : t == kArtificial ? "Artificial" : "Simplistic";
+}
 
 void setBackground(Tile& t, int def, uint32_t seed, bool nexusActive) {
     t.bg = -1;

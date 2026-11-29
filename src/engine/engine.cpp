@@ -6,6 +6,7 @@
 
 #include "core/log.h"
 #include "engine/rules.h"
+#include "engine/tf.h"
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -206,6 +207,11 @@ bool Engine::answer(const Answer& in, std::string* err) {
 }
 
 void Engine::emit(Event e) {
+    // (0.89.88) Twilight's Fall: the borrowed faction code's words in the mode's names (tf.cpp tfRename)
+    if (g_.modules & kModTwilight) {
+        tfRename(e.text);
+        tfRename(e.label);
+    }
     // The 0.16.0 "shown large" events stay out of the game log: the log's length
     // paces checkUnlocks, and old saves must replay exactly as before.
     const bool display = e.kind == EventKind::ObjectiveScored || e.kind == EventKind::RelicUsed || e.kind == EventKind::ComponentUsed ||
@@ -303,6 +309,8 @@ std::string Engine::saveText() const {
     if (setup_.modules & kModDiscordant) o << "dslevel " << setup_.dsLevel << "\n";
     if (setup_.modules & kModBlueReverie) o << "brlevel " << setup_.brLevel << "\n";  // (0.83.0)
     if ((setup_.modules & kModBlueReverie) && setup_.brMask != 0xFFFFFFFFu) o << "brmask " << setup_.brMask << "\n";  // (0.85.3)
+    if (setup_.modules & kModTwilight) o << "tf " << setup_.tf << "\n";  // (0.89.0) Twilight's Fall options
+    if (setup_.fog) o << "fog " << setup_.fog << "\n";  // (0.89.88) fog of war (the screens only)
     if (setup_.fixes) o << "fixes " << setup_.fixes << "\n";
     o << "factions";
     for (int f : setup_.factions) o << ' ' << f;
@@ -392,6 +400,8 @@ bool Engine::loadText(const std::string& text, std::string* err) {
         else if (word == "dslevel") in >> s.dsLevel;
         else if (word == "brlevel") in >> s.brLevel;
         else if (word == "brmask") in >> s.brMask;  // (0.85.3)
+        else if (word == "tf") in >> s.tf;  // (0.89.0)
+        else if (word == "fog") in >> s.fog;  // (0.89.88)
         else if (word == "fixes") in >> s.fixes;
         else if (word == "speaker") in >> s.speaker;
         else if (word == "commanders") {

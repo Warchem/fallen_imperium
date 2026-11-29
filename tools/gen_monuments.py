@@ -258,6 +258,39 @@ CARDS = [
      "This unit is treated as a structure and a ground force.\n"
      "DEPLOY: During your \"Commit Ground Forces\" step, if you control a planet in the active system, place this unit on a planet in "
      "that system.", "", "BR"),
+    # (0.87.0) the Qhet (rules_br4.cpp qhetPools from destroyUnits); no flavour line in the data
+    ("qhet", "qhet", "qhet",
+     "When 1 or more of your infantry would be destroyed, you may exhaust this card to place those units on this planet instead.", "",
+     "BR"),
+    # (0.88.0) the Uydai (rules_br5.cpp uydaiTurnStart)
+    ("uydai", "uydai", "uydai",
+     "At the start of your turn, if this system contains 1 of your command tokens, you may exhaust this card to swap a plan card on your "
+     "faction sheet for any other plan card.", "", "BR"),
+    # (0.89.88) Twilight's Fall - the 8 kings' monuments (set "TF" = fixes 46; the owner: "the normal 8 kings" - not the white one).
+    # The cards' own words (Monuments+ v3.12, TF/King *.jpg): no flavour lines. Aura Vault: the card's "form" -> "from".
+    ("redtf", "redtf", "redtf",
+     "DEPLOY: At the start of a ground combat involving your units, place this unit on that planet, then produce 2 hits against each "
+     "other player's units on this planet.", "", "TF"),
+    ("orangetf", "orangetf", "orangetf",
+     "At the start of an action you may allow any players' mechs in this and adjacent systems to gain +1 to their combat rolls until "
+     "the end of that action.", "", "TF"),
+    ("yellowtf", "yellowtf", "yellowtf",
+     "When you splice, you may place 1 command token from your reinforcements on this card, if able.\n"
+     "You may remove a token from this card to cancel a hit in this or an adjacent system.", "", "TF"),
+    ("greentf", "greentf", "greentf",
+     "At the start of a ground combat not involving your units in this and adjacent systems, you may produce 1 hit against a "
+     "player's units in that combat.\nUnits cannot be placed into coexistence in this system.", "", "TF"),
+    ("bluetf", "bluetf", "bluetf",
+     "At the start of any tactical action, you may choose any number of destroyers or cruisers in this system. Those units without "
+     "a capacity gain a capacity value of 1 until the end of this tactical action.", "", "TF"),
+    ("purpletf", "purpletf", "purpletf",
+     "This unit is placed in the space area of a system that contains a planet you control, instead of on a planet.\n"
+     "1 ship in this system does not count against your fleet limit.", "", "TF"),
+    ("pinktf", "pinktf", "pinktf",
+     "While this unit is on the game board it is a mech as well as a monument. It can be transported.", "", "TF"),
+    ("blacktf", "blacktf", "blacktf",
+     "Capture all infantry destroyed in this system.\n"
+     "You may spend captured infantry as if they were resources when producing units on this planet.", "", "TF"),
 ]
 
 # frame, subtitle (sampled from the cards: the frame's median saturated colour, the subtitle text)
@@ -294,6 +327,14 @@ COLOURS = {
     'rhodun_front': ((46, 113, 124), (39, 224, 217)), 'rhodun_back': ((59, 155, 171), (38, 224, 217)),
     # (0.83.0: the Blue Reverie cards, sampled the same way)
     'atokera': ((22, 104, 0), (182, 190, 198)), 'belkosea': ((2, 44, 86), (5, 120, 164)), 'pharadn': ((86, 76, 5), (255, 145, 4)),
+    # (0.87.0: no card picture with its frame here - the pools' turquoise and the hall's stone)
+    'qhet': ((20, 96, 100), (64, 214, 200)),
+    # (0.88.0: the oasis's water under a desert dusk)
+    'uydai': ((96, 70, 30), (120, 200, 230)),
+    # (0.89.88: the Twilight's Fall cards, sampled the same way - the right-hand frame bar, the subtitle text)
+    'redtf': ((216, 48, 55), (218, 34, 41)), 'orangetf': ((164, 84, 1), (239, 143, 38)), 'yellowtf': ((124, 105, 1), (234, 236, 82)),
+    'greentf': ((55, 138, 98), (12, 162, 82)), 'bluetf': ((1, 128, 204), (215, 217, 97)), 'purpletf': ((158, 61, 137), (215, 217, 98)),
+    'pinktf': ((164, 63, 112), (215, 217, 98)), 'blacktf': ((80, 81, 83), (176, 57, 70)),
 }
 
 # Thunder's Edge placements that AsyncTI4's types don't say (the cards' own icons / text):
@@ -303,15 +344,18 @@ COLOURS = {
 #     no longer valid to place on any planet. Flip wisely.")
 SPECIAL_PLACE = {"bastion": (["STATION"], [], "A space station: your ships there and exactly 1 "
                                               "non-legendary planet."),
-                 "obsidian": ([], [], "Can't be placed: the Epiphany, decayed, stays where it stood.")}
+                 "obsidian": ([], [], "Can't be placed: the Epiphany, decayed, stays where it stood."),
+                 # (0.89.88) Halo Cortex (Il Na Viroset): AsyncTI4 says "EMPTY"; the card - the space area of a system with a planet you
+                 # control (its icon is the space one)
+                 "purpletf": (["OWNSPACE"], [], "Stands in the space area of a system that contains a planet you control.")}
 # the cards' subtitles where AsyncTI4's differ
 SUBTITLE_FIX = {"crimson": "Rebellion Monument", "pharadn": "Pharad'n Monument"}
 # the cards' printed numbers the online data can't hold (0.82.4: the Polemarch's Hive - "PRODUCTION X", query hiveProduction)
-STATS_FIX = {"cheiran": "PRODUCTION X"}
+STATS_FIX = {"cheiran": "PRODUCTION X", "purpletf": "PRODUCTION 3\nCAPACITY 3"}  # (0.89.88: the Halo Cortex's capacity box)
 
 PLACE = {"CULTURAL": "kMonCultural", "HAZARDOUS": "kMonHazardous", "INDUSTRIAL": "kMonIndustrial", "LEGENDARY": "kMonLegendary",
          "TECH_SPECIALTY": "kMonTechSpecialty", "MECATOL_REX": "kMonMecatol", "EMPTY": "kMonEmpty", "HOME_PLANET": "kMonHome",
-         "LIGHTNING": "kMonFracture", "SUPERNOVA": "kMonSupernova", "STATION": "kMonStation"}
+         "LIGHTNING": "kMonFracture", "SUPERNOVA": "kMonSupernova", "STATION": "kMonStation", "OWNSPACE": "kMonSpaceOwned"}
 WORD = {"CULTURAL": "cultural", "HAZARDOUS": "hazardous", "INDUSTRIAL": "industrial", "LEGENDARY": "legendary"}
 
 
@@ -324,10 +368,14 @@ def where(elig, inel):
     if elig == ["TECH_SPECIALTY"]:
         return "Stands on a planet with a technology specialty."
     kinds = [WORD[e] for e in elig if e in WORD]
+    if "LIGHTNING" in elig:  # (0.89.88, the Twilight's Fall cards: the lightning icon - the Fracture)
+        kinds.append("Fracture")
     s = ", ".join(kinds[:-1]) + (" or " if len(kinds) > 1 else "") + kinds[-1]
     s = ("an " if s[0] in "aeiou" else "a ") + s + " planet"
     if "MECATOL_REX" in inel:
         s += ", not Mecatol Rex"
+    if "LEGENDARY" in inel:
+        s += " - not legendary"
     return "Stands on " + s + "."
 
 

@@ -1183,8 +1183,9 @@ void Rules::absolDirectiveOutcome(int a, int o, const std::vector<int>& votedFor
             for (int u = 0; u < kUnitTypes; ++u) {
                 const int k = G.planets[size_t(o)].units[size_t(q)].n[u];
                 if (!k) continue;
-                if (q == owner) removed[u] += k;
                 destroyUnits(q, UnitType(u), k, sys, o, -1, "Colonial Redistribution");
+                // (fixes 45 - found by the 0.88.0 sims) only those really removed: Living Metals (Atokera) keeps theirs on the planet
+                if (q == owner) removed[u] += G.fixes >= 45 ? k - G.planets[size_t(o)].units[size_t(q)].n[u] : k;
             }
         removing_ = false;
         if (owner >= 0) {
@@ -1217,7 +1218,17 @@ void Rules::absolDirectiveOutcome(int a, int o, const std::vector<int>& votedFor
                 curValue_ = kAbRedistWho;
                 const int who = opts.size() == 1 ? opts[0].id : pick(owner, Tag::AbsolChoice, "Colonial Redistribution: which player places 3 infantry?", opts);
                 const int k = std::min(3, unitsForPlacement(G, who, UnitType::Infantry));
-                if (k > 0) {
+                // (fixes 45 - found by the 0.88.0 sims: the Pharad'n placed 3 infantry beside the Atokera's, kept by Living Metals,
+                // and two players' ground forces shared the planet) not on a planet whose ground forces stayed: Living Metals also
+                // forbids placing another player's units on a planet the Atokera control
+                bool blocked = false;
+                if (G.fixes >= 45) {
+                    const int ctl = G.planets[size_t(o)].owner;
+                    if (ctl >= 0 && ctl != who && livingMetalsBlocks(ctl, "place other players' units on a planet of")) blocked = true;
+                    for (int q = 0; q < kSides && !blocked; ++q)
+                        if (q != who && G.planets[size_t(o)].units[size_t(q)].groundForces() > 0) blocked = true;
+                }
+                if (k > 0 && !blocked) {
                     addUnits(who, UnitType::Infantry, k, sys, o);
                     say(who, pn(who) + " places " + std::to_string(k) + " infantry on " + planetName(o) + " (Colonial Redistribution).");
                     if (G.planets[size_t(o)].owner != who) setControl(o, who);

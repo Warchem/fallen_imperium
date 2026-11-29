@@ -10,7 +10,9 @@
 #include "engine/data.h"
 #include "game/leagues.h"
 #include "gfx/canvas.h"
+#include "gfx/font.h"
 #include "ui/hits.h"
+#include "ui/theme.h"
 #include "ui/pcolors.h"
 #include "ui/emblems.h"
 #include "ui/unlock_banner.h"
@@ -42,6 +44,7 @@ namespace {
 std::vector<LadderEntry> sampleLadder() {
     std::vector<LadderEntry> v;
     for (const league::LeagueDef* d : league::all()) {
+        if (d->gate && *d->gate) continue;  // (0.88.6: the hidden league stays off the ladder until it opens)
         LadderEntry e;
         e.def = d;
         const std::string id = d->id, after = d->after ? d->after : "";
@@ -85,6 +88,99 @@ int leagueDraftScreens(const std::string& outDir) {
     shot("league_ladder_a", [&](Canvas& c, uint32_t now) { drawLadder(c, ladder, indexOf(ladder, "gold"), now); });
     shot("league_ladder_a_locked", [&](Canvas& c, uint32_t now) { drawLadder(c, ladder, indexOf(ladder, "crystal"), now); });
     shot("league_ladder_b", [&](Canvas& c, uint32_t now) { drawLadderMap(c, ladder, indexOf(ladder, "gold"), now); });
+    // (0.89.92, owner: on the Miyoo the league selection "starts jumping around to a different league further down the map, then it
+    // goes to one above it") the D-pad against what is on screen: where each league is drawn is read back from the mouse areas the
+    // screens register while drawing. The list: Down from the top row visits every row once, each lower than the one before, and
+    // wraps to the top. The map: every step goes the way pressed, to the nearest league that way.
+    {
+        int bad = 0;
+        std::string why;
+        auto centres = [&](bool map, std::vector<float>& cx, std::vector<float>& cy) {
+            Canvas c(640, 480, 1.f);
+            hits::clear();
+            int target = -1;
+            setPickTarget(&target);
+            if (map) drawLadderMap(c, ladder, 0, 2000);
+            else drawLadder(c, ladder, 0, 2000);
+            std::vector<float> sx(ladder.size(), 0.f), sy(ladder.size(), 0.f), k(ladder.size(), 0.f);
+            for (int yy = 40; yy < 444; yy += 2)
+                for (int xx = 0; xx < 640; xx += 2) {
+                    target = -1;
+                    hits::hover(float(xx), float(yy));
+                    if (target >= 0 && target < int(ladder.size())) sx[size_t(target)] += float(xx), sy[size_t(target)] += float(yy), k[size_t(target)] += 1.f;
+                }
+            setPickTarget(nullptr);
+            cx.assign(ladder.size(), -1.f);
+            cy.assign(ladder.size(), -1.f);
+            for (size_t i = 0; i < ladder.size(); ++i)
+                if (k[i] > 0.f) cx[i] = sx[i] / k[i], cy[i] = sy[i] / k[i];
+        };
+        std::vector<float> lx, ly, mx, my;
+        centres(false, lx, ly);
+        centres(true, mx, my);
+        int top = 0;
+        for (size_t i = 0; i < ladder.size(); ++i) {
+            if (ly[i] < 0.f) ++bad, why += std::string(" list: ") + ladder[i].def->id + " not on screen";
+            if (ly[i] >= 0.f && ly[i] < ly[size_t(top)]) top = int(i);
+        }
+        int s = top, rowsWalked = 0;
+        std::vector<int> seen;
+        for (size_t k = 0; k < ladder.size(); ++k) {
+            seen.push_back(s);
+            const int to = ladderStep(ladder, s, 0, 1, false);
+            if (k + 1 < ladder.size() && ly[size_t(to)] <= ly[size_t(s)])
+                ++bad, why += std::string(" list: Down from ") + ladder[size_t(s)].def->id + " went up to " + ladder[size_t(to)].def->id;
+            s = to;
+            ++rowsWalked;
+        }
+        std::vector<int> once = seen;
+        std::sort(once.begin(), once.end());
+        once.erase(std::unique(once.begin(), once.end()), once.end());
+        if (once.size() != ladder.size()) ++bad, why += " list: not every row once";
+        if (s != top) ++bad, why += " list: Down from the last row didn't go back to the top";
+        if (ladderStep(ladder, top, 0, -1, false) != seen.back()) ++bad, why += " list: Up from the top didn't go to the last row";
+        int steps = 0, stays = 0;
+        for (size_t i = 0; i < ladder.size(); ++i)
+            for (int d = 0; d < 4; ++d) {
+                const int dx = d == 0 ? 1 : d == 1 ? -1 : 0, dy = d == 2 ? 1 : d == 3 ? -1 : 0;
+                const int to = ladderStep(ladder, int(i), dx, dy, true);
+                if (to == int(i)) {
+                    ++stays;
+                    continue;
+                }
+                ++steps;
+                const float along = (mx[size_t(to)] - mx[i]) * float(dx) + (my[size_t(to)] - my[i]) * float(dy);
+                if (mx[i] < 0.f || mx[size_t(to)] < 0.f || along <= 0.f)
+                    ++bad, why += std::string(" map: ") + ladder[i].def->id + " -> " + ladder[size_t(to)].def->id + " the wrong way";
+            }
+        std::printf("league D-pad: list %d rows top to bottom, map %d steps (%d presses stay put), %d wrong%s\n", rowsWalked, steps, stays,
+                    bad, why.c_str());
+        // the walks as pictures: every row / league the D-pad visits from Bronze, in order, numbered
+        shot("league_walk_list", [&](Canvas& c, uint32_t now) {
+            drawLadder(c, ladder, top, now);
+            for (size_t k = 0; k < seen.size(); ++k) {
+                const int i = seen[k];
+                c.fillCircle(232.f, ly[size_t(i)], 7.f, theme::gold, 230);
+                drawTextAligned(c, FONT_XS, 222, int(ly[size_t(i)]) - 5, 20, Align::Center, std::to_string(k + 1), rgb(20, 14, 6));
+            }
+        });
+        shot("league_walk_map", [&](Canvas& c, uint32_t now) {
+            const int b = indexOf(ladder, "bronze");
+            drawLadderMap(c, ladder, b, now);
+            // the four arrows out of every league: where Right / Left / Down / Up go
+            for (size_t i = 0; i < ladder.size(); ++i)
+                for (int d = 0; d < 4; ++d) {
+                    const int dx = d == 0 ? 1 : d == 1 ? -1 : 0, dy = d == 2 ? 1 : d == 3 ? -1 : 0;
+                    const int to = ladderStep(ladder, int(i), dx, dy, true);
+                    if (to == int(i)) continue;
+                    const uint32_t col = d == 0 ? rgb(92, 204, 122) : d == 1 ? rgb(232, 120, 92) : d == 2 ? rgb(84, 196, 232) : rgb(220, 120, 220);
+                    const float ox = float(dy) * 3.f, oy = float(dx) * 3.f;
+                    c.line(mx[i] + ox, my[i] + oy, mx[size_t(to)] + ox, my[size_t(to)] + oy, col, 1.f);
+                    c.fillCircle(mx[size_t(to)] + ox - float(dx) * 10.f, my[size_t(to)] + oy - float(dy) * 10.f, 2.5f, col);
+                }
+        });
+        n += bad == 0 ? 1 : 0;
+    }
 
     // the Gold League, five games played
     HubView h;
@@ -198,7 +294,7 @@ int leagueDraftScreens(const std::string& outDir) {
         for (LadderEntry& e : open)
             if (std::string(e.def->id) == "gold") e.state = kFinished;
             else if (std::string(e.def->after ? e.def->after : "") == "gold" && e.state == kLocked) e.state = kOpen;
-        for (const char* id : {"forge", "arsenal", "necropolis"}) {
+        for (const char* id : {"forge", "arsenal", "necropolis", "tempest", "pilgrimage"}) {
             const std::string nm = std::string("league_ladder_br_") + id;
             shot(nm.c_str(), [&](Canvas& c, uint32_t now) { drawLadder(c, open, indexOf(open, id), now); });
         }
@@ -208,6 +304,24 @@ int leagueDraftScreens(const std::string& outDir) {
             bw.def = ars;
             bw.points = 33, bw.games = 7;
             shot("league_won_br", [&](Canvas& c, uint32_t now) { drawWon(c, bw, now); });
+        }
+        // (0.88.6) every Blue Reverie league won: the hidden Reverie Concord comes out (under the Ultimate League; the Secret group)
+        std::vector<LadderEntry> all5 = open;
+        for (LadderEntry& e : all5)
+            for (const char* id : {"forge", "arsenal", "necropolis", "tempest", "pilgrimage"})
+                if (std::string(e.def->id) == id) e.state = kFinished;
+        if (const league::LeagueDef* rv = league::find("reverie")) {
+            LadderEntry e;
+            e.def = rv;
+            e.state = kOpen;
+            all5.push_back(e);
+            shot("league_ladder_secret_map", [&](Canvas& c, uint32_t now) { drawLadderMap(c, all5, int(all5.size()) - 1, now); });
+            shot("league_ladder_secret", [&](Canvas& c, uint32_t now) { drawLadder(c, all5, int(all5.size()) - 1, now); });
+            WonView pw;
+            pw.def = league::find("pilgrimage");
+            pw.points = 33, pw.games = 7;
+            pw.opens.push_back(rv);
+            shot("league_won_secret", [&](Canvas& c, uint32_t now) { drawWon(c, pw, now); });
         }
     }
     hits::clear();
@@ -258,10 +372,10 @@ int unlockDraftScreens(const std::string& outDir) {
         unlockbanner::Unlock u;
         u.kind = unlockbanner::kFaction;
         u.category = "FACTION";
-        u.name = "Uydai Conclave";
-        u.faction = ti::findFaction("nivyn");  // (draft: a stand-in portrait until the Blue Reverie portraits are drawn)
-        u.line = "A Blue Reverie faction, now in the faction picker.";
-        u.source = "Earned by winning the Uydai Conclave's league";
+        u.faction = ti::findFaction("uydai");  // (0.89.89: the Blue Reverie portraits are in)
+        u.name = u.faction >= 0 ? ti::kFactions[u.faction].name : "Uydai Conclave";
+        u.line = "A Blue Reverie faction for you to play - pick it in Casual Game's faction list.";
+        u.source = "Earned by winning the Starlit Pilgrimage";
         shots.push_back({"unlock_faction", u});
     }
     int n = 0;

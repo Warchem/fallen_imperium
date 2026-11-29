@@ -19,16 +19,17 @@ constexpr float kArtR = 48.f;  // corner radius of the art
 // Tilesets (setting "tileset"): 0 Simplistic (drawn shapes), 1 Retrowave (this file), 2 Voidfall
 // (0.32.0, src/ui/voidfall.*: high definition, animated). A tileset whose art is missing falls back
 // to Simplistic.
-enum { kSimplistic = 0, kRetrowave = 1, kVoidfall = 2, kTilesets = 3 };
+// 0.88.0: 3 Cosmic Hatred and 4 Artificial - painted like Voidfall (the same engine, a pack of their own each).
+enum { kSimplistic = 0, kRetrowave = 1, kVoidfall = 2, kHatred = 3, kArtificial = 4, kTilesets = 5 };
 bool available();  // retro.dat found and read
 bool on();         // Retrowave chosen and available (the pixel look: chunky battles, whole-number scales)
 bool art();        // an art tileset (Retrowave or Voidfall): tiles are drawn by draw()
-bool hd();         // Voidfall chosen and available
+bool hd();         // a painted tileset chosen and available (Voidfall, Cosmic Hatred, Artificial)
 int tileset();     // the one in use
 void setTileset(int t);
 bool tilesetAvailable(int t);
 void setOn(bool on);  // Retrowave on / Simplistic (tests)
-const char* tilesetName(int t);  // "Simplistic" / "Retrowave" / "Voidfall"
+const char* tilesetName(int t);  // "Simplistic" / "Retrowave" / "Voidfall" / "Cosmic Hatred" / "Artificial"
 
 // One thing on a tile, in art units from the tile's centre (corner radius 48).
 struct Piece {

@@ -9,7 +9,8 @@ figure's edge), reduced to its own palette (k-means over all frames) with ordere
 so only what moves changes - and animated: N_FRAMES x FRAME_MS, a seamless loop (every effect periodic, integer frequencies).
 
 Usage:  python3 tools/gen_portrait_art.py SRC_DIR OUTDIR [key,key,...]
-        SRC_DIR holds the owner's pictures (Atokera.PNG, ...: his folder of Blue Reverie portrait references)
+        SRC_DIR holds the owner's pictures (Atokera.PNG, ...; <the owner's desktop>/Claude TI4 Project\\New Assets\\Use for
+        Faction Portrait\\Blue Reverie)
 Out:    OUTDIR/<key>.gif (3x, for review), OUTDIR/<key>_strip.png (1x frames side by side), OUTDIR/<key>_compare.png
         (the picture | our frame 0 at 3x), OUTDIR/sheet.png (every portrait, frames 0 and N/2, 2x)
 Deterministic.

@@ -119,6 +119,22 @@ HAND = {
                   'they capture - and they capture their own fallen. Every tomb they open brings 2 more, their dead rise again '
                   'as mechs, and their flagship flies faster the more troops it carries.'),
     },
+    'qhet': {  # (0.87.0)
+        'row': ([5, 0, 6], [5, 7, 0], [],
+                ['inf2', 'nm', 'cr2', 'gd', 'dxa', 'ps', 'asc', 'dn2'],
+                ['cr2', 'gd', 'ps', 'asc', 'dn2'], ['inf2', 'nm', 'dxa', 'sdn', 'pi'], ['asc'],
+                [1.0, 1.4, 1.0, 0.9, 1.2, 1.3, 1.2, 0.9, 1.1, 1.25, 1.0, 0.9, 1.1], [0, 1, 5], 0, 1.0, (0, 0, 0.5)),
+        'blurb': ('INTERMEDIATE', 'Ground Forces, Combat, Tempo',
+                  "The Republic's shock troops strike where they are least expected. Commandos the planets' cannons can't touch, two more soldiers aboard every fleet they lead, Basilisks that raise fresh squads on every world they take. Each loss is recorded - every control token they gather from their attackers buys black ops after a victory, and a win in battle can earn the Qhet another action."),
+    },
+    'uydai': {  # (0.88.0)
+        'row': ([0, 6, 4], [7, 0, 6], [],
+                ['nm', 'dxa', 'dsuydag', 'gd', 'inf2', 'fl', 'dsuydab', 'dn2'],
+                ['gd', 'inf2', 'fl', 'dsuydab', 'dn2'], ['nm', 'dxa', 'dsuydag', 'bs', 'sdn'], ['inf2'],
+                [1.0, 1.0, 1.0, 0.9, 1.1, 1.3, 1.2, 0.9, 1.0, 1.0, 1.1, 1.0, 1.0], [0, 1, 5], 0, 1.0, (0, 0, 0.5)),
+        'blurb': ('ADVANCED', 'Planning, Ground Forces, Card Control',
+                  "Desert seers who walk a path they have already foreseen. At the end of each turn the Conclave sets down its next move in secret - keeping to it earns a path token, straying costs one. Path tokens open any strategy card's secondary and slip infantry along the Narrow Way to a threatened world; their agent and commander reshape the galaxy's decks, and their hero brings every unit to a single battle."),
+    },
 }
 
 

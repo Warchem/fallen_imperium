@@ -25,6 +25,7 @@ int leagueRunTest(const std::string& outDir) {
     }
     const int stopAfter = std::getenv("TI4_LEAGUE_GAMES") ? std::atoi(std::getenv("TI4_LEAGUE_GAMES")) : 99;
     Settings st;
+    if (std::getenv("TI4_LEAGUE_UNLOCKALL")) profile::setUnlockAll(true);  // (0.88.6: the hidden Reverie Concord needs every BR faction)
     uint32_t seed = std::getenv("TI4_LEAGUE_SEED") ? uint32_t(std::atoi(std::getenv("TI4_LEAGUE_SEED"))) : 4242u;
     leaguerun::begin(d->id, seed);
     std::printf("leaguerun: %s - %d players, target %d, %d games\n", d->name, d->players, d->target, d->maxGames);

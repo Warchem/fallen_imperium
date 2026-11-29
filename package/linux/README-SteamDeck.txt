@@ -1,7 +1,7 @@
 FALLEN IMPERIUM - Steam Deck / Linux version
 (an unofficial fan project of Twilight Imperium)
 Not affiliated with or endorsed by Asmodee or Fantasy Flight Games.
-Version 0.86.0 - Pre-Beta (what is new in each version: GUIDE.txt)
+Version 0.89.96 - Pre-Beta (what is new in each version: GUIDE.txt)
 
 The same game as the Miyoo Mini Plus version (Fourth Edition + Prophecy of
 Kings, Codex, Uncharted Space, Thunder's Edge and Discordant Stars, 3 to 8
@@ -15,7 +15,7 @@ YOUR PROFILE FOLDER (new in 0.85.1) - progress kept between versions
   now live in one folder outside the game's folder:
       ~/.local/share/Fallen Imperium   (/home/deck/.local/share/...)
   Every new version reads it, so unpacking an update anywhere keeps your
-  progress. Options > "Your profile folder" shows it.
+  progress. Options > Help > "Your profile folder" shows it.
   The first start of 0.85.1 or later brings your files over by itself from
   an older version: the game's own folder, or the newest older copy in the
   folders beside it. If yours is somewhere else, copy profile.cfg,
@@ -1399,7 +1399,7 @@ PLAY IN GAME MODE
   4. If the buttons do nothing: in the game's page, controller icon >
      choose the "Gamepad" layout.
 
-CONTROLS (Options > Controls: Controller - the Deck's default)
+CONTROLS (Options > Controls tab > Controls: Controller - the Deck's default)
   Steam Deck         Game (Miyoo) button   What it does
   ----------------   -------------------   ---------------------------------
   D-pad / left stick D-pad                 move the map cursor / lists
@@ -1418,7 +1418,7 @@ CONTROLS (Options > Controls: Controller - the Deck's default)
                      the buttons in the hint bar)
   The hints along the bottom show the Deck's names (VIEW, MENU, L3...).
 
-KEYBOARD AND MOUSE (Options > Controls: Keyboard & mouse; or a dock)
+KEYBOARD AND MOUSE (Options > Controls tab > Keyboard & mouse; or a dock)
   WASD moves the map camera, the arrows move the cursor, the mouse points
   at tiles and rows (the camera stays put), left click / Space = A, right
   click / Backspace = B, a right-button drag moves the camera, the wheel
@@ -1432,7 +1432,7 @@ FILES
   ~/.local/share/Fallen Imperium (see YOUR PROFILE FOLDER at the top).
   The TwilightImperium folder keeps ti4.log (send it if something goes
   wrong), the music, icons.dat, retro.dat and the bug-report-... folders
-  made with Options > Make a bug report.
+  made with Options > Help > Make a bug report.
   Saves are the same as the Miyoo's - copy savegame.ti4 between the Deck
   and App/TwilightImperium on the SD card to carry a game over.
 

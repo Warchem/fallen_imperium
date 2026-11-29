@@ -3,7 +3,8 @@
 // keeps beside its sheet, drawn as the pieces themselves - Vaden debt (other players' control tokens), the
 // Firmament's plots, the Vuil'raith's captured units, Edyn Sigils, Myko-Mentori Omen dice, Creuss wormhole tokens,
 // the Empyrean's Void Tethers, the Naalu "0" token, Nekro assimilator tokens, Titans sleepers, Last Bastion
-// galvanize tokens, Crimson breaches, Kjalengard Glory tokens and Veldyr Branch Offices.
+// galvanize tokens, Crimson breaches, Kjalengard Glory tokens and Veldyr Branch Offices; (0.88.0) the Uydai's path
+// tokens and their face-down plan card.
 // The sheet shows them small in a tray; a click (or Y) opens them large, each with what it means now.
 #pragma once
 #include <cstdint>
@@ -16,7 +17,7 @@
 
 namespace pieces {
 
-enum class Kind : uint8_t { Control, Plot, Unit, Die, Wormhole, Zero, Assim, Sleeper, Galvanize, Breach, Glory, Branch, Sigil, Tether, Superweapon, Tomb };
+enum class Kind : uint8_t { Control, Plot, Unit, Die, Wormhole, Zero, Assim, Sleeper, Galvanize, Breach, Glory, Branch, Sigil, Tether, Superweapon, Tomb, Path, Plan };
 
 struct Piece {
     Kind kind = Kind::Control;

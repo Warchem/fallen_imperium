@@ -42,7 +42,7 @@ void Rules::giveMonument(int p) {
     static const struct {
         const char* set;
         int fixes;
-    } kSince[] = {{"TE", 39}, {"DS1", 40}, {"DS2", 41}, {"DS3", 42}};
+    } kSince[] = {{"TE", 39}, {"DS1", 40}, {"DS2", 41}, {"DS3", 42}, {"TF", 46}};  // (0.89.88: Twilight's Fall's kings)
     for (const auto& k : kSince)
         if (!std::strcmp(kMonuments[m].set, k.set) && G.fixes < k.fixes) return;
     const int u = unitByKey(kMonuments[m].unit);
@@ -62,7 +62,7 @@ std::vector<Option> Rules::monumentSpots(int p, bool reinforcementsOnly, int onl
     const int hereSys = monumentSystem(G, p, &herePlanet);
     const std::string name = kUnits[G.players[size_t(p)].unit[int(UnitType::Monument)]].name;
     const std::string back = spare ? "" : " It comes off " + (herePlanet >= 0 ? planetName(herePlanet) : sysName(hereSys)) + " for it (LRR 23.4a).";
-    if (kMonuments[m].places & (kMonEmpty | kMonStation)) {  // (The Panopticon, the Seraph Data Center)
+    if (kMonuments[m].places & (kMonEmpty | kMonStation | kMonSpaceOwned)) {  // (The Panopticon, the Seraph Data Center, the Halo Cortex)
         for (size_t s = 0; s < G.systems.size(); ++s) {
             if (onlySys >= 0 && int(s) != onlySys) continue;
             if (int(s) == hereSys || !monumentFitsSpace(G, p, int(s))) continue;

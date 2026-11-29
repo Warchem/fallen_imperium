@@ -661,6 +661,24 @@ def k_desert(S, s):
     S.atmo, S.rim = "ffb070", "ff4f8a"
 
 
+def k_oasis(S, s):
+    """(0.88.0) Uikos (Uydai Conclave): dunes, oases of teal water ringed with green, fulgurite glass streaks glowing faintly."""
+    n = swarp(s, freq=1.8)
+    dune = 0.5 + 0.5 * np.sin(lat() * 20 + n * 9)
+    S.alb = ramp([(0, "5a2a14"), (0.4, "b8682a"), (0.75, "f0b060"), (1, "fff0c0")])(0.3 + 0.45 * n + 0.2 * dune)
+    o = snoise(s + 7, freq=6)
+    ring = smooth(0.72, 0.78, o)
+    water = smooth(0.8, 0.84, o)
+    S.alb = S.alb * (1 - ring[..., None]) + hexc("3a8a4a") * ring[..., None]
+    S.alb = S.alb * (1 - water[..., None]) + TEAL(0.55 + 0.3 * o) * water[..., None]
+    g = snoise(s + 11, freq=5)
+    glass = np.exp(-((g - 0.5) / 0.012) ** 2) * smooth(0.4, 0.5, n)
+    S.alb = S.alb * (1 - 0.7 * glass[..., None]) + hexc("c8f4ff") * (0.7 * glass)[..., None]
+    S.emis = glass * 0.45
+    S.emis_col = "8ae8ff"
+    S.atmo, S.rim = "ffc890", "6ad8ff"
+
+
 def k_rust(S, s):
     n = swarp(s, freq=2.0)
     cr = snoise(s + 5, freq=7)
@@ -837,7 +855,7 @@ def k_storm(S, s):
 KINDS = {"ocean": k_ocean, "lush": k_lush, "jungle": k_jungle, "lavender": k_lavender, "desert": k_desert,
          "rust": k_rust, "lava": k_lava, "ice": k_ice, "toxic": k_toxic, "gas": k_gas, "barren": k_barren,
          "steel": k_steel, "city": k_city, "mallice": k_mallice, "dark": k_dark, "mirage": k_mirage, "cabal": k_cabal,
-         "styx": k_styx, "lethe": k_lethe, "storm": k_storm}
+         "styx": k_styx, "lethe": k_lethe, "storm": k_storm, "oasis": k_oasis}
 
 # the same look per planet as the Retrowave tileset (tools/gen_retro.py)
 NAMED = {
@@ -855,6 +873,9 @@ NAMED = {
     "magna": "steel",  # (0.83.0 Blue Reverie: the Atokera's living-metal homeworld)
     "iterum": "ice",  # (0.84.0 Blue Reverie: the Belkosea's frozen fortress world; Conviction is their space station)
     "phar": "desert",  # (0.85.0 Blue Reverie: the Pharad'n Order's tomb world)
+    "qhet": "rust",  # (0.87.0 Blue Reverie: the Qhet Republic's fortified war world)
+    "drakkol": "barren",  # (0.87.0: the Qhet's second home world, a garrison moon)
+    "uikos": "oasis",  # (0.88.0 Blue Reverie: the Uydai Conclave's seer world)
 }
 BY_TRAIT = {1: ["ocean", "lush", "jungle", "lavender", "lush", "ocean"],
             2: ["lava", "ice", "toxic", "gas", "barren", "lava"],

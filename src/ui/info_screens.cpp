@@ -8,11 +8,13 @@
 #include <string>
 #include <vector>
 
+#include "engine/tf.h"
 #include "engine/breakthroughs.h"
 #include "engine/deal.h"
 #include "engine/query.h"
 #include "gfx/font.h"
 #include "ui/cards.h"
+#include "ui/art_card.h"
 #include "ui/breakthrough_card.h"
 #include "ui/faction_pieces.h"
 #include "ui/superweapon_ui.h"
@@ -26,6 +28,7 @@
 using namespace ti;
 
 uint32_t strategyCardColor(int card) {
+    if (twilightStrategy() && card >= 0 && card < 8) return cards::strategyTfColour(card);  // (0.89.0) Twilight's Fall's colours
     static const uint32_t k[8] = {rgb(206, 58, 52),  rgb(232, 132, 44), rgb(226, 196, 58), rgb(64, 170, 84),
                                   rgb(38, 168, 158), rgb(70, 146, 226), rgb(64, 88, 214),  rgb(146, 76, 196)};
     return card >= 0 && card < 8 ? k[card] : theme::gold;
@@ -1245,6 +1248,16 @@ protected:
             drawWrapped(c, FONT_XS, r.x + 14, r.y + 39, r.w - 22,
                         "Purge 3 of a type to gain a relic. You can count " + std::to_string(same) + " for this type.", theme::dim,
                         r.y + r.h - 4);
+        } else if (artcard::has(artcard::Kind::Relic, id)) {  // (0.89.93) Mobius's card: its picture beside the name and text
+            bool ex = p.relicExhausted(id);
+            cardFrame(c, r, sel, rgb(222, 180, 70), now);
+            const Rect pic{r.x + 12, r.y + 6, std::min(118, r.w / 3), r.h - 12};
+            artcard::picture(c, artcard::Kind::Relic, id, pic, now, 255, ex);
+            c.frameRect(pic.x, pic.y, pic.w, pic.h, rgb(200, 190, 60), 1, ex ? 110 : 220);
+            const int tx = pic.x + pic.w + 8, tw = r.x + r.w - 8 - tx;
+            drawText(c, FONT_SMB, tx, r.y + 6, fitText(FONT_SMB, kRelics[id].name, tw), ex ? theme::dim : theme::text);
+            drawText(c, FONT_XS, tx, r.y + 23, ex ? "Relic \xC2\xB7 exhausted" : "Relic", ex ? theme::faint : theme::gold);
+            drawWrapped(c, FONT_XS, tx, r.y + 39, tw, relicText(id), theme::dim, r.y + r.h - 4);
         } else {
             bool ex = p.relicExhausted(id);
             cardFrame(c, r, sel, rgb(222, 180, 70), now);
@@ -1295,6 +1308,17 @@ protected:
             use = relicUse(id);
         }
         detailFrame(c, r, col);
+        if (id < kFragmentBase && artcard::has(artcard::Kind::Relic, id)) {  // (0.89.93) Mobius's card on the left, words on it
+            const Rect cr = artcard::fit(artcard::Kind::Relic, Rect{r.x + 16, r.y + 16, 258, r.h - 32});
+            const bool ex = p.relicExhausted(id);
+            const bool fits = artcard::draw(c, artcard::Kind::Relic, id, cr, now_, 255, 2, ex);
+            const int tx = cr.x + cr.w + 18, tw = r.x + r.w - 18 - tx;
+            int ty = drawWrapped(c, FONT_LG, tx, r.y + 22, tw, name, theme::text);
+            ty = drawWrapped(c, FONT_SMB, tx, ty + 4, tw, kind, ex ? theme::dim : shade(col, 1.3f)) + 12;
+            if (!fits) ty = drawWrapped(c, FONT_SM, tx, ty, tw, text, theme::text) + 10;
+            drawWrapped(c, FONT_SM, tx, ty, tw, use, theme::dim);
+            return;
+        }
         if (icons::draw(c, ic, r.x + r.w - 62, r.y + 18, 42)) w -= 48;
         y = drawWrapped(c, FONT_XL, x, y, w, name, theme::text);
         w = r.w - 40;
@@ -1626,6 +1650,201 @@ private:
 };
 
 // ======================================================================== faction sheet
+}  // namespace
+
+// (0.88.2) the faction's own pieces in one line - captured units, plots, debt tokens, ... (the faction sheet, the faction overview)
+void factionSpecialLine(const Game& g_, int p, int human_, std::string& special, std::string& value) {
+    special.clear();
+    value.clear();
+    if (p < 0 || p >= g_.numPlayers) return;
+    const Player& pl = g_.players[size_t(p)];
+        if (isFaction(g_, p, "cabal")) {
+            special = "Captured units";
+            int n[kUnitTypes] = {};
+            for (int16_t x : pl.captured) ++n[x % 16];
+            for (int t = 0; t < kUnitTypes; ++t)
+                if (n[t]) value += (value.empty() ? "" : ", ") + std::to_string(n[t]) + " " + unitTypeShort(UnitType(t));
+            if (value.empty()) value = "none";
+        } else if (isFaction(g_, p, "titans")) {
+            int n = 0;
+            for (const PlanetState& ps : g_.planets)
+                if (ps.sleeper) ++n;
+            special = "Sleeper tokens";
+            value = std::to_string(n) + " of 5 on planets";
+        } else if (isFaction(g_, p, "nomad")) {
+            special = "On Artuno";
+            value = std::to_string(pl.agentTG) + " trade goods";
+        } else if (isFaction(g_, p, "keleres") && pl.tribunii >= 0) {
+            special = "The Tribunii";
+            value = std::string(factionShortName(pl.tribunii)) + " home";
+        } else if (isFaction(g_, p, "mahact")) {
+            special = "Edict tokens";
+            for (int q = 0; q < g_.numPlayers; ++q)
+                if ((pl.edict >> q) & 1) value += (value.empty() ? "" : ", ") + playerName(g_, q);
+            if (value.empty()) value = "none";
+        } else if (isFaction(g_, p, "deepwrought")) {  // Thunder's Edge factions (0.35.0)
+            special = "Ocean cards";
+            value = std::to_string(pl.oceans) + " (" + std::to_string(pl.oceans - pl.oceansExhausted) + " ready)";
+        } else if (isFaction(g_, p, "bastion")) {
+            special = "Galvanized";
+            value = std::to_string(galvanizedOnBoard(g_, p)) + " units";
+        } else if (isFaction(g_, p, "crimson") && !pl.phantom.empty()) {
+            special = "Homesick Phantom";
+            value = std::to_string(pl.phantom.ships()) + " ships waiting";
+        } else if (isFaction(g_, p, "firmament") || isFaction(g_, p, "obsidian")) {
+            // plots: named once the Obsidian reveal them (or to their own player); tokens are public
+            const bool open = isFaction(g_, p, "obsidian") || p == human_;
+            special = "Plots";
+            for (int k = 0; k < kPlotCount; ++k) {
+                if (!((pl.plotsIn >> k) & 1)) continue;
+                std::string who;
+                for (int q = 0; q < g_.numPlayers; ++q)
+                    if ((pl.plotTok[size_t(k)] >> q) & 1) who += (who.empty() ? "" : "+") + playerName(g_, q);
+                value += (value.empty() ? "" : ", ") + (open ? std::string(plotName(k)) : std::string("?")) + ": " + (who.empty() ? "-" : who);
+            }
+            if (value.empty()) value = "none";
+            if (pl.sowing) value += " \xC2\xB7 " + std::to_string(pl.sowing) + " TG on the card";
+        } else if (isFaction(g_, p, "bentor")) {  // Discordant Stars batch 3 (0.39.0)
+            special = "Fragment tokens";
+            static const char* kKind[4] = {"cultural", "hazardous", "industrial", "unknown"};
+            for (int k = 0; k < 4; ++k)
+                if ((pl.dsFrags >> k) & 1) value += (value.empty() ? "" : ", ") + std::string(kKind[k]);
+            if (value.empty()) value = "none yet";
+        } else if (isFaction(g_, p, "augers")) {
+            special = "Faction sheet";  // (Oracle AI: only its own player may look at it)
+            bool sees = p == human_;  // (or Read the Fates face up in front of the human player)
+            if (human_ >= 0 && human_ < g_.numPlayers) {
+                const auto& v = g_.players[size_t(human_)].notesInPlay;
+                sees = sees || std::find(v.begin(), v.end(), makeNote(p, kNoteFaction)) != v.end();
+            }
+            value = pl.dsSheet < 0 ? std::string("no objective") : sees ? std::string(kObjectives[pl.dsSheet].name) + " (next)" : std::string("1 objective, face down");
+        } else if (isFaction(g_, p, "kjalengard")) {
+            special = "Glory tokens";
+            value = std::to_string(g_.dsGlory.size()) + "/3 \xC2\xB7 " + std::to_string(pl.captured.size()) + " captured";
+            if (breakthroughIs(g_, p, "kjalengard") && !g_.dsGlory.empty())  // Bannerhalls (0.43.0)
+                value += " \xC2\xB7 Bannerhalls " + std::to_string(oceansReady(g_, p)) + "/" + std::to_string(oceanCards(g_, p)) + " ready";
+        } else if (isFaction(g_, p, "gledge")) {
+            special = "Core tokens";
+            value = std::to_string(g_.dsCores.size()) + " of 3 placed";
+        } else if (isFaction(g_, p, "kollecc")) {  // Discordant Stars batch 4 (0.40.0)
+            special = "Cloaked units";
+            int ships = 0, gf = 0;
+            for (int16_t x : pl.captured)
+                if (x / 16 == p) (isGroundForce(UnitType(x % 16)) ? gf : ships) += 1;
+            value = std::to_string(ships) + " ships, " + std::to_string(gf) + " ground forces";
+        } else if (isFaction(g_, p, "vaden")) {
+            special = "Debt tokens";
+            for (int q = 0; q < g_.numPlayers; ++q)
+                if (q != p && g_.dsDebt[q] > 0) {  // (3 letters of the faction key, capitalised: the full names don't fit)
+                    std::string k = std::string(kFactions[g_.players[size_t(q)].faction].key).substr(0, 3);
+                    if (!k.empty()) k[0] = char(std::toupper(static_cast<unsigned char>(k[0])));
+                    value += (value.empty() ? "" : ", ") + k + " " + std::to_string(g_.dsDebt[q]);
+                }
+            if (value.empty()) value = "none";
+        } else if (brQhet(g_, p)) {  // (0.87.0) Data Recovery
+            special = "Control tokens";
+            for (int q = 0; q < g_.numPlayers; ++q)
+                if (q != p && qhetTokensOf(g_, p, q) > 0) {
+                    std::string k = std::string(kFactions[g_.players[size_t(q)].faction].key).substr(0, 3);
+                    if (!k.empty()) k[0] = char(std::toupper(static_cast<unsigned char>(k[0])));
+                    value += (value.empty() ? "" : ", ") + k + " " + std::to_string(qhetTokensOf(g_, p, q));
+                }
+            if (value.empty()) value = "none";
+        } else if (brUydai(g_, p)) {  // (0.88.0) Prescience, The Starlit Path
+            special = "Path tokens";
+            value = std::to_string(pl.pathTokens) + "/" + std::to_string(kPathTokenMax) + " \xC2\xB7 plan: " +
+                    (pl.uydaiMust > 0 ? std::string(uydaiPlanName(pl.uydaiMust)) + " (following)"
+                     : pl.uydaiPlan <= 0 ? std::string("none")
+                     : p == human_ ? std::string(uydaiPlanName(pl.uydaiPlan)) : std::string("face down"));
+        } else if (isFaction(g_, p, "olradin")) {
+            special = "Policies";
+            value = std::string((pl.dsPolicy & 1) ? "Control" : "Connect") + ", " + ((pl.dsPolicy & 2) ? "Plunder" : "Preserve") + ", " +
+                    ((pl.dsPolicy & 4) ? "Exploit" : "Empower");
+        } else if (isFaction(g_, p, "mykomentori")) {  // Discordant Stars batch 5 (0.41.0)
+            special = "Omen dice";
+            for (int8_t o : pl.dsOmen)
+                if (o > 0) value += (value.empty() ? "" : " ") + std::to_string(o);
+            if (value.empty()) value = "none left";
+            if (pl.dsMykoMechs) value += " \xC2\xB7 " + std::to_string(pl.dsMykoMechs) + " mech on the card";
+            if (!g_.dsSoulCage.empty()) value += " \xC2\xB7 " + std::to_string(g_.dsSoulCage.size()) + " hero bound";
+        } else if (isFaction(g_, p, "axis")) {
+            special = "Axis Orders";
+            int mine = 0, sold = 0, left = 0;
+            for (int8_t h : g_.dsOrders) (h < 0 ? left : h == p ? mine : sold) += 1;
+            value = std::to_string(mine) + " for sale, " + std::to_string(sold) + " sold, " + std::to_string(left) + " left";
+        } else if (isFaction(g_, p, "ghemina")) {
+            special = "The Lady";
+            int ls = g_.dsLadySys;
+            if (g_.fixes >= 16) {  // (0.52.0: her own unit type)
+                ls = -1;
+                for (size_t sy = 0; sy < g_.systems.size() && ls < 0; ++sy)
+                    if (g_.systems[sy].space[size_t(p)].count(UnitType::Flagship2)) ls = int(sy);
+            }
+            value = ls < 0 ? std::string("not on the board")
+                           : g_.systems[size_t(ls)].home >= 0 ? playerName(g_, g_.systems[size_t(ls)].home) + " home"
+                                                              : std::string(g_.systems[size_t(ls)].d().name);
+        } else if (isFaction(g_, p, "edyn")) {
+            special = "Sigils";
+            int n = 0;
+            for (size_t sy = 0; sy < g_.systems.size(); ++sy) {
+                bool m = g_.systems[sy].space[size_t(p)].count(UnitType::Mech) > 0;
+                for (int16_t x : g_.systems[sy].planets) m = m || g_.planets[size_t(x)].units[size_t(p)].count(UnitType::Mech) > 0;
+                n += m ? 1 : 0;
+            }
+            value = std::to_string(n) + (n == 1 ? " system with a mech" : " systems with mechs");
+        } else if (isFaction(g_, p, "freesystems")) {
+            special = "Heart of Rebellion";
+            value = g_.dsHeart < 0 ? std::string("not attached") : std::string(kPlanets[g_.planets[size_t(g_.dsHeart)].def].name);
+        } else if (isFaction(g_, p, "nokar")) {
+            special = "Destroyers";
+            value = std::to_string(unitsOnBoard(g_, p, UnitType::Destroyer)) + " of 12 on the board";
+        } else if (isFaction(g_, p, "veldyr")) {  // Discordant Stars batch 6 (0.42.0)
+            special = "Branch Offices";
+            int on = 0;
+            for (int16_t b : g_.dsBranch) on += b >= 0 ? 1 : 0;
+            value = std::to_string(on) + " open, " + std::to_string(4 - on) + " to place";
+        } else if (isFaction(g_, p, "lizho")) {
+            special = "Traps";
+            int on = 0;
+            std::string names;
+            for (int k = 0; k < 5; ++k)
+                if (g_.dsTrap[k] >= 0) {
+                    ++on;
+                    names += (names.empty() ? "" : ", ") + std::string(trapName(k));
+                }
+            value = p == human_ && on ? names : std::to_string(on) + " hidden, " + std::to_string(5 - on) + " in reserve";
+        } else if (isFaction(g_, p, "mirveda")) {
+            special = "Gauss Cannons";
+            int n = 0;
+            for (const SystemState& sy : g_.systems) n += sy.space[size_t(p)].count(UnitType::PDS);
+            value = std::to_string(n) + " in space";
+        } else if (isFaction(g_, p, "ghoti")) {
+            special = "Ghoti planet";
+            value = std::string(pl.dsGhotiExhausted ? "exhausted" : "ready") + " (3/3)";
+        } else if (isFaction(g_, p, "nivyn")) {
+            special = "The Wound";
+            value = g_.dsWound < 0 ? std::string("not placed")
+                    : g_.systems[size_t(g_.dsWound)].home >= 0 ? playerName(g_, g_.systems[size_t(g_.dsWound)].home) + " home"
+                                                               : std::string(g_.systems[size_t(g_.dsWound)].d().name);
+        }
+}
+
+// (0.88.2) what the player holds from the galactic events (atomics, event alliances, purged ships, monument points)
+std::string factionEventsLine(const Game& g_, int p) {
+    if (p < 0 || p >= g_.numPlayers || !g_.events) return std::string();
+    const Player& pl = g_.players[size_t(p)];
+    std::string ev;
+            if (eventOn(g_, kEvAtomics)) ev += pl.atomics ? "atomics ready" : "atomics spent";
+            for (int8_t f : pl.alliances) ev += (ev.empty() ? "" : " \xC2\xB7 ") + std::string(factionShortName(f)) + " Alliance";
+            int purged = 0;
+            for (int t = 0; t < kUnitTypes; ++t) purged += pl.purgedUnits[size_t(t)];
+            if (purged) ev += (ev.empty() ? "" : " \xC2\xB7 ") + std::to_string(purged) + " ships purged";
+            if (pl.monumentVP) ev += (ev.empty() ? "" : " \xC2\xB7 ") + std::to_string(pl.monumentVP) + (monumentsTexts() ? " VP from monoliths" : " VP from monuments");
+    return ev;
+}
+
+namespace {
+
 class FactionSheet : public InfoScreen {
     // 0.43.0 (P12): the "◀ ▶" right-aligned at (right, y): each one clickable
     static void arrowHits(int right, int y) {
@@ -1739,6 +1958,7 @@ public:
         drawText(c, FONT_LG, titleX, r.y + 12, fitText(FONT_LG, title, 400), col);
         std::string who = p == human_ ? "You" : "Computer player";
         if (p == g_.speaker) who += " \xC2\xB7 speaker";
+        if (tfOn(g_) && p == g_.tf.tyrant) who += " \xC2\xB7 tyrant";  // (0.89.0) Twilight's Fall
         if (pl.eliminated) who += " \xC2\xB7 eliminated";
         drawTextAligned(c, FONT_SM, r.x, r.y + 16, r.w - 16, Align::Right, who + "  \xE2\x97\x80 \xE2\x96\xB6", theme::dim);
         arrowHits(r.x + r.w - 16, r.y + 14);  // 0.43.0 (P12): the arrows switch players with the mouse too
@@ -1837,175 +2057,16 @@ public:
         if (charts) rel += " \xC2\xB7 " + std::to_string(charts) + " chart" + (charts == 1 ? "" : "s");
         if (pl.enigmatic) rel += " \xC2\xB7 " + std::to_string(pl.enigmatic) + " device";
         drawTextAligned(c, FONT_SM, L.x, y + 1, L.w - 16, Align::Right, rel, pl.relics.empty() ? theme::dim : theme::gold);
-        // faction-specific pieces (batch 4)
+        // faction-specific pieces (batch 4; 0.88.2: factionSpecialLine, shared with the faction overview)
         std::string special, value;
-        if (isFaction(g_, p, "cabal")) {
-            special = "Captured units";
-            int n[kUnitTypes] = {};
-            for (int16_t x : pl.captured) ++n[x % 16];
-            for (int t = 0; t < kUnitTypes; ++t)
-                if (n[t]) value += (value.empty() ? "" : ", ") + std::to_string(n[t]) + " " + unitTypeShort(UnitType(t));
-            if (value.empty()) value = "none";
-        } else if (isFaction(g_, p, "titans")) {
-            int n = 0;
-            for (const PlanetState& ps : g_.planets)
-                if (ps.sleeper) ++n;
-            special = "Sleeper tokens";
-            value = std::to_string(n) + " of 5 on planets";
-        } else if (isFaction(g_, p, "nomad")) {
-            special = "On Artuno";
-            value = std::to_string(pl.agentTG) + " trade goods";
-        } else if (isFaction(g_, p, "keleres") && pl.tribunii >= 0) {
-            special = "The Tribunii";
-            value = std::string(factionShortName(pl.tribunii)) + " home";
-        } else if (isFaction(g_, p, "mahact")) {
-            special = "Edict tokens";
-            for (int q = 0; q < g_.numPlayers; ++q)
-                if ((pl.edict >> q) & 1) value += (value.empty() ? "" : ", ") + playerName(g_, q);
-            if (value.empty()) value = "none";
-        } else if (isFaction(g_, p, "deepwrought")) {  // Thunder's Edge factions (0.35.0)
-            special = "Ocean cards";
-            value = std::to_string(pl.oceans) + " (" + std::to_string(pl.oceans - pl.oceansExhausted) + " ready)";
-        } else if (isFaction(g_, p, "bastion")) {
-            special = "Galvanized";
-            value = std::to_string(galvanizedOnBoard(g_, p)) + " units";
-        } else if (isFaction(g_, p, "crimson") && !pl.phantom.empty()) {
-            special = "Homesick Phantom";
-            value = std::to_string(pl.phantom.ships()) + " ships waiting";
-        } else if (isFaction(g_, p, "firmament") || isFaction(g_, p, "obsidian")) {
-            // plots: named once the Obsidian reveal them (or to their own player); tokens are public
-            const bool open = isFaction(g_, p, "obsidian") || p == human_;
-            special = "Plots";
-            for (int k = 0; k < kPlotCount; ++k) {
-                if (!((pl.plotsIn >> k) & 1)) continue;
-                std::string who;
-                for (int q = 0; q < g_.numPlayers; ++q)
-                    if ((pl.plotTok[size_t(k)] >> q) & 1) who += (who.empty() ? "" : "+") + playerName(g_, q);
-                value += (value.empty() ? "" : ", ") + (open ? std::string(plotName(k)) : std::string("?")) + ": " + (who.empty() ? "-" : who);
-            }
-            if (value.empty()) value = "none";
-            if (pl.sowing) value += " \xC2\xB7 " + std::to_string(pl.sowing) + " TG on the card";
-        } else if (isFaction(g_, p, "bentor")) {  // Discordant Stars batch 3 (0.39.0)
-            special = "Fragment tokens";
-            static const char* kKind[4] = {"cultural", "hazardous", "industrial", "unknown"};
-            for (int k = 0; k < 4; ++k)
-                if ((pl.dsFrags >> k) & 1) value += (value.empty() ? "" : ", ") + std::string(kKind[k]);
-            if (value.empty()) value = "none yet";
-        } else if (isFaction(g_, p, "augers")) {
-            special = "Faction sheet";  // (Oracle AI: only its own player may look at it)
-            bool sees = p == human_;  // (or Read the Fates face up in front of the human player)
-            if (human_ >= 0 && human_ < g_.numPlayers) {
-                const auto& v = g_.players[size_t(human_)].notesInPlay;
-                sees = sees || std::find(v.begin(), v.end(), makeNote(p, kNoteFaction)) != v.end();
-            }
-            value = pl.dsSheet < 0 ? std::string("no objective") : sees ? std::string(kObjectives[pl.dsSheet].name) + " (next)" : std::string("1 objective, face down");
-        } else if (isFaction(g_, p, "kjalengard")) {
-            special = "Glory tokens";
-            value = std::to_string(g_.dsGlory.size()) + "/3 \xC2\xB7 " + std::to_string(pl.captured.size()) + " captured";
-            if (breakthroughIs(g_, p, "kjalengard") && !g_.dsGlory.empty())  // Bannerhalls (0.43.0)
-                value += " \xC2\xB7 Bannerhalls " + std::to_string(oceansReady(g_, p)) + "/" + std::to_string(oceanCards(g_, p)) + " ready";
-        } else if (isFaction(g_, p, "gledge")) {
-            special = "Core tokens";
-            value = std::to_string(g_.dsCores.size()) + " of 3 placed";
-        } else if (isFaction(g_, p, "kollecc")) {  // Discordant Stars batch 4 (0.40.0)
-            special = "Cloaked units";
-            int ships = 0, gf = 0;
-            for (int16_t x : pl.captured)
-                if (x / 16 == p) (isGroundForce(UnitType(x % 16)) ? gf : ships) += 1;
-            value = std::to_string(ships) + " ships, " + std::to_string(gf) + " ground forces";
-        } else if (isFaction(g_, p, "vaden")) {
-            special = "Debt tokens";
-            for (int q = 0; q < g_.numPlayers; ++q)
-                if (q != p && g_.dsDebt[q] > 0) {  // (3 letters of the faction key, capitalised: the full names don't fit)
-                    std::string k = std::string(kFactions[g_.players[size_t(q)].faction].key).substr(0, 3);
-                    if (!k.empty()) k[0] = char(std::toupper(static_cast<unsigned char>(k[0])));
-                    value += (value.empty() ? "" : ", ") + k + " " + std::to_string(g_.dsDebt[q]);
-                }
-            if (value.empty()) value = "none";
-        } else if (isFaction(g_, p, "olradin")) {
-            special = "Policies";
-            value = std::string((pl.dsPolicy & 1) ? "Control" : "Connect") + ", " + ((pl.dsPolicy & 2) ? "Plunder" : "Preserve") + ", " +
-                    ((pl.dsPolicy & 4) ? "Exploit" : "Empower");
-        } else if (isFaction(g_, p, "mykomentori")) {  // Discordant Stars batch 5 (0.41.0)
-            special = "Omen dice";
-            for (int8_t o : pl.dsOmen)
-                if (o > 0) value += (value.empty() ? "" : " ") + std::to_string(o);
-            if (value.empty()) value = "none left";
-            if (pl.dsMykoMechs) value += " \xC2\xB7 " + std::to_string(pl.dsMykoMechs) + " mech on the card";
-            if (!g_.dsSoulCage.empty()) value += " \xC2\xB7 " + std::to_string(g_.dsSoulCage.size()) + " hero bound";
-        } else if (isFaction(g_, p, "axis")) {
-            special = "Axis Orders";
-            int mine = 0, sold = 0, left = 0;
-            for (int8_t h : g_.dsOrders) (h < 0 ? left : h == p ? mine : sold) += 1;
-            value = std::to_string(mine) + " for sale, " + std::to_string(sold) + " sold, " + std::to_string(left) + " left";
-        } else if (isFaction(g_, p, "ghemina")) {
-            special = "The Lady";
-            int ls = g_.dsLadySys;
-            if (g_.fixes >= 16) {  // (0.52.0: her own unit type)
-                ls = -1;
-                for (size_t sy = 0; sy < g_.systems.size() && ls < 0; ++sy)
-                    if (g_.systems[sy].space[size_t(p)].count(UnitType::Flagship2)) ls = int(sy);
-            }
-            value = ls < 0 ? std::string("not on the board")
-                           : g_.systems[size_t(ls)].home >= 0 ? playerName(g_, g_.systems[size_t(ls)].home) + " home"
-                                                              : std::string(g_.systems[size_t(ls)].d().name);
-        } else if (isFaction(g_, p, "edyn")) {
-            special = "Sigils";
-            int n = 0;
-            for (size_t sy = 0; sy < g_.systems.size(); ++sy) {
-                bool m = g_.systems[sy].space[size_t(p)].count(UnitType::Mech) > 0;
-                for (int16_t x : g_.systems[sy].planets) m = m || g_.planets[size_t(x)].units[size_t(p)].count(UnitType::Mech) > 0;
-                n += m ? 1 : 0;
-            }
-            value = std::to_string(n) + (n == 1 ? " system with a mech" : " systems with mechs");
-        } else if (isFaction(g_, p, "freesystems")) {
-            special = "Heart of Rebellion";
-            value = g_.dsHeart < 0 ? std::string("not attached") : std::string(kPlanets[g_.planets[size_t(g_.dsHeart)].def].name);
-        } else if (isFaction(g_, p, "nokar")) {
-            special = "Destroyers";
-            value = std::to_string(unitsOnBoard(g_, p, UnitType::Destroyer)) + " of 12 on the board";
-        } else if (isFaction(g_, p, "veldyr")) {  // Discordant Stars batch 6 (0.42.0)
-            special = "Branch Offices";
-            int on = 0;
-            for (int16_t b : g_.dsBranch) on += b >= 0 ? 1 : 0;
-            value = std::to_string(on) + " open, " + std::to_string(4 - on) + " to place";
-        } else if (isFaction(g_, p, "lizho")) {
-            special = "Traps";
-            int on = 0;
-            std::string names;
-            for (int k = 0; k < 5; ++k)
-                if (g_.dsTrap[k] >= 0) {
-                    ++on;
-                    names += (names.empty() ? "" : ", ") + std::string(trapName(k));
-                }
-            value = p == human_ && on ? names : std::to_string(on) + " hidden, " + std::to_string(5 - on) + " in reserve";
-        } else if (isFaction(g_, p, "mirveda")) {
-            special = "Gauss Cannons";
-            int n = 0;
-            for (const SystemState& sy : g_.systems) n += sy.space[size_t(p)].count(UnitType::PDS);
-            value = std::to_string(n) + " in space";
-        } else if (isFaction(g_, p, "ghoti")) {
-            special = "Ghoti planet";
-            value = std::string(pl.dsGhotiExhausted ? "exhausted" : "ready") + " (3/3)";
-        } else if (isFaction(g_, p, "nivyn")) {
-            special = "The Wound";
-            value = g_.dsWound < 0 ? std::string("not placed")
-                    : g_.systems[size_t(g_.dsWound)].home >= 0 ? playerName(g_, g_.systems[size_t(g_.dsWound)].home) + " home"
-                                                               : std::string(g_.systems[size_t(g_.dsWound)].d().name);
-        }
+        factionSpecialLine(g_, p, human_, special, value);
         if (!special.empty()) {
             y += 17;
             drawText(c, FONT_SMB, L.x + 12, y, special, theme::text);
             drawTextAligned(c, FONT_SM, L.x + 120, y + 1, L.w - 136, Align::Right, fitText(FONT_SM, value, L.w - 136), theme::dim);
         }
         if (g_.events) {  // galactic events (0.36.0): what this player holds from them
-            std::string ev;
-            if (eventOn(g_, kEvAtomics)) ev += pl.atomics ? "atomics ready" : "atomics spent";
-            for (int8_t f : pl.alliances) ev += (ev.empty() ? "" : " \xC2\xB7 ") + std::string(factionShortName(f)) + " Alliance";
-            int purged = 0;
-            for (int t = 0; t < kUnitTypes; ++t) purged += pl.purgedUnits[size_t(t)];
-            if (purged) ev += (ev.empty() ? "" : " \xC2\xB7 ") + std::to_string(purged) + " ships purged";
-            if (pl.monumentVP) ev += (ev.empty() ? "" : " \xC2\xB7 ") + std::to_string(pl.monumentVP) + (monumentsTexts() ? " VP from monoliths" : " VP from monuments");
+            const std::string ev = factionEventsLine(g_, p);
             if (!ev.empty() && !special.empty()) {  // (no room for two rows: under the faction's own one)
                 drawTextAligned(c, FONT_XS, L.x + 12, y + 15, L.w - 28, Align::Right, fitText(FONT_XS, ev, L.w - 28), theme::faint);
             } else if (!ev.empty()) {
@@ -2055,7 +2116,7 @@ public:
             y += 15;
         }
         if (!active) {
-            drawText(c, FONT_XS, x + 4, y, fitText(FONT_XS, "Not active yet - coming in a later update.", w - 4), theme::faint);
+            drawText(c, FONT_XS, x + 4, y, fitText(FONT_XS, tfOn(g_) ? "Twilight's Fall: the spliced cards are on the kings' sheet." : "Not active yet - coming in a later update.", w - 4), theme::faint);
             y += 15;
         }
         y += 3;
@@ -2072,7 +2133,7 @@ public:
             y += 15;
         }
         if (!active) {
-            drawText(c, FONT_XS, x + 4, y, fitText(FONT_XS, "Not active yet - coming in a later update.", w - 4), theme::faint);
+            drawText(c, FONT_XS, x + 4, y, fitText(FONT_XS, tfOn(g_) ? "Twilight's Fall: the spliced cards are on the kings' sheet." : "Not active yet - coming in a later update.", w - 4), theme::faint);
             y += 15;
         }
         y += 3;
@@ -2288,10 +2349,55 @@ private:
 
 }  // namespace
 
-std::unique_ptr<InfoScreen> makeFactionSheet(const Game& g, int human, int start, bool objectivesPage) {
+bool factionsChosen(const Game& g) {
+    for (int p = 0; p < g.numPlayers; ++p)
+        if (g.players[size_t(p)].faction < 0 || g.players[size_t(p)].faction >= kFactionCount) return false;
+    return true;
+}
+namespace {
+class NotYetScreen : public InfoScreen {
+public:
+    explicit NotYetScreen(bool tf) : tf_(tf) {}
+    bool update(const Input& in) override {
+        return !(in.pressed(Btn::A) || in.pressed(Btn::B) || in.pressed(Btn::Menu) || in.pressed(Btn::Start));
+    }
+    void draw(Canvas& c, uint32_t) override {
+        c.fillRect(0, 0, 640, 480, rgb(0, 0, 0), 150);
+        const Rect r{110, 150, 420, 150};
+        drawPanel(c, r, theme::panel, theme::gold, 12);
+        hits::addBlock(r);
+        drawTextAligned(c, FONT_LG, r.x, r.y + 16, r.w, Align::Center, "Not yet", theme::gold);
+        const std::string t = tf_ ? "The factions are chosen in the starting draft: the kings come at its end. Faction sheets, units, "
+                                    "technology, planets and negotiations open once every player has one."
+                                  : "The factions aren't chosen yet. This opens once every player has one.";
+        int y = r.y + 52;
+        for (const std::string& l : wrapText(FONT_SM, t, r.w - 40)) {
+            drawTextAligned(c, FONT_SM, r.x, y, r.w, Align::Center, l, theme::text);
+            y += 18;
+        }
+        drawHintBar(c, {{"B", "Close"}});
+    }
+
+private:
+    bool tf_;
+};
+}  // namespace
+std::unique_ptr<InfoScreen> makeNotYetScreen(const Game& g) { return std::unique_ptr<InfoScreen>(new NotYetScreen(tfOn(g))); }
+
+std::unique_ptr<InfoScreen> makeTfSheet(const Game& g, int human, int start, bool objectivesPage);  // tf_sheet.cpp (0.89.0)
+std::unique_ptr<InfoScreen> makeClassicFactionSheet(const Game& g, int human, int start, bool objectivesPage) {
     return std::unique_ptr<InfoScreen>(new FactionSheet(g, human, start, objectivesPage));
 }
-std::unique_ptr<InfoScreen> makeTechScreen(const Game& g, int human) { return std::unique_ptr<InfoScreen>(new TechScreen(g, human)); }
+std::unique_ptr<InfoScreen> makeFactionSheet(const Game& g, int human, int start, bool objectivesPage) {
+    if (!factionsChosen(g)) return makeNotYetScreen(g);  // (0.89.93)
+    // (0.89.0) Twilight's Fall: the kings' sheet with the spliced cards (X there: this classic sheet)
+    if (tfOn(g) && !objectivesPage) return makeTfSheet(g, human, start, objectivesPage);
+    return makeClassicFactionSheet(g, human, start, objectivesPage);
+}
+std::unique_ptr<InfoScreen> makeTechScreen(const Game& g, int human) {
+    if (!factionsChosen(g)) return makeNotYetScreen(g);  // (0.89.93)
+    return std::unique_ptr<InfoScreen>(new TechScreen(g, human));
+}
 std::unique_ptr<ResearchPick> makeResearchPick(const Game& g, int player, const std::vector<int>& techs,
                                                const std::vector<std::string>& notes, const std::string& prompt) {
     return std::unique_ptr<ResearchPick>(new ResearchPicker(g, player, techs, notes, prompt));
@@ -2340,7 +2446,9 @@ protected:
             if (playerMonument(g_, q) < 0) (monumentForFaction(g_.players[size_t(q)].faction) >= 0 ? older : ds) = true;
         return std::to_string(count_) + (count_ == 1 ? " monument" : " monuments") + " \xC2\xB7 " + std::to_string(on) + " on the board. " +
                (ds ? "Discordant Stars monuments are still to come."
-                   : older ? "This game began before some of these factions' monuments." : "Placed with the Construction card's primary ability.");
+                   : older ? "This game began before some of these factions' monuments."
+                   : (g_.modules & kModTwilight) ? "Placed with the Civitas card's primary ability."  // (0.89.88: Twilight's Fall)
+                                                 : "Placed with the Construction card's primary ability.");
     }
     std::string emptyText() const override { return "No monuments in this game."; }
     std::string where(int q) const {  // where the player's monument stands
@@ -2399,8 +2507,15 @@ protected:
 };
 
 std::unique_ptr<InfoScreen> makeLawScreen(const Game& g, int human) { return std::unique_ptr<InfoScreen>(new LawScreen(g, human)); }
-std::unique_ptr<InfoScreen> makeMonumentScreen(const Game& g, int human) { return std::unique_ptr<InfoScreen>(new MonumentScreen(g, human)); }
+std::unique_ptr<InfoScreen> makeMonumentScreen(const Game& g, int human) {
+    if (!factionsChosen(g)) return makeNotYetScreen(g);  // (0.89.93)
+    return std::unique_ptr<InfoScreen>(new MonumentScreen(g, human));
+}
 std::unique_ptr<InfoScreen> makePlanetScreen(const Game& g, int human) {
+    if (!factionsChosen(g)) return makeNotYetScreen(g);  // (0.89.93)
     return std::unique_ptr<InfoScreen>(new PlanetScreen(g, human));
 }
-std::unique_ptr<InfoScreen> makeUnitScreen(const Game& g, int human) { return std::unique_ptr<InfoScreen>(new UnitScreen(g, human)); }
+std::unique_ptr<InfoScreen> makeUnitScreen(const Game& g, int human) {
+    if (!factionsChosen(g)) return makeNotYetScreen(g);  // (0.89.93)
+    return std::unique_ptr<InfoScreen>(new UnitScreen(g, human));
+}

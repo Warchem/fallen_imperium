@@ -555,6 +555,69 @@ std::vector<Group> of(const Game& g, int p, int viewer) {
         gr.pieces.push_back(tb);
         out.push_back(gr);
     }
+    // ---- (0.87.0) the Qhet Republic: Data Recovery - other players' control tokens on the sheet (Black Ops spends 3 of one player's)
+    if (brQhet(g, p)) {
+        Group gr;
+        gr.title = "Control tokens recovered";
+        gr.note = ability(f, "Data Recovery") + " Black Ops: " + ability(f, "Black Ops");
+        gr.empty = "No control tokens on the Qhet faction sheet yet.";
+        for (int q = 0; q < g.numPlayers; ++q) {
+            const int k = qhetTokensOf(g, p, q);
+            if (q == p || k <= 0) continue;
+            Piece pc;
+            pc.kind = Kind::Control;
+            pc.faction = factionOf(g, q);
+            pc.col = colourOf(g, q);
+            pc.count = k;
+            pc.label = shortOf(g, q);
+            pc.name = playerName(g, q) + ": " + std::to_string(k) + " control token" + (k == 1 ? "" : "s");
+            pc.detail = std::string("On the Qhet faction sheet. ") +
+                        (k >= 3 ? "Enough for Black Ops after a combat the Qhet win as the attacker against " + playerName(g, q) + "."
+                                : std::to_string(3 - k) + " more for Black Ops against " + playerName(g, q) + ".");
+            gr.pieces.push_back(pc);
+        }
+        out.push_back(gr);
+    }
+    // ---- (0.88.0) the Uydai Conclave: path tokens (at most 8) and the plan card face down on the sheet (only they may read it)
+    if (brUydai(g, p)) {
+        Group gr;
+        gr.title = "Path tokens and plan";
+        gr.note = ability(f, "Prescience") + " The Starlit Path: " + ability(f, "The Starlit Path");
+        Piece pt;
+        pt.kind = Kind::Path;
+        pt.count = std::max(1, int(pl.pathTokens));
+        pt.dim = pl.pathTokens == 0;
+        pt.col = rgb(214, 172, 96);
+        pt.label = "path";
+        pt.name = std::to_string(pl.pathTokens) + " of " + std::to_string(kPathTokenMax) + (pl.pathTokens == 1 ? " path token" : " path tokens");
+        pt.detail = pl.pathTokens >= 8   ? std::string("Enough for The Starlit Path without a command token (8), or Narrow Way (1).")
+                    : pl.pathTokens >= 5 ? std::string("Enough for The Starlit Path with a strategy token (5), or Narrow Way (1).")
+                    : pl.pathTokens > 0  ? std::to_string(5 - pl.pathTokens) + " more for The Starlit Path. Narrow Way costs 1."
+                                         : std::string("None yet: follow a revealed plan to gain one.");
+        gr.pieces.push_back(pt);
+        Piece pc;
+        pc.kind = Kind::Plan;
+        pc.col = rgb(120, 200, 230);
+        pc.faction = f;
+        pc.value = pl.uydaiPlan;
+        pc.hidden = p != viewer;
+        pc.dim = pl.uydaiPlan <= 0;
+        pc.label = pl.uydaiPlan <= 0 ? "no plan" : pc.hidden ? "face down" : uydaiPlanName(pl.uydaiPlan);
+        pc.name = pl.uydaiPlan <= 0 ? std::string("No plan card on the sheet") : pc.hidden ? std::string("A plan card, face down") : std::string("Plan: ") + uydaiPlanName(pl.uydaiPlan);
+        pc.detail = pl.uydaiPlan <= 0 ? std::string("They place one at the end of each turn they don't pass.")
+                    : pc.hidden      ? std::string("Revealed at the start of their next turn: following it gains 1 path token, refusing loses 1.")
+                                     : std::string("Revealed at the start of your next turn: follow it (that is your action) to gain 1 path token, or refuse it and lose 1.");
+        if (pl.uydaiMust > 0) {
+            pc.name = std::string("Following: ") + uydaiPlanName(pl.uydaiMust);
+            pc.label = uydaiPlanName(pl.uydaiMust);
+            pc.hidden = false;
+            pc.dim = false;
+            pc.value = pl.uydaiMust;
+            pc.detail = "Accepted this turn - this turn's action is of this kind.";
+        }
+        gr.pieces.push_back(pc);
+        out.push_back(gr);
+    }
     return out;
 }
 
@@ -733,6 +796,38 @@ void drawPiece(Canvas& c, const Piece& pc, float cx, float cy, float s, uint32_t
         case Kind::Tomb:  // (0.85.0) a Pharad'n tomb token
             pharadn::drawTomb(c, cx, cy, r * 0.85f, now, a);
             break;
+        case Kind::Path: {  // (0.88.0) an Uydai path token: a sand-gold disc, a winding trail of steps to a star
+            c.fillCircle(cx, cy, r * 0.86f, rgb(58, 40, 20), a);
+            c.ring(cx, cy, r * 0.86f, std::max(1.f, s / 14.f), pc.col, a);
+            c.ring(cx, cy, r * 0.62f, std::max(1.f, s / 30.f), rgb(120, 88, 46), a);
+            static const float kStep[5][2] = {{-0.42f, 0.36f}, {-0.18f, 0.22f}, {-0.1f, -0.02f}, {0.12f, -0.12f}, {0.2f, -0.32f}};
+            for (int k = 0; k < 5; ++k) c.fillCircle(cx + kStep[k][0] * r, cy + kStep[k][1] * r, std::max(1.f, r * (0.07f + 0.012f * float(k))), rgb(236, 206, 140), a);
+            const float sx = cx + 0.36f * r, sy = cy - 0.46f * r, sr = std::max(1.5f, r * 0.17f);  // the star the path leads to (a pulse)
+            const int glow = int(90 + 60 * ((now / 90) % 12 < 6 ? (now / 90) % 6 : 6 - (now / 90) % 6) / 6);
+            c.fillCircle(sx, sy, sr * 1.8f, rgb(120, 200, 230), a * glow / 512);
+            c.fillRect(int(sx - sr), int(sy) , int(sr * 2), std::max(1, int(sr / 3)), rgb(220, 245, 255), a);
+            c.fillRect(int(sx), int(sy - sr), std::max(1, int(sr / 3)), int(sr * 2), rgb(220, 245, 255), a);
+            break;
+        }
+        case Kind::Plan: {  // (0.88.0) an Uydai plan card on its long side: face down a seer's eye; face up the plan
+            const float w = s * 0.74f, h = s;
+            const int x = int(cx - w / 2), y = int(cy - h / 2);
+            c.fillRoundRect(x, y, int(w), int(h), std::max(2, int(s / 9)), pc.hidden ? rgb(26, 44, 52) : rgb(40, 66, 74), a);
+            c.frameRoundRect(x, y, int(w), int(h), std::max(2, int(s / 9)), pc.dim ? rgb(80, 100, 110) : pc.col, 1, a);
+            if (pc.hidden || pc.value <= 0 || s < 30) {  // the eye
+                const float ew = w * 0.34f, eh = h * 0.12f;
+                for (int k = -1; k <= 1; k += 2)
+                    for (int i = 0; i <= 8; ++i) {
+                        const float t = float(i) / 8.f * 2.f - 1.f;
+                        c.fillCircle(cx + t * ew, cy + float(k) * eh * (1.f - t * t), std::max(1.f, s / 40.f), pc.col, a);
+                    }
+                c.fillCircle(cx, cy, std::max(1.5f, eh * 0.8f), pc.dim ? rgb(80, 100, 110) : rgb(230, 200, 120), a);
+            } else {
+                static const char* kShort[5] = {"", "TACT", "COMP", "STRAT", "PASS"};
+                drawTextAligned(c, s >= 46 ? FONT_SMB : FONT_XS, x, int(cy - 6), int(w), Align::Center, kShort[pc.value < 5 ? pc.value : 0], rgb(230, 245, 250));
+            }
+            break;
+        }
     }
     if (pc.count > 1) {  // xN at the lower right
         const std::string t = "x" + std::to_string(pc.count);

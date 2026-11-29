@@ -138,12 +138,13 @@ void button(Canvas& c, Rect b, const std::string& label, bool sel, bool big, uin
 }
 // the table's order of the groups on the list (A): the main ladder, then what each of its leagues opens
 int groupOf(const LeagueDef* d) {
+    if (d->gate && *d->gate) return 4;  // (0.88.6) the hidden league: its own group, under the Ultimate League on the map
     const std::string id = d->id;
     if (id == "bronze" || id == "silver" || id == "gold" || id == "ultimate") return 0;
     const std::string a = d->after ? d->after : "";
     return a == "bronze" ? 1 : a == "silver" ? 2 : 3;
 }
-const char* kGroupName[4] = {"The ladder", "After Bronze", "After Silver", "After Gold"};
+const char* kGroupName[5] = {"The ladder", "After Bronze", "After Silver", "After Gold", "Secret"};
 
 }  // namespace
 
@@ -179,8 +180,21 @@ void drawLadder(Canvas& c, const std::vector<LadderEntry>& rows, int sel, uint32
     const Rect L{10, 50, 244, 392};
     drawPanel(c, L, theme::panel, theme::border, 10, 230);
     int y = L.y + 6;
-    const int step = rows.size() > 16 ? 17 : 19;  // (0.85.2: the three Blue Reverie leagues - 19 rows)
-    for (int g = 0; g < 4; ++g) {
+    // (0.85.2: the three Blue Reverie leagues - 19 rows; 0.88.0: 22 rows overflowed under the hint bar - the step shrinks to fit
+    // the panel: 4 group headings of 14 and 2 px each)
+    int groups = 0;
+    for (int g = 0; g < 5; ++g)
+        for (const LadderEntry& e : rows)
+            if (groupOf(e.def) == g) {
+                ++groups;
+                break;
+            }
+    const int fit = rows.empty() ? 19 : (L.h - 12 - groups * 14) / int(rows.size());
+    const int step = std::max(13, std::min(rows.size() > 16 ? 17 : 19, fit));  // (0.88.6: 23 rows in 5 groups - 13 a row)
+    for (int g = 0; g < 5; ++g) {
+        bool any = false;  // (0.88.6: the Secret group only once its league is open)
+        for (const LadderEntry& e : rows) any = any || groupOf(e.def) == g;
+        if (!any) continue;
         drawText(c, FONT_XS, L.x + 10, y, kGroupName[g], theme::faint);
         y += 12;
         for (size_t i = 0; i < rows.size(); ++i) {
@@ -192,16 +206,17 @@ void drawLadder(Canvas& c, const std::vector<LadderEntry>& rows, int sel, uint32
                 c.fillRoundRect(rr.x, rr.y, rr.w, rr.h, 5, theme::panelHi, 240);
                 c.frameRoundRect(rr.x, rr.y, rr.w, rr.h, 5, theme::gold, 1);
             }
-            medal(c, e.def, float(rr.x + 13), float(rr.y + 9), 7.5f, e.state, e.state == kFinished ? now : 0);
+            medal(c, e.def, float(rr.x + 13), float(rr.y) + float(step - 1) / 2.f, std::min(7.5f, float(step) * 0.44f), e.state,
+                  e.state == kFinished ? now : 0);
             const uint32_t tc = e.state == kLocked ? theme::faint : int(i) == sel ? theme::text : rgb(196, 202, 218);
-            drawText(c, FONT_SMB, rr.x + 27, rr.y + 2, fitText(FONT_SMB, e.def->name, 140), tc);
+            drawText(c, FONT_SMB, rr.x + 27, rr.y + (step >= 17 ? 2 : 0), fitText(FONT_SMB, e.def->name, 140), tc);
             std::string st;
             uint32_t sc = theme::faint;
             if (e.state == kFinished) st = "\xE2\x9C\x93", sc = kDone;
             else if (e.state == kInProgress) st = std::to_string(e.game) + "/" + std::to_string(e.def->maxGames), sc = kGoing;
             else if (e.state == kOpen) st = "Open", sc = kOpenC;
             else st = "Locked";
-            drawTextAligned(c, FONT_XS, rr.x, rr.y + 4, rr.w - 6, Align::Right, st, sc);
+            drawTextAligned(c, FONT_XS, rr.x, rr.y + (step >= 17 ? 4 : 2), rr.w - 6, Align::Right, st, sc);
             y += step;
         }
         y += 2;
@@ -300,28 +315,27 @@ void drawLadder(Canvas& c, const std::vector<LadderEntry>& rows, int sel, uint32
 }
 
 // ---------------------------------------------------------------- the ladder, B: a map of the leagues
-void drawLadderMap(Canvas& c, const std::vector<LadderEntry>& rows, int sel, uint32_t now) {
-    int done = 0;
-    for (const LadderEntry& e : rows) done += e.state == kFinished;
-    heading(c, "Career", std::to_string(done) + " of " + std::to_string(rows.size()) + " leagues finished");
+// where each league sits on the map (shared by the drawing and the D-pad, 0.89.92)
+struct MapPos {
+    int i;
+    float x, y, r;
+};
+const char* const kMainLadder[4] = {"bronze", "silver", "gold", "ultimate"};
+int ladderIndex(const std::vector<LadderEntry>& rows, const std::string& id) {
+    for (size_t i = 0; i < rows.size(); ++i)
+        if (id == rows[i].def->id) return int(i);
+    return -1;
+}
+std::vector<MapPos> ladderMapPositions(const std::vector<LadderEntry>& rows) {
     // the main ladder across the top, each with the leagues it opens hanging below it
-    const char* main[4] = {"bronze", "silver", "gold", "ultimate"};
     const int colX[4] = {86, 250, 430, 572};
-    auto idx = [&](const std::string& id) {
-        for (size_t i = 0; i < rows.size(); ++i)
-            if (id == rows[i].def->id) return int(i);
-        return -1;
-    };
-    struct Pos {
-        int i;
-        float x, y, r;
-    };
-    std::vector<Pos> pos;
+    std::vector<MapPos> pos;
     for (int m = 0; m < 4; ++m) {
-        const int i = idx(main[m]);
+        const int i = ladderIndex(rows, kMainLadder[m]);
         if (i >= 0) pos.push_back({i, float(colX[m]), 96.f, 26.f});
     }
-    for (int m = 0; m < 3; ++m) {  // children: a column of up to 4 under the parent, a second column beside it after that
+    for (int m = 0; m < 4; ++m) {  // children: a column of up to 4 under the parent, a second column beside it after that
+                                    // (0.88.6: m 3 = the Secret group, under the Ultimate League)
         std::vector<int> kids;
         for (size_t i = 0; i < rows.size(); ++i)
             if (groupOf(rows[i].def) == m + 1) kids.push_back(int(i));
@@ -331,6 +345,25 @@ void drawLadderMap(Canvas& c, const std::vector<LadderEntry>& rows, int sel, uin
             pos.push_back({kids[k], x, 176.f + float(row) * 62.f, 17.f});
         }
     }
+    return pos;
+}
+// the list's order on screen: group by group, the rows of each in their order
+std::vector<int> ladderListOrder(const std::vector<LadderEntry>& rows) {
+    std::vector<int> order;
+    for (int g = 0; g < 5; ++g)
+        for (size_t i = 0; i < rows.size(); ++i)
+            if (groupOf(rows[i].def) == g) order.push_back(int(i));
+    return order;
+}
+
+void drawLadderMap(Canvas& c, const std::vector<LadderEntry>& rows, int sel, uint32_t now) {
+    int done = 0;
+    for (const LadderEntry& e : rows) done += e.state == kFinished;
+    heading(c, "Career", std::to_string(done) + " of " + std::to_string(rows.size()) + " leagues finished");
+    const char* const* main = kMainLadder;
+    auto idx = [&](const std::string& id) { return ladderIndex(rows, id); };
+    using Pos = MapPos;
+    const std::vector<Pos> pos = ladderMapPositions(rows);
     auto at = [&](int i) -> const Pos* {
         for (const Pos& p : pos)
             if (p.i == i) return &p;
@@ -939,6 +972,40 @@ void drawConfirm(Canvas& c, const std::string& title, const std::string& text, c
     hits::addBlock(r);
     c.fillRect(0, 444, 640, 36, rgb(6, 8, 16));  // (the screen's own hint bar underneath)
     drawHintBar(c, {{"A", yes}, {"B", "Cancel"}});
+}
+
+int ladderStep(const std::vector<LadderEntry>& rows, int sel, int dx, int dy, bool map) {
+    const int n = int(rows.size());
+    if (n == 0) return 0;
+    if (!map) {  // the list: Up / Down through the rows as drawn, wrapping
+        if (dy == 0) return sel;
+        const std::vector<int> order = ladderListOrder(rows);
+        int at = 0;
+        for (size_t k = 0; k < order.size(); ++k)
+            if (order[k] == sel) at = int(k);
+        const int m = int(order.size());
+        return order[size_t(((at + (dy > 0 ? 1 : -1)) % m + m) % m)];
+    }
+    // the map: the nearest league in that direction (within a cone of it), else the far end of that direction's row / column
+    const std::vector<MapPos> pos = ladderMapPositions(rows);
+    const MapPos* from = nullptr;
+    for (const MapPos& p : pos)
+        if (p.i == sel) from = &p;
+    if (!from) return pos.empty() ? sel : pos[0].i;
+    int best = -1;
+    float bestCost = 1e9f;
+    for (const MapPos& p : pos) {
+        if (p.i == sel) continue;
+        const float vx = p.x - from->x, vy = p.y - from->y;
+        const float along = vx * float(dx) + vy * float(dy), across = std::fabs(vx * float(dy) - vy * float(dx));
+        if (along <= 1.f || across > along * 1.6f) continue;
+        const float cost = along + 2.2f * across;
+        if (cost < bestCost) {
+            bestCost = cost;
+            best = p.i;
+        }
+    }
+    return best >= 0 ? best : sel;
 }
 
 }  // namespace leagueui

@@ -272,20 +272,32 @@ const AgendaText kAgText[] = {  // (0.60.0, the agenda pass: the cards' wording 
 };
 }  // namespace
 
+// (0.89.0) Twilight's Fall: the cards' own words (gamedata.inc kTfActionTexts); rules_tf_ac.cpp says which work
+bool tfActionCardDone(const char* key);
+static const TfActionText* tfAcText(int c) {
+    if (c < 0 || c >= kActionCardCount || kActionCards[c].source != Source::TwilightsFall) return nullptr;
+    for (int i = 0; i < kTfActionTextCount; ++i)
+        if (!std::strcmp(kTfActionTexts[i].key, kActionCards[c].key)) return &kTfActionTexts[i];
+    return nullptr;
+}
+
 const char* actionCardWhen(int c) {
     if (c < 0 || c >= kActionCardCount) return "";
+    if (const TfActionText* t = tfAcText(c)) return t->when;
     for (const auto& t : kAcText)
         if (!std::strcmp(t.key, kActionCards[c].key)) return t.when;
     return "";
 }
 const char* actionCardText(int c) {
     if (c < 0 || c >= kActionCardCount) return "";
+    if (const TfActionText* t = tfAcText(c)) return t->text;
     for (const auto& t : kAcText)
         if (!std::strcmp(t.key, kActionCards[c].key)) return t.what;
     return "";
 }
 bool actionCardImplemented(int c) {
     if (c < 0 || c >= kActionCardCount) return false;
+    if (kActionCards[c].source == Source::TwilightsFall) return tfAcText(c) && tfActionCardDone(kActionCards[c].key);
     for (const auto& t : kAcText)
         if (!std::strcmp(t.key, kActionCards[c].key)) return t.done;
     return false;
@@ -451,6 +463,8 @@ const KeyText2 kLegendText[] = {  // (0.61.0, the legendary planet pass: the car
     {"avernus", "ACTION: Exhaust this card to use the Embers of Muaat's STAR FORGE faction ability without spending a command token."},
     {"ordinian", "You may exhaust this card when you pass to draw 1 action card and gain 1 command token."},
     {"conviction", "At any time, you may exhaust this card to gain 2 commodities. When you exhaust a superweapon card, ready this card."},  // (0.84.0 Belkosea)
+    {"uikos", "After a player gains a Path token, place 1 commodity from the supply on this card. When you pass, you may exhaust this card "
+              "to gain all commodities on this card"},  // (0.88.0 Uydai)
 };
 const char* lookup(const KeyText2* t, int n, const char* key) {
     for (int i = 0; i < n; ++i)
@@ -494,6 +508,7 @@ const char* legendaryName(int planetDef) {
     if (!std::strcmp(k, "avernus")) return "The Nucleus";
     if (!std::strcmp(k, "ordinian")) return "4X41D \"Hyperion\" VI";
     if (!std::strcmp(k, "conviction")) return "S.O.L.G. Industries Group";  // (0.84.0 Blue Reverie: the Belkosea home station)
+    if (!std::strcmp(k, "uikos")) return "Harvest";  // (0.88.0 Blue Reverie: the Uydai home planet)
     return "";
 }
 const char* exploreTypeName(ExploreType t) {

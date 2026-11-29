@@ -1,7 +1,8 @@
 // The Blue Reverie voices (0.86.0, owner 2026-11-24 16:05-16:08: Pharad'n kept, Atokera v2 "more crystalline" and Belkosea v2
 // "a higher British tone" kept) - included by synth.cpp inside its namespace, after grim2.inc. MADE by
 // tools/sound_drafts/make_brvoices_inc.py from tools/sound_drafts/draft10.cpp + draft11.cpp, exactly as he approved them
-// (the round-10 Atokera / Belkosea recipes he replaced stay in, unused). Same maths rule as synth.cpp.
+// (the round-10 Atokera / Belkosea recipes he replaced stay in, unused). 0.87.0: + draft12.cpp, the Qhet (on the sound page to
+// mark); 0.88.0: + draft13.cpp, the Uydai. Same maths rule as synth.cpp.
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"
 #pragma GCC diagnostic ignored "-Wunused-variable"
@@ -174,11 +175,105 @@ std::vector<float> belkoseaVoice2() {
     return onAir(std::move(out), 0.012f, sd + 500);
 }
 
+// ------------------------------------------------------------------ draft12.cpp
+
+// a tactical headset: sample-and-hold at a lower rate and a few quantising steps (a light digital crunch), mixed in
+void crunch(std::vector<float>& v, int hold, float steps, float mix) {
+    float held = 0.f;
+    for (size_t i = 0; i < v.size(); ++i) {
+        if (i % size_t(hold) == 0) held = std::round(v[i] * steps) / steps;
+        v[i] = v[i] * (1.f - mix) + held * mix;
+    }
+}
+
+// QHET - the Republic's command: a clipped, level commander's voice through a tactical headset (a light digital crunch), an
+// encrypted data burst before it speaks (fast chirps), a click as the channel closes, and the far-off thud of artillery under
+// the words
+std::vector<float> qhetVoice() {
+    const uint32_t sd = 7313;
+    VSpec s = vs(102.f, 0.07f, 5.6f, 0.96f, sd);
+    s.cons = 0.95f, s.punch = 0.7f, s.breath = 0.04f, s.dur = 2.2f;
+    std::vector<float> v = voice(s);
+    for (float& x : v) x = soft(x * 1.6f) * 0.85f;  // the headset's edge
+    crunch(v, 3, 22.f, 0.35f);
+    // distant artillery: two low thuds under the words
+    for (float at : {0.55f, 1.45f}) {
+        Buf b(0.6f);
+        Ph a;
+        Noise nz(sd + uint32_t(at * 100.f));
+        OnePole lp;
+        for (size_t i = 0; i < b.n(); ++i) {
+            const float t = Buf::t(i);
+            b.v[i] = (a.sine(46.f - 10.f * t) * 0.7f + lp.lp(nz.next(), 180.f) * 0.6f) * std::min(1.f, t / 0.01f) * fexp(-t / 0.18f);
+        }
+        addInto(v, b.v, 0.045f, at);
+    }
+    // the encrypted burst: 9 fast two-tone chirps, then the voice
+    std::vector<float> out = silence(0.32f);
+    Noise pick(sd + 7);
+    for (int k = 0; k < 9; ++k) {
+        Buf b(0.022f);
+        Ph a;
+        const float f0 = 1400.f + 1600.f * uni(pick), f1 = f0 * (uni(pick) < 0.5f ? 1.5f : 0.66f);
+        for (size_t i = 0; i < b.n(); ++i) {
+            const float t = Buf::t(i);
+            b.v[i] = a.sq(f0 + (f1 - f0) * t / 0.022f, 0.5f) * passEnv(t, 0.022f, 0.15f) * 0.22f;
+        }
+        addInto(out, b.v, 0.6f, 0.02f + 0.026f * float(k));
+    }
+    addInto(out, v, 1.f, 0.3f);
+    // the channel closes: a short click and a breath of static
+    {
+        Buf b(0.06f);
+        Noise nz(sd + 9);
+        Band bd;
+        for (size_t i = 0; i < b.n(); ++i) {
+            const float t = Buf::t(i);
+            b.v[i] = (i < 40 ? 0.6f : 0.f) + bd.bp(nz.next(), 1800.f, 6000.f) * 0.25f * fexp(-t / 0.02f);
+        }
+        addInto(out, b.v, 0.5f, 0.3f + float(v.size()) / float(R) + 0.04f);
+    }
+    return onAir(std::move(out), 0.014f, sd + 500);
+}
+
+// ------------------------------------------------------------------ draft13.cpp
+
+// UYDAI - the Conclave: two seers speaking as one, slow and level (a little apart in pitch and time - the second voice a
+// breath behind, as if it already knew the words), desert wind rising under them, a glass chime (fulgurite) before they
+// speak and a long soft echo over the dunes after
+std::vector<float> uydaiVoice() {
+    const uint32_t sd = 7323;
+    VSpec s = vs(112.f, 0.12f, 3.7f, 0.92f, sd);
+    s.breath = 0.18f, s.sway = 0.25f, s.cons = 0.35f, s.dur = 2.5f;
+    std::vector<float> v = voice(s);
+    VSpec seer = s;  // the second seer, a breath behind
+    seer.f0 = 131.f, seer.form = 1.0f, seer.breath = 0.3f, seer.seed = sd + 3;
+    addInto(v, voice(seer), 0.4f, 0.05f);
+    // the wind over the sand: a bandpassed hiss swelling and fading
+    {
+        Noise nz(sd + 2);
+        Band bd;
+        const float n = float(v.size()) / float(R);
+        for (size_t i = 0; i < v.size(); ++i) {
+            const float t = float(i) / float(R);
+            const float swell = 0.5f + 0.5f * std::sin(kTwoPi * 0.31f * t - 1.2f);
+            v[i] += bd.bp(nz.next(), 380.f + 260.f * swell, 1800.f + 900.f * swell) * (0.02f + 0.03f * swell) * std::min(1.f, (n - t) / 0.3f);
+        }
+    }
+    echo(v, 0.31f, 0.38f, 0.32f);  // the dunes answering
+    // the glass chime, then the voices
+    std::vector<float> out = silence(0.35f);
+    addInto(out, chime(1480.f, 1.1f, sd + 5, 0.15f), 0.13f, 0.03f);
+    addInto(out, chime(1975.f, 0.9f, sd + 6, 0.f), 0.07f, 0.12f);
+    addInto(out, v, 1.f, 0.3f);
+    return onAir(std::move(out), 0.016f, sd + 500);
+}
+
 // ------------------------------------------------------------------ the table
-// the Blue Reverie factions' places in kFactions (65..69) and their voices; none yet for a faction still to come
+// the Blue Reverie factions' places in kFactions (65..69) and their voices
 struct BrVoice { const char* key; std::vector<float> (*make)(); };
 const BrVoice kBrVoices[] = {
-    {"uydai", nullptr}, {"pharadn", pharadnVoice}, {"qhet", nullptr}, {"atokera", atokeraVoice2}, {"belkosea", belkoseaVoice2},
+    {"uydai", uydaiVoice}, {"pharadn", pharadnVoice}, {"qhet", qhetVoice}, {"atokera", atokeraVoice2}, {"belkosea", belkoseaVoice2},
 };
 constexpr int kBrVoiceFirst = 65;
 std::vector<int16_t> brVoiceSound(int f) {

@@ -43,6 +43,7 @@ int supportsHeld(const Game& g, int q) {  // Support for the Throne notes in q's
 // "When you gain this card"
 void Rules::btGained(int p) {
     if (G.modules & kModDiscordant) dsbtGained(p);  // Discordant Stars breakthroughs (0.43.0)
+    if (brOn()) uydaiUnits(p);                      // (0.88.0) Prescient Warriors (Uydai): Death Commandos if they have Infantry II
     if (fac(p, "muaat") && avernusPlanet() < 0) {  // Stellar Genesis: the Avernus planet next to one of your planets
         const int def = planetKey("avernus");
         std::vector<Option> opts;

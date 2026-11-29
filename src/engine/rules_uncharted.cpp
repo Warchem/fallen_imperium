@@ -521,7 +521,8 @@ std::vector<int> Rules::starpathSystems() const {
 // Confused Sage: after any roll, a player holding it may change one die by 3
 void Rules::confusedSage(int roller, int other, int sys, RollResult& r) {
     heartOfIxth(roller, other, sys, r);  // Thunder's Edge relic (0.34.0)
-    if (!(G.modules & kModUncharted) || r.dice.empty() || roller < 0) return;
+    if (tfOn()) tfBoneReroll(roller, sys, r);  // (0.89.1) Bone Picked Clean (the Sickening Lurch's mech)
+    if ((!(G.modules & kModUncharted) && !tfOn()) || r.dice.empty() || roller < 0) return;  // (0.89.0: Meddle / Meld)
     sageRoll_ = &r;
     G.sageDice = r.dice;
     G.sageNeed = r.need;

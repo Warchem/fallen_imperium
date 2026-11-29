@@ -20,29 +20,11 @@ wait 3
 press A
 wait 5
 shot modules
-# 0.36.0: galactic events (Thunder's Edge ticked for a moment, then unticked again)
+# Thunder's Edge ticked for a moment, then unticked again (0.88.2: the galactic events list and Codex moved to New Game > Game
+# options - tests/02_newgame.txt)
 press A
 wait 3
-press UP
-wait 2
-press UP
-wait 2
 shot modules_te
-press A
-wait 5
-press DOWN
-wait 2
-press DOWN
-wait 2
-press A
-wait 3
-shot galactic_events
-press B
-wait 5
-press DOWN
-wait 2
-press DOWN
-wait 2
 press A
 wait 3
 shot modules_back
@@ -63,17 +45,13 @@ wait 3
 press LEFT
 wait 3
 shot options_changed
-# (0.80.0: Device tests moved into Options - seven rows below Sounds on the Linux test build)
-press DOWN
-wait 2
-press DOWN
-wait 2
-press DOWN
-wait 2
-press DOWN
-wait 2
-press DOWN
-wait 2
+# (0.80.0: Device tests moved into Options; 0.88.3: on its Help tab - the Linux test build has Sound, Game and Help; Help's rows:
+# Make a bug report, Device tests)
+press R1
+wait 3
+press R1
+wait 3
+shot options_help
 press DOWN
 wait 3
 press A

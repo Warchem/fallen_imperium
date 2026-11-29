@@ -151,3 +151,103 @@ hold: This world is sealed to you, {them}. Every soldier lost here only returns.
 rematch: You again, {them}. Our dead remember your face.
 mecatol: Mecatol Rex was young when our tombs were sealed, {them}. The Order will claim its throne.
 home: You have reached Phar, {them}. Few who walk its tombs ever leave.
+
+[qhet]
+name: Qhet
+voice: A military republic of shock troops and quiet operatives - clipped, precise, speaks in operations, objectives and casualty reports, logs every loss and every name, and never forgets who struck the Republic first.
+offer: The Republic proposes an exchange, {them}. Terms attached. Review them and respond.
+offer: An operational arrangement, {them}. Mutual benefit, clearly stated. The Republic prefers clarity.
+offer: A transfer, {them}. Logged, verified and fair. Your reply is requested.
+friendly: Resupply for an ally, {them}. Logged as goodwill. No debt recorded.
+threat: Withdraw from the sector, {them}. The Republic's shock troops are already briefed.
+vote: Your votes, {them}. The Republic will remember who stood with it in the Council.
+accept: Confirmed. The Republic accepts.
+accept: Acknowledged, {them}. The agreement is on file.
+decline: Negative. Those terms do not serve the Republic.
+decline: Declined, {them}. Revise and resubmit.
+counter: Not as offered. The Republic's revised terms are attached.
+betray: The agreement is terminated, {them}. Operational necessity. Nothing personal.
+betrayed: You broke the agreement, {them}. Every detail has been recorded.
+yield: Take it, {them}. The Republic will recover its losses - with interest.
+yield: Tactical withdrawal, {them}. Do not mistake it for retreat.
+hello: Qhet Republic command, {them}. State your business.
+hello: Channel secured, {them}. The Republic is listening.
+neighbour: Our patrols watch your border, {them}. Keep yours quiet and ours stay that way.
+neighbour: Close quarters, {them}. The Republic prefers neighbours who keep the peace.
+partner: Our last operation together went well, {them}. Another?
+partner: A proven partner, {them}. The Republic values reliability.
+kept: Your word held, {them}. Logged as reliable.
+kept: Agreement fulfilled, {them}. The Republic takes note.
+broken: You broke your word, {them}. It is in the record now - permanently.
+broken: Breach of agreement, {them}. Our operatives have your file.
+clash: You struck the Republic, {them}. Every soldier you took has been counted.
+clash: Casualties logged, {them}. The Republic always collects.
+leader: You lead the galaxy, {them}. The Republic has studied your every move.
+leader: First place, {them}. A very visible position - and a very exposed one.
+warm: {them}. Good to hear from a trusted ally.
+warm: A friend of the Republic, {them}. Speak freely.
+wary: State your purpose, {them}. Briefly.
+wary: The Republic is listening, {them}. It is also recording.
+hostile: You are a designated threat, {them}. Make this quick.
+hostile: The Republic has a file on you, {them}. It is thick.
+attack: Shock troops, advance. Target: {them}. Engage on contact.
+attack: Strike order confirmed. The Republic moves on you, {them}.
+defend: You attack the Republic, {them}? Every loss you inflict is logged - and repaid.
+defend: Contact, {them}. All squadrons, return fire.
+invade: Commandos are planetside, {them}. Your cannons never saw them coming.
+invade: Drop complete. The Republic's squads are taking your world, {them}.
+hold: Hold the line. This world is the Republic's, {them}, and our squads do not yield it.
+hold: You've landed on Republic soil, {them}. Our garrison has your landing zone mapped.
+rematch: You again, {them}. The Republic still has your last battle on file.
+mecatol: Mecatol Rex is a strategic objective, {them}. The Republic intends to secure it.
+home: You have reached Qhet, {them}. The Republic's capital has never fallen.
+
+[uydai]
+name: Uydai
+voice: Desert seers who walk a path they have already foreseen - calm, unhurried, speaks of paths, signs, sand and stars, treats every bargain as something long expected and every betrayal as a vision come true.
+offer: We have seen this exchange, {them}. Let us walk it together.
+offer: The stars set this offer before us long ago, {them}. Consider it.
+offer: A fair path for both of us, {them}. The terms are written in the sand.
+friendly: Water for a fellow traveller, {them}. The desert remembers kindness.
+threat: Leave that sector, {them}. We have seen how this ends for you if you stay.
+vote: Your votes, {them}. The Council's outcome is already written; walk with us toward it.
+accept: As foreseen. The Conclave accepts.
+accept: The path opens, {them}. Agreed.
+decline: That path leads nowhere we wish to go.
+decline: No, {them}. We have seen where this bargain ends.
+counter: Not this path, {them}. Walk this one instead.
+betray: The vision has changed, {them}. Our paths part here.
+betrayed: We foresaw your betrayal, {them}. We hoped to be wrong.
+yield: Take it, {them}. The sands shift, and they always return.
+yield: We step aside, {them}. Not every dune must be climbed.
+hello: The Conclave greets you, {them}. We expected you.
+hello: Peace of the oasis, {them}. Speak.
+neighbour: Our paths run side by side, {them}. Let them stay that way.
+neighbour: You camp at the edge of our desert, {them}. Walk softly.
+partner: Our last journey together was well foreseen, {them}. Another?
+partner: A companion on the path, {them}. The stars favour us both.
+kept: Your word held, as we foresaw, {them}.
+kept: You walked the path you promised, {them}. The Conclave remembers.
+broken: You strayed from your word, {them}. The sand does not forget a footprint.
+broken: A broken promise, {them}. We saw it coming - and still it is written.
+clash: You struck the Conclave, {them}. That was not on your path.
+clash: Our fallen return to the sands, {them}. And the sands return them.
+leader: You lead the galaxy, {them}. For now. We have seen many leaders.
+leader: The brightest star, {them}. Bright stars burn out first.
+warm: {them}. The oasis is open to you.
+warm: A trusted traveller, {them}. Sit and speak freely.
+wary: Speak plainly, {them}. Our seers are watching.
+wary: We are listening, {them}. We were listening before you spoke.
+hostile: You walk a dark path, {them}. Make this brief.
+hostile: The seers have warned us of you, {them}.
+attack: The path leads to you, {them}. We follow it.
+attack: As foreseen, {them}. The Conclave moves against you.
+defend: You came for the Conclave, {them}? We saw you coming.
+defend: Every warrior to the Narrow Way, {them}. You will not pass.
+invade: Our warriors walk onto your world, {them}. It was always going to be ours.
+invade: The sands spread to your world, {them}.
+hold: This world is on our path, {them}. Our warriors will not leave it.
+hold: You land on Conclave sand, {them}. The desert swallows armies.
+rematch: Again, {them}. We have walked this battle before.
+mecatol: Mecatol Rex lies on our path, {them}. Every path does.
+home: You stand on Uikos, {them}. Few who come uninvited ever find the way back.

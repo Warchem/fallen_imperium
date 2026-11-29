@@ -12,7 +12,7 @@
 #include "gfx/canvas.h"
 #include "platform/platform.h"
 
-#define TI4_VERSION "0.86.0"
+#define TI4_VERSION "0.89.96"
 #if defined(_WIN32) || defined(TI4_SDL2)
 #define TI4_STAGE "Stage 12: PC edition \xC2\xB7 Pre-Beta"
 #else
@@ -108,7 +108,7 @@ private:
 
 // Screens
 std::unique_ptr<Scene> makeTitleScene();
-std::unique_ptr<Scene> makeNewGameScene();
+std::unique_ptr<Scene> makeNewGameScene(bool twilight = false);  // twilight: the Twilight's Fall game mode (0.89.1)
 std::unique_ptr<Scene> makeTournamentScene();  // 0.80.0: league mode (scene_league.cpp)
 std::unique_ptr<Scene> makeTestsMenuScene();
 std::unique_ptr<Scene> makeOptionsScene();

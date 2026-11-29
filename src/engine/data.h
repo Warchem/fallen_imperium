@@ -11,9 +11,9 @@ enum class Trait : uint8_t { None, Cultural, Hazardous, Industrial };
 enum class TechColor : int8_t { None = -1, Blue = 0, Green = 1, Red = 2, Yellow = 3 };
 enum class Back : uint8_t { Blue, Red, Home, Special, Hyperlane };
 // Uncharted: the Uncharted Space module (0.33.0); ThundersEdge: the Thunder's Edge module (0.34.0)
-constexpr int kBrLevel = 3;  // Blue Reverie factions in this version (0.83.0: 1 = the Atokera Legacy; 0.84.0: 2 + the Belkosea); saved as "brlevel"
+constexpr int kBrLevel = 5;  // Blue Reverie factions in this version (0.83.0: 1 = the Atokera Legacy; 0.84.0: 2 + the Belkosea; 0.85.0: 3 + the Pharad'n; 0.87.0: 4 + the Qhet; 0.88.0: 5 + the Uydai); saved as "brlevel"
 constexpr int kDsLevel = 6;  // Discordant Stars faction batches in this version (0.37.0: 1, 0.38.0: 2, 0.39.0: 3, 0.40.0: 4, 0.41.0: 5, 0.42.0: 6)
-enum class Source : uint8_t { Base, PoK, Uncharted, ThundersEdge, Discordant, Absol, Monuments, BlueReverie };  // Absol: Absol's Agendas (0.81.0); Monuments: Monuments+ (0.82.0); BlueReverie (0.83.0)
+enum class Source : uint8_t { Base, PoK, Uncharted, ThundersEdge, Discordant, Absol, Monuments, BlueReverie, TwilightsFall };  // (0.89.0: Twilight's Fall)  // Absol: Absol's Agendas (0.81.0); Monuments: Monuments+ (0.82.0); BlueReverie (0.83.0)
 enum class ObjPhase : uint8_t { Status, Action, Agenda };
 
 enum class UnitType : uint8_t {
@@ -229,6 +229,77 @@ extern const int kStdLayoutCount;
 extern const int kPlanetCount, kSystemCount, kUnitCount, kTechCount, kFactionCount, kObjectiveCount, kLayoutCount;
 extern const int kActionCardCount, kAgendaCount, kExploreCardCount, kRelicCount, kLeaderCount;
 
+// ---------------------------------------------------------------- Twilight's Fall (0.89.0, docs/design/twilights_fall.md)
+// The cards' own words (tools/gen_data.py from AsyncTI4's Twilight's Fall data). The eight Mahact kings are factions at the end of
+// kFactions (Source::TwilightsFall); the unit upgrade cards and the TF war sun are kUnits entries with faction -3; the 14
+// Twilight's Fall-only genomes / paradigms are kLeaders entries with faction -3.
+struct TfKingDef {
+    int8_t faction;         // index into kFactions
+    const char* key;        // "redtf" ...
+    const char* head;       // the negotiation head / voice / icon key ("ruby" ...)
+    const char* shortName;  // "Ruby Monarch"
+    const char* colour;     // AsyncTI4's colour key ("red", "org", ...)
+};
+struct TfAbilityDef {
+    const char* key;   // "tf-mitosis"
+    const char* name;
+    TechColor color;   // the technology colour it counts as
+    int8_t origin;     // faction origin (kFactions index)
+    const char* text;  // '\n' between its abilities
+};
+struct TfUpgradeDef {
+    const char* key;
+    const char* name;
+    UnitType type;   // the slot it goes on (mechs: any number)
+    int16_t unit;    // its kUnits entry (stats)
+    int8_t origin;
+    const char* text;
+};
+struct TfLeaderCard {  // a genome (an agent) or a paradigm (a hero)
+    const char* key;     // AsyncTI4's leader id
+    int16_t leader;      // kLeaders index
+    const char* name;    // "Pacific Genome"
+    const char* title;   // "Abundance"
+    int8_t origin;
+    const char* window;  // "ACTION:" ...
+    const char* text;
+};
+struct TfEdictDef {
+    const char* key;
+    const char* name;
+    bool law;  // Censure: stays until the end of the status phase
+    const char* text;
+};
+struct TfActionText {  // the Twilight's Fall action cards' words, by kActionCards key
+    const char* key;
+    const char* when;
+    const char* text;
+};
+struct TfStrategyDef {
+    const char* name;
+    const char* primary[3];
+    const char* secondary;
+};
+struct TfEchoDef {
+    const char* key;
+    const char* name;
+    int8_t origin;
+    const char* text;
+};
+extern const int8_t kFactionPriority[];  // per faction: its reference card's priority number (the starting draft), 0 none
+extern const TfKingDef kTfKings[];
+extern const TfAbilityDef kTfAbilities[];
+extern const char* const kTfFactionTechText[2];  // wavelength, antimatter (every king's; their second ability needs PoK)
+extern const TfUpgradeDef kTfUpgrades[];
+extern const TfLeaderCard kTfGenomes[];
+extern const TfLeaderCard kTfParadigms[];
+extern const TfEdictDef kTfEdicts[];
+extern const TfActionText kTfActionTexts[];
+extern const TfStrategyDef kTfStrategy[];
+extern const TfEchoDef kTfEchoes[];
+extern const int kTfAbilityCount, kTfUpgradeCount, kTfGenomeCount, kTfParadigmCount, kTfEdictCount, kTfActionTextCount, kTfEchoCount;
+constexpr int kTfKingCount = 8;
+
 // Lookups (return -1 if not found)
 int findSystem(const char* key);
 int findTech(const char* key);
@@ -252,7 +323,9 @@ constexpr uint16_t kMonCultural = 1, kMonHazardous = 2, kMonIndustrial = 4, kMon
                    kMonMecatol = 32, kMonEmpty = 64 /* the space area of a system without planets */, kMonHome = 128,
                    kMonFracture = 256, kMonSupernova = 512,
                    kMonStation = 1024 /* (0.82.1) the Seraph Data Center: a space station in the space area of a system with your
-                                         ships and exactly 1 non-legendary planet */;
+                                         ships and exactly 1 non-legendary planet */,
+                   kMonSpaceOwned = 2048 /* (0.89.88) the Halo Cortex (Twilight's Fall): the space area of a system that contains a
+                                            planet you control */;
 struct MonumentDef {
     const char* key;       // its picture (assets/monuments/<key>.png, tools/gen_monument_anim.py)
     const char* faction;   // kFactions key
@@ -266,7 +339,7 @@ struct MonumentDef {
     uint32_t frame, sub;   // the card's colours (0xRRGGBB)
     const char* set;       // "Base", "PoK", "Keleres", ...
 };
-constexpr int kMonumentMax = 69;  // (the size of kMonuments - checked in data.cpp)
+constexpr int kMonumentMax = 79;  // (the size of kMonuments - checked in data.cpp; 0.89.88: + Twilight's Fall's 8)
 extern const MonumentDef kMonuments[];
 extern const int kMonumentCount;
 int monumentForUnit(int unit);         // kMonuments index of a kUnits monument, -1 none
@@ -306,6 +379,7 @@ const char* abilityText(int faction, int i);  // i-th ability in kFactionInfo
 const char* leaderText(int leader);
 const char* leaderUnlock(int leader);         // what unlocks a commander / hero
 const char* unitAbilityText(int unit);        // flagship / mech / special unit ability ("" if none)
+const char* tfKingUnitText(const char* key);  // (0.89.2) a Twilight's Fall king's flagship / mech ability (nullptr if not one)
 // 0.31.0: show the Codex Omega wording (a Codex game is open); 0.43.3: their names get an Omega sign, and latest =
 // the game uses Thunder's Edge's Codex (Setup::fixes >= 4: X-89 Bacterial Weapon's newest version)
 void setCodexTexts(bool on, bool latest = true);
@@ -347,7 +421,8 @@ const char* noteText(int type);
 
 constexpr int kStrategyCards = 8;
 const char* strategyName(int card);  // card 0..7 = initiative 1..8
-void setStrategyTexts(bool thundersEdge, bool monuments = false);  // + (0.82.0) Monuments+'s Construction  // 0.43.3: Thunder's Edge's Construction / Warfare wording
+void setStrategyTexts(bool thundersEdge, bool monuments = false, bool twilight = false);
+bool twilightStrategy();  // (0.89.0) the Twilight's Fall strategy cards are in use (set with setStrategyTexts)  // + (0.82.0) Monuments+'s Construction  // 0.43.3: Thunder's Edge's Construction / Warfare wording
 const char* strategyPrimary(int card);
 const char* strategySecondary(int card);
 

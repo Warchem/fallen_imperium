@@ -23,6 +23,7 @@ void Rules::playGame() {
         sunderedCheck();    // (fixes 24: Sundered - other players' units in the Crimson home, however they got there)
         oceanCheck();       // (fixes 27: Oceanbound's limit, any time)
         warSunAgeCheck();   // (0.73.0: display only)
+        if (tfOn()) tfLeaderSync();  // (0.89.0) paradigms <-> hero entries
         if (monumentsOn()) panopticonCheck();  // (0.82.0) a blockaded Panopticon is destroyed, any time
         if (monumentsOn()) cathedralCheck();   // (0.82.0) Cathedral of Ixth: its points follow the monuments on its planet
         if (monumentsOn()) monSync();          // (0.82.1) the Seraph Data Center's station card follows it; a Pelagion removed is noted
@@ -35,8 +36,10 @@ void Rules::playGame() {
             strategyPhase();
             actionPhase();
             statusPhase();
-            if (G.custodiansRemoved) agendaPhase();
+            if (tfOn()) tfBenediction();  // (0.89.0) Twilight's Fall: the benediction phase, every round, instead of the agenda phase
+            else if (G.custodiansRemoved) agendaPhase();
             roundEndFactions();
+            if (brOn()) qhetRoundEnd();  // (0.87.0) Tvor Khage purged at the end of the round (Qhet hero)
             eventsRoundEnd();  // Dangerous Wilds (galactic event)
             promiseRoundEnd();
             persRoundEnd();  // betrayal timeouts, Chaotic picks, the round-3 reveal
@@ -65,14 +68,19 @@ void Rules::setupGame() {
     G.habits = s.habits;  // (0.54.0)
     G.modules = uint8_t(s.modules & 255);
     G.events = (G.modules & kModThundersEdge) ? uint32_t(s.events) : 0u;  // galactic events (0.36.0)
+    G.fogOfWar = s.fog != 0;  // (0.89.88) fog of war: the screens only
     G.dsLevel = int8_t((G.modules & kModDiscordant) ? s.dsLevel : 0);    // Discordant Stars batches (0.37.0)
     G.brLevel = int8_t((G.modules & kModBlueReverie) ? s.brLevel : 0);  // Blue Reverie factions (0.83.0)
     G.brMask = s.brMask;                                               // ... those unlocked (0.85.3)
     G.fixes = uint8_t(s.fixes & 255);
     G.layout = uint8_t(s.layout == 1 ? 1 : 0);  // (0.58.0)
-    setStrategyTexts((G.modules & kModThundersEdge) != 0, (G.modules & kModMonuments) != 0);  // 0.43.3: the strategy card wording of the cards in this game
+    setStrategyTexts((G.modules & kModThundersEdge) != 0, (G.modules & kModMonuments) != 0, tfOn());  // 0.43.3: the strategy card wording of the cards in this game
     G.players.assign(n, Player());
     for (int i = 0; i < kStrategyCards; ++i) G.cardOwner[i] = -1;
+    if (tfOn()) {  // (0.89.0) Twilight's Fall: its own setup (rules_tf.cpp)
+        tfSetupGame();
+        return;
+    }
 
     // Factions: take the requested ones, fill the rest at random.
     std::vector<int> chosen(n, -1), pool;
@@ -96,6 +104,7 @@ void Rules::setupGame() {
         if (kFactions[f].source == Source::Discordant && (!(s.modules & kModDiscordant) || !factionInPool(f, s.dsLevel))) continue;
         // Blue Reverie (0.83.0): with the module, the factions that are in
         if (kFactions[f].source == Source::BlueReverie && (!(s.modules & kModBlueReverie) || !brInPool(f, s.brLevel, s.brMask))) continue;
+        if (kFactions[f].source == Source::TwilightsFall) continue;  // (0.89.0: the Mahact kings - only through Twilight's Fall's own setup)
         if (!used[f] && (f != keleres || (s.extras & 2))) pool.push_back(f);
     }
     E.rng().shuffle(pool);
@@ -204,6 +213,7 @@ void Rules::setupGame() {
         if (kActionCards[c].source == Source::Uncharted && !(G.modules & kModUncharted)) continue;  // (0.33.0)
         if (kActionCards[c].source == Source::ThundersEdge && !(G.modules & kModThundersEdge)) continue;  // (0.34.0)
         if (kActionCards[c].source == Source::Monuments && !(G.modules & kModMonuments)) continue;  // (0.82.0)
+        if (kActionCards[c].source == Source::TwilightsFall) continue;  // (0.89.0: only Twilight's Fall's own deck - rules_tf.cpp)
         if (actionCardImplemented(c))
             for (int k = 0; k < kActionCards[c].count; ++k) G.actionDeck.push_back(int16_t(c));
     }
@@ -453,6 +463,8 @@ void Rules::strategyPhase() {
     G.lawsBlank = false;
     applyPendingEffects();
     councilPatronage();  // Keleres: at the start of the strategy phase
+    if (G.tf.veiled)  // (0.89.1) the Veiled Heart variant: a moment to reveal face-down cards, in speaker order
+        for (int k = 0; k < G.numPlayers; ++k) tfReveal((G.speaker + k) % G.numPlayers, "the start of the strategy phase");
     for (Player& p : G.players) {
         if (!p.keepsCards) {
             p.cards.clear();
@@ -485,6 +497,7 @@ void Rules::strategyPhase() {
                     for (int k = 0; k < kStrategyCards; ++k) {
                         if (G.cardOwner[k] >= 0 || std::find(banned.begin(), banned.end(), k) != banned.end()) continue;
                         if (pass == 0 && absolCardLocked(p, k)) continue;
+                        if (pass == 0 && tfOn() && k == G.tf.tartarus) continue;  // (0.89.0) Tartarus: only if nothing else is left
                         std::string label = std::to_string(k + 1) + " " + strategyName(k);
                         if (G.cardTradeGoods[k]) label += " (+" + std::to_string(G.cardTradeGoods[k]) + " TG)";
                         opts.push_back({k, label, strategyPrimary(k)});
@@ -529,7 +542,8 @@ void Rules::strategyPhase() {
                 G.cardTradeGoods[c] = 0;
             }
             if (G.cardTradeGoods[c]) {
-                gainTG(receiver, G.cardTradeGoods[c]);
+                // (0.89.0) Future Path: "When you gain trade goods from choosing a previously unchosen strategy card ...: Triple those"
+                gainTG(receiver, G.cardTradeGoods[c] * (tfOn() && tfAbility(G, receiver, tfa::FuturePath) ? 3 : 1));
                 extra = " and its " + std::to_string(G.cardTradeGoods[c]) + " trade good(s)";
                 G.cardTradeGoods[c] = 0;
             }
@@ -545,6 +559,7 @@ void Rules::strategyPhase() {
     for (int c = 0; c < kStrategyCards; ++c)  // (0.81.0) Absol rulebook 84.2b: no trade good on an exhausted card nobody took
         if (G.cardOwner[c] < 0 && !(absolOn() && ((G.scLocked >> c) & 1))) ++G.cardTradeGoods[c];
     for (Player& p : G.players) p.keepsCards = false;
+    G.tf.tartarus = -1;  // (0.89.0) Tartarus lasts for one strategy phase
 
     // Imperial Arbiter: its owner may swap a strategy card with another player.
     int arb = lawOwner(G, "arbiter");
@@ -610,13 +625,16 @@ void Rules::actionPhase() {
             for (int q = 0; q < G.numPlayers; ++q) btTurnStart(q);  // Thunder's Paradox (Nomad breakthrough)
             if (monumentsOn()) monTurnStart(p);  // (0.82.0 Monuments+) L1Z1X, Nomad, Saar; Mentak at anyone's
             if (brOn()) pharTurnStart(p);        // (0.85.0) Immortal II (Pharad'n): DEPLOY
+            if (brOn()) uydaiTurnStart(p);       // (0.88.0) Prescience: the plan revealed (Hidden Oasis first) - Uydai
             turnEnded_ = false;
             bool acted = false;
-            if (dsEndTurnNow_) {  // Troubadour (Lanefir mech, 0.43.0): the turn ends at once - no action, not passed
+            if (dsEndTurnNow_ || tfStasis_) {  // Troubadour (Lanefir mech, 0.43.0), Stasis (0.89.0): the turn ends at once - no action, not passed
+                const bool stasis = tfStasis_;
                 dsEndTurnNow_ = false;
+                tfStasis_ = false;
                 ++G.players[p].turns;
                 ++G.turnCount;
-                say(p, pn(p) + " ends its turn (Troubadour).");
+                say(p, pn(p) + " ends its turn (" + (stasis ? "Stasis" : "Troubadour") + ").");
             } else {
                 acted = takeTurn(p, false);
                 if (G.fixes >= 11 && (G.modules & kModDiscordant)) pilgrimage(p);  // (0.44.7: Pilgrimage Beacons)
@@ -626,6 +644,8 @@ void Rules::actionPhase() {
                 // Fleet Logistics, Master Plan, Minister of War: another action.
                 bool more = false;
                 if (suffiAnExtra(p)) {  // Suffi An (Keleres commander): after a component action
+                    more = true;
+                } else if (brOn() && qhetAsmora(p)) {  // (0.87.0) Ghaist Asmora (Qhet commander): won a combat during that action
                     more = true;
                 } else if (fleetLogistics) {
                     fleetLogistics = false;
@@ -658,6 +678,7 @@ void Rules::actionPhase() {
                 if (G.fixes >= 11 && (G.modules & kModDiscordant)) pilgrimage(p);
             }
             if (!G.players[p].eliminated) endOfTurn(p);
+            if (brOn() && !G.players[p].eliminated) uydaiTurnEnd(p);  // (0.88.0) Harvest, The Starlit Path, Death Commandos, the next plan
             if (monumentsOn() && !G.players[p].eliminated) monTurnEnd(p);  // (0.82.0) N'orr: another structure instead
             absolTurnEnd(p);  // (0.81.0)
             if (coexistOn()) coexistStructures();  // (fixes 25: LRR 63.4 / 79.4 - whatever the turn did)
@@ -687,6 +708,7 @@ bool Rules::takeTurn(int p, bool second, bool mayPass) {
         persTurnStart(p);  // B-Factor rolls, betrayals
     }
     for (;;) {
+        ++G.actionSeq;  // (0.87.0) a new action: Data Recovery's "once per action", Ghaist Asmora's "during that action" (Qhet)
         asnUsed_ = false;  // Agency Supply Network: once per action
         dsOncePerAction_ = 0;  // Rally to the Cause, Diplomats (Discordant Stars)
         lastComponent_ = false;
@@ -710,6 +732,8 @@ bool Rules::takeTurn(int p, bool second, bool mayPass) {
         }
         if (brOn()) brFreeOptions(p, opts);  // (0.84.0) the Belkosea: superweapons, Conviction, Synchrony Matrix, Trinity Stockpile
         if (brOn()) pharFreeOptions(p, opts);  // (0.85.0) the Pharad'n: Nokash, Hidden Vaults
+        if (brOn()) uydaiFreeOptions(p, opts);  // (0.88.0) the Uydai: Narrow Way, Reides Lupaat, Messiah Protocols
+        if (tfOn()) tfTurnOptions(p, opts);    // (0.89.0) paradigms (7000 + paradigm), the Hyper Genome (7100)
         if (absoluteSynergyReady(p)) {  // (fixes 27, the Naaz-Rokha review) "When you have 4 mechs in the same system"
             const BreakthroughDef* bt = breakthroughFor(G, p);
             opts.push_back({645, "Breakthrough: Absolute Synergy", std::string(bt ? bt->text : "") + " Doesn't use your action."});
@@ -770,6 +794,7 @@ bool Rules::takeTurn(int p, bool second, bool mayPass) {
         } else if (!unusedCard) {
             opts.push_back({99, "Pass", "You take no more turns this round."});
         }
+        if (brOn() && !second) uydaiFilter(p, opts);  // (0.88.0) Prescience: the accepted plan is this turn's action (Uydai)
         if (opts.empty()) {
             opts.push_back({99, "Pass", "No actions left."});
         }
@@ -793,6 +818,14 @@ bool Rules::takeTurn(int p, bool second, bool mayPass) {
             e6g0(p);
             continue;
         }
+        if (choice == 7100) {  // (0.89.0) the Hyper Genome: at any time
+            tfHyper(p);
+            continue;
+        }
+        if (choice == 7101) {  // (0.89.1) the Veiled Heart variant: reveal face-down cards
+            if (!tfReveal(p, "your turn") && !pl.human) cancelled.push_back(choice);
+            continue;
+        }
         if (choice == 641) {
             stationConvert(p);
             continue;
@@ -807,6 +840,10 @@ bool Rules::takeTurn(int p, bool second, bool mayPass) {
         }
         if (choice >= 660 && choice < 670) {  // (0.84.0) the Belkosea's "at any time" cards (they don't use the action)
             if (!brFreeAction(p, choice) && !pl.human) cancelled.push_back(choice);
+            continue;
+        }
+        if (choice >= 680 && choice < 690) {  // (0.88.0) the Uydai: Narrow Way, Reides Lupaat, Messiah Protocols (they don't use the action)
+            if (!uydaiFreeAction(p, choice) && !pl.human) cancelled.push_back(choice);
             continue;
         }
         if (choice >= 670 && choice < 680) {  // (0.85.0) the Pharad'n: Nokash, Hidden Vaults (they don't use the action)
@@ -869,7 +906,12 @@ bool Rules::takeTurn(int p, bool second, bool mayPass) {
             // cancelled before activating? 0.43.3 (tester, fixes >= 4): a command token gained during the action
             // (N'orr Supremacy, Volatile Fuel Source...) put the tactic pool back where it was, so it looked like
             // one - and the player got another action
-            if (G.fixes >= 4 ? !activated_ : pl.tactic == before) continue;
+            if (G.fixes >= 4 ? !activated_ : pl.tactic == before) {
+                // (0.88.0) a computer player backing out of the tactical action its Prescience plan holds it to: not picked again
+                // this turn (the plan lapses) - else it would pick it forever
+                if (!pl.human && pl.uydaiMust == 1) cancelled.push_back(0);
+                continue;
+            }
             return true;
         }
         if (choice >= 1000) {
@@ -923,8 +965,10 @@ void Rules::statusPhase() {
     G.phase = Phase::Status;
     E.log(-1, "Status phase", EventKind::Phase);
     mitosis();  // Arborec: start of the status phase
+    if (tfOn()) tfStatusStart();  // (0.89.0) Yin Clone, Genetic Research, Radical Advancement
     if (monumentsOn()) monCheckpoint();   // (0.82.1) The Pelagion's space combats (anything left from the action phase)
     if (monumentsOn()) monStatusStart();  // (0.82.0) Spire of Ixth (Mahact)
+    if (brOn()) uydaiStatusStart();       // (0.88.0) Eerie Predictions (the Uydai's note)
     wormholeGeneratorStatus();  // (0.44.9: the original Wormhole Generator, games without the Codex)
     if (G.modules & kModDiscordant) dsStatusStart();  // Blessing of the Queens returns, Brikk Strain (Discordant Stars)
     if (G.modules & kModThundersEdge) statusStart6();  // Hydrothermal Mining, Radical Advancement
@@ -940,14 +984,15 @@ void Rules::statusPhase() {
     // LRR 81.3: draw action cards (Neural Motivator: 2)
     {
         std::vector<int> draws(size_t(G.numPlayers), 0);
-        for (int p = 0; p < G.numPlayers; ++p) draws[size_t(p)] = owns(p, "nm") ? 2 : 1;
+        for (int p = 0; p < G.numPlayers; ++p) draws[size_t(p)] = (owns(p, "nm") ? 2 : 1) + (tfOn() ? tfStatusTokens(p) : 0);  // (0.89.0: Inheritance Systems)
         absolStatusDraws(draws);  // (0.81.0) Absol's Minister of Policy deals the first card of each player
         for (int p : initiativeOrder(G)) drawActionCards(p, draws[size_t(p)], "status phase");
     }
     if (G.modules & kModThundersEdge) btStatusDraws();  // Slumberstate Computing (Titans breakthrough)
     for (SystemState& s : G.systems) s.tokens = 0;
     for (int p : initiativeOrder(G)) {
-        int n = 2 + (owns(p, "hm") ? 1 : 0) + (fac(p, "sol") ? 1 : 0);  // Hyper Metabolism, Versatile
+        int n = 2 + (owns(p, "hm") ? 1 : 0) + (tfab(p, "sol", tfa::Versatile) ? 1 : 0);  // Hyper Metabolism, Versatile
+        if (tfOn()) n += tfStatusTokens(p);  // (0.89.0) Inheritance Systems
         n += extraStatusTokens(p);                                        // Cybernetic Enhancements
         // Deliberate Action (Kolume, Discordant Stars): their tokens can't be rearranged
         const bool deliberate = (G.modules & kModDiscordant) && fac(p, "kolume");
@@ -1004,6 +1049,7 @@ void Rules::statusPhase() {
         for (int16_t note : std::vector<int16_t>(G.players[q].notesInPlay))
             if (noteType(note) == kNoteFaction && isFaction(G, noteOwner(note), "naalu")) returnNote(q, note);
     G.naaluToken = -1;
+    if (tfOn()) tfStatusPhase();  // (0.89.0) genomes and abilities ready; Censure goes
     eventsStatusEnd();  // Civilized Society: the game may end here (galactic events)
 }
 

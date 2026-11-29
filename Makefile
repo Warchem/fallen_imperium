@@ -13,8 +13,11 @@
 #   make retro       rebake the Retrowave tileset art -> assets/retro.dat + the sharp PC art assets/retro-pc.dat
 #                    (Python + numpy, ~1 + ~5 min)
 #   make voidfall    paint the Voidfall tileset -> assets/voidfall-pc.dat / -miyoo.dat (numpy + scipy, ~1 min)
+#   make hatred      paint the Cosmic Hatred tileset -> assets/hatred-pc.dat / -miyoo.dat
+#   make artificial  draw the Artificial tileset -> assets/artificial-pc.dat / -miyoo.dat
 #   make art         campaign backdrops -> assets/art/ (Python + numpy + Pillow; in git)
 #   make monuments   Monuments+ monument pictures -> assets/monuments/ (Python + numpy + scipy + Pillow; in git)
+#   make cards       Mobius's objective / relic cards -> assets/cards/ (the same tools; in git)
 #   make portraits   faction codec portraits -> assets/art/portraits-pc.png (tools/portraits; in git)
 #   make lines       negotiation lines tools/lines/*.txt -> src/ui/gen/lines.inc (in git)
 #   make music       re-encode the owner's music tracks -> assets/music/ (ffmpeg; not in git; *_SRC=...)
@@ -38,7 +41,7 @@ ARMFLAGS  := -marm -march=armv7-a -mtune=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=
 HOST_OBJS  := $(SRCS:src/%.cpp=build/host/obj/%.o)
 MIYOO_OBJS := $(SRCS:src/%.cpp=build/miyoo/obj/%.o)
 # (0.59.40) without the screen-test file: clang needs more than the build machine's 6 GB for it - a stub instead
-WIN_SRCS   := $(filter-out src/platform/fbdev.cpp src/platform/sdl12.cpp src/sim/uitest.cpp,$(SRCS))
+WIN_SRCS   := $(filter-out src/platform/fbdev.cpp src/platform/sdl12.cpp src/sim/uitest.cpp src/sim/trailer.cpp,$(SRCS))
 WIN_OBJS   := $(WIN_SRCS:src/%.cpp=build/win/obj/%.o) build/win/obj/uitest_stub.o
 VERSION_NUM := $(shell echo $(VERSION) | tr '.' ',' ),0
 
@@ -46,7 +49,7 @@ APPDIR    := TwilightImperium
 PKGROOT   := build/package
 ZIP       := dist/TI4-Miyoo-$(VERSION).zip
 
-.PHONY: art monuments portraits lines all host miyoo package windows windows-package windows-toolchain test font icons retro voidfall music linux linux-package toolchain clean
+.PHONY: art monuments cards portraits lines all host miyoo package windows windows-package windows-toolchain test font icons retro voidfall hatred artificial music linux linux-package toolchain clean
 
 all: host
 
@@ -71,10 +74,12 @@ package: build/miyoo/ti4
 	  if [ "$$max" != "GLIBC_2.4" ]; then echo "ERROR: Miyoo build needs $$max (must be GLIBC_2.4 only)"; exit 1; fi
 	rm -rf $(PKGROOT) && mkdir -p $(PKGROOT)/App/$(APPDIR) dist
 	cp build/miyoo/ti4 package/launch.sh package/config.json package/icon.png $(PKGROOT)/App/$(APPDIR)/
-	cp package/README.txt package/RULES-CHECK.txt assets/icons.dat assets/retro.dat assets/voidfall-miyoo.dat $(PKGROOT)/App/$(APPDIR)/
+	cp package/README.txt package/RULES-CHECK.txt assets/icons.dat assets/retro.dat assets/voidfall-miyoo.dat assets/hatred-miyoo.dat assets/artificial-miyoo.dat $(PKGROOT)/App/$(APPDIR)/
 	@$(call COPY_MUSIC,miyoo,$(PKGROOT)/App/$(APPDIR))
 	mkdir -p $(PKGROOT)/App/$(APPDIR)/art && cp assets/art/eve_of_the_fall-miyoo.jpg assets/art/fated_expedition-miyoo.jpg assets/art/trade_wars-miyoo.jpg assets/art/twilights_fall-miyoo.jpg assets/art/action_back-miyoo.png assets/art/codec_space-miyoo.jpg assets/art/codec_alert-miyoo.jpg assets/art/superweapon_fortress.png assets/art/superweapon_spheres.png $(PKGROOT)/App/$(APPDIR)/art/
 	python3 tools/portraits/split_strips.py assets/art/portraits-pc.png src/ui/gen/portrait_keys.inc $(PKGROOT)/App/$(APPDIR)/art/portraits  # (0.58.0: one strip per faction)
+	mkdir -p $(PKGROOT)/App/$(APPDIR)/monuments && cp assets/monuments/*.png $(PKGROOT)/App/$(APPDIR)/monuments/  # (0.88.0: the Monuments+ pictures were missing on the Miyoo)
+	mkdir -p $(PKGROOT)/App/$(APPDIR)/cards && cp assets/cards/*.png $(PKGROOT)/App/$(APPDIR)/cards/  # (0.89.93: Mobius's cards)
 	chmod +x $(PKGROOT)/App/$(APPDIR)/ti4 $(PKGROOT)/App/$(APPDIR)/launch.sh
 	rm -f $(ZIP) && cd $(PKGROOT) && python3 -c "import shutil; shutil.make_archive('../../dist/TI4-Miyoo-$(VERSION)', 'zip', '.')"
 	cp build/miyoo/ti4.map dist/TI4-Miyoo-$(VERSION).map
@@ -96,10 +101,11 @@ linux-package: build/linux/ti4
 	@bad=$$(objdump -T build/linux/ti4 | grep -oE 'GLIBC_2\.(3[6-9]|[4-9][0-9])' | sort -u); \
 	  if [ -n "$$bad" ]; then echo "build/linux/ti4 needs $$bad:"; objdump -T build/linux/ti4 | grep -E 'GLIBC_2\.(3[6-9]|[4-9][0-9])'; exit 1; fi
 	rm -rf build/linuxpkg && mkdir -p build/linuxpkg/TwilightImperium dist
-	cp build/linux/ti4 assets/icons.dat assets/retro.dat assets/retro-pc.dat assets/voidfall-pc.dat package/linux/TwilightImperium.sh build/linuxpkg/TwilightImperium/
+	cp build/linux/ti4 assets/icons.dat assets/retro.dat assets/retro-pc.dat assets/voidfall-pc.dat assets/hatred-pc.dat assets/artificial-pc.dat package/linux/TwilightImperium.sh build/linuxpkg/TwilightImperium/
 	@$(call COPY_MUSIC,pc,build/linuxpkg/TwilightImperium)
 	mkdir -p build/linuxpkg/TwilightImperium/art && cp assets/art/eve_of_the_fall-pc.jpg assets/art/fated_expedition-pc.jpg assets/art/trade_wars-pc.jpg assets/art/twilights_fall-pc.jpg assets/art/action_back-pc.png assets/art/portraits-pc.png assets/art/codec_space-pc.jpg assets/art/codec_alert-pc.jpg assets/art/superweapon_fortress.png assets/art/superweapon_spheres.png build/linuxpkg/TwilightImperium/art/
 	mkdir -p build/linuxpkg/TwilightImperium/monuments && cp assets/monuments/*.png build/linuxpkg/TwilightImperium/monuments/
+	mkdir -p build/linuxpkg/TwilightImperium/cards && cp assets/cards/*.png build/linuxpkg/TwilightImperium/cards/
 	mkdir -p "build/linuxpkg/TwilightImperium/My Music" && cp "package/My Music/Put your MP3 files here.txt" "build/linuxpkg/TwilightImperium/My Music/"  # (0.68.0: the music player)
 	cp package/linux/README-SteamDeck.txt build/linuxpkg/TwilightImperium/README.txt
 	cp package/README.txt build/linuxpkg/TwilightImperium/GUIDE.txt
@@ -126,10 +132,11 @@ build/win/obj/resources.o: package/windows/ti4.rc package/windows/ti4.ico src/ap
 
 windows-package: build/win/TwilightImperium.exe
 	rm -rf build/winpkg && mkdir -p build/winpkg/TwilightImperium dist
-	cp build/win/TwilightImperium.exe assets/icons.dat assets/retro.dat assets/retro-pc.dat assets/voidfall-pc.dat build/winpkg/TwilightImperium/
+	cp build/win/TwilightImperium.exe assets/icons.dat assets/retro.dat assets/retro-pc.dat assets/voidfall-pc.dat assets/hatred-pc.dat assets/artificial-pc.dat build/winpkg/TwilightImperium/
 	@$(call COPY_MUSIC,pc,build/winpkg/TwilightImperium)
 	mkdir -p build/winpkg/TwilightImperium/art && cp assets/art/eve_of_the_fall-pc.jpg assets/art/fated_expedition-pc.jpg assets/art/trade_wars-pc.jpg assets/art/twilights_fall-pc.jpg assets/art/action_back-pc.png assets/art/portraits-pc.png assets/art/codec_space-pc.jpg assets/art/codec_alert-pc.jpg assets/art/superweapon_fortress.png assets/art/superweapon_spheres.png build/winpkg/TwilightImperium/art/
 	mkdir -p build/winpkg/TwilightImperium/monuments && cp assets/monuments/*.png build/winpkg/TwilightImperium/monuments/
+	mkdir -p build/winpkg/TwilightImperium/cards && cp assets/cards/*.png build/winpkg/TwilightImperium/cards/
 	mkdir -p "build/winpkg/TwilightImperium/My Music" && cp "package/My Music/Put your MP3 files here.txt" "build/winpkg/TwilightImperium/My Music/"  # (0.68.0: the music player)
 	cp package/windows/README-Windows.txt build/winpkg/TwilightImperium/README.txt
 	cp package/README.txt build/winpkg/TwilightImperium/GUIDE.txt
@@ -175,6 +182,10 @@ test: build/host/ti4
 	  || { echo "FAILED: waypoints"; tail -5 build/test/waypoints/stdout.txt; exit 1; }; echo "ok   waypoints (routes, Waypoint Mode screens)"
 	@mkdir -p build/test/codec && TI4_UITEST_ONLY=codec ./build/host/ti4 --uitest build/test/codec > build/test/codec/stdout.txt 2>&1 \
 	  || { echo "FAILED: codec"; tail -5 build/test/codec/stdout.txt; exit 1; }; echo "ok   codec (every faction's portrait and voice)"
+	@mkdir -p build/test/fog && TI4_UITEST_ONLY=fog ./build/host/ti4 --uitest build/test/fog > build/test/fog/stdout.txt 2>&1 \
+	  || { echo "FAILED: fog of war"; grep -E "FAILED|fog:" build/test/fog/stdout.txt | tail -8; exit 1; }; echo "ok   fog of war (the same game with and without it; nothing leaks; the screens)"
+	@mkdir -p build/test/artcards && TI4_UITEST_ONLY=artcards ./build/host/ti4 --uitest build/test/artcards > build/test/artcards/stdout.txt 2>&1 \
+	  || { echo "FAILED: Mobius's cards"; tail -3 build/test/artcards/stdout.txt; exit 1; }; echo "ok   Mobius's cards (every objective and relic has its picture; every text fits)"
 	@TI4_SIMWAYPOINTS=1 ./build/host/ti4 --simulate 8 6 77 2>/dev/null | grep -E "waypoints|simulated"
 	@./build/host/ti4 --simulate 30 0 1 2>/dev/null | tail -1
 	@python3 tools/ppm2png.py build/test
@@ -193,6 +204,12 @@ art:
 monuments:
 	python3 tools/gen_monument_anim.py docs/owner/monuments/art_src build/monanim
 	python3 tools/pack_monuments.py build/monanim assets/monuments
+
+# (0.89.93) Mobius's cards: his public objective and relic cards -> 64-frame pixel loops (+ his two objective backs) -> assets/cards
+cards:
+	CARD_GIF=0 python3 tools/gen_card_anim.py docs/owner/mobius/art_src build/cardanim
+	python3 tools/gen_card_anim.py --backs docs/owner/mobius/art_src build/cardanim
+	python3 tools/gen_card_anim.py --pack build/cardanim assets/cards
 
 # the faction codec portraits (0.57.0): every animated portrait -> one atlas + the key list
 portraits:
@@ -219,6 +236,16 @@ retro: build/host/ti4
 voidfall: build/host/ti4
 	./build/host/ti4 --dumpdata > build/retro_data.json
 	python3 tools/gen_voidfall.py build/retro_data.json assets
+
+# (0.88.0) the Cosmic Hatred tileset -> assets/hatred-pc.dat / -miyoo.dat (same engine and format as Voidfall)
+hatred: build/host/ti4
+	./build/host/ti4 --dumpdata > build/retro_data.json
+	python3 tools/gen_hatred.py build/retro_data.json assets
+
+# (0.88.0) the Artificial tileset (the galaxy as a machine maps it) -> assets/artificial-pc.dat / -miyoo.dat
+artificial: build/host/ti4
+	./build/host/ti4 --dumpdata > build/retro_data.json
+	python3 tools/gen_artificial.py build/retro_data.json assets
 
 toolchain:
 	sh tools/get-toolchain.sh

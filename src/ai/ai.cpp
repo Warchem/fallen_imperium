@@ -1175,6 +1175,29 @@ Plan buildPlan(const Game& g, int p, int sys, bool forActivation) {
         };
         for (const Group& c : carriers) {
             if (gfWanted <= 0) break;
+            // (0.89.2) A Strangled Whisper (the Sickening Lurch's flagship): "This ship can transport any number of infantry and fighters
+            // and they do not count against this ship's capacity." - the planner gave it room for 1; now it takes every infantry
+            // wanted from its system (mechs still go with the others' capacity)
+            if (tfOn(g) && c.type == int(UnitType::Flagship) && tfKingIs(g, p, "blacktf") && aiTune("tfwhisper", 1.f) > 0.f && c.from < 256) {
+                int inf = 0;
+                for (size_t i = 0; i < gfs.size(); ++i)
+                    if (gfs[i].from == c.from && gfs[i].type == int(UnitType::Infantry)) inf += gfLeft[i];
+                if (inf <= 0) continue;
+                if (alreadyMoving(c) == 0) {
+                    if (fleetRoom() <= 0) continue;
+                    addShips(c, 1);
+                }
+                for (size_t i = 0; i < gfs.size() && gfWanted > 0; ++i) {
+                    const Group& gf = gfs[i];
+                    if (gf.from != c.from || gf.type != int(UnitType::Infantry) || gfLeft[i] <= 0) continue;
+                    const int k = std::min(gfWanted, gfLeft[i]);
+                    move.insert(move.end(), {gf.from, gf.loc, gf.type, k});
+                    arriving.add(UnitType::Infantry, k);
+                    gfWanted -= k;
+                    gfLeft[i] -= k;
+                }
+                continue;
+            }
             // ground forces available at that origin
             int avail = 0;
             for (size_t i = 0; i < gfs.size(); ++i)
@@ -2499,6 +2522,7 @@ float warfareValue(const Game& g, int p, const Goals& G) {
 // factory besides the flagship
 float constructionAdjust(const Game& g, int p) {
     if (controlledPlanets(g, p).empty()) return -4.5f;
+    if (aiUydaiNeedsDock(g, p)) return 7.f;  // (0.88.0) the Uydai start without a space dock: nothing is produced until one stands
     if ((g.modules & kModDiscordant) && isFaction(g, p, "ghoti") && unitsOnBoard(g, p, UnitType::SpaceDock) == 0) return 2.f;
     // (0.82.0) Monuments+'s card: its third line raises the monument for free while it is in the reinforcements
     if (g.modules & kModMonuments) return aiMonumentCardBonus(g, p);
@@ -2593,6 +2617,7 @@ float cardValue(const Game& g, int p, int card) {
 }
 float cardValuePlain(const Game& g, int p, int card) {
     if (card < 0 || card >= kStrategyCards) return 0.f;
+    if (tfOn(g)) return aiTfStrategyValue(g, p, card) + g.cardTradeGoods[card] * 1.4f;  // (0.89.0) Twilight's Fall's cards
     if (aiLevelScale(g) >= 0.99f && aiTune("cards", 1.f) > 0.f) return cardValueGoals(g, p, card);
     const Player& pl = g.players[p];
     float v = 0;
@@ -2635,6 +2660,7 @@ bool cardGoodNow(const Game& g, int p, int card, float bestTactical) {
             // structure on a new planet outside home is worth more (and counts for
             // objectives) than one at home on the first turn.
             if (pl.tactic == 0 || bestTactical < 2.f) return true;
+            if (aiUydaiNeedsDock(g, p)) return true;  // (0.88.0) their first space dock: at once
             // (balance pass 0.66.0 - knob rhkeep) the Roh'Dhna wait until 6 resources are ready: the dock becomes a war sun
             if (aiTune("rhkeep", 0.f) > 0.f && aiRohdhnaFactory(g, p, false)) return aiRohdhnaFactory(g, p, true);
             const int home = pl.homeSystem;
@@ -3074,7 +3100,22 @@ Answer aiBombard(const Game& g, const Decision& d) {
         }
     }
     if (best < 0) return a;
+    // (0.89.1) The Dragon, Freed: its bombardment also falls on every planet in and next to this system, ours too - the war sun
+    // stays out of it when our own ground forces there outnumber the others'
+    bool dragonOff = false;
+    if (tfOn(g) && tfHasUp(g, p, tfu::DragonFreed)) {
+        int mine = 0, theirs = 0;
+        auto count = [&](int s2) {
+            for (int16_t x : g.systems[size_t(s2)].planets)
+                if (x != best)
+                    for (int q = 0; q < g.numPlayers; ++q) (q == p ? mine : theirs) += groundForcesOn(g, q, x);
+        };
+        count(d.system);
+        for (int16_t s2 : g.systems[size_t(d.system)].adj) count(s2);
+        dragonOff = mine > 0 && mine + mine / 2 >= theirs;
+    }
     for (int t = 0; t < kUnitTypes; ++t) {
+        if (dragonOff && t == int(UnitType::WarSun)) continue;
         int n = bombardAvailable(g, p, d.system, UnitType(t));  // Annihilator: mechs on planets too
         if (((d.hitMask >> t) & 1) && n) a.data.insert(a.data.end(), {best, t, n});
     }
@@ -3325,6 +3366,7 @@ Answer aiProduceCore(const Game& g, const Decision& d) {
     if (!free) budget = std::max(0, budget - r.resources - r.tradeGoods);
     if (aiLevelScale(g) > 0.f && !free) budget = std::min(budget, aiFreeSpend(g, p, false));
     if (d.costCap > 0) budget = std::min(budget, d.costCap);  // Maximus (Dih-Mohn flagship)
+    if (!free && d.planet < 0 && d.tag == Tag::Production) budget += cathedralInfantry(g, p, sys);  // (0.89.88) The Flesh Cathedral
     if (d.planet >= 0) {  // Integrated Economy: cost capped by the planet's resources, ground forces go there
         budget = std::min(budget, planetResources(g, d.planet));
         plan[kUnitTypes] = d.planet;
@@ -3366,6 +3408,21 @@ Answer aiProduceCore(const Game& g, const Decision& d) {
             const int extraF = std::max(0, hf.count(UnitType::Fighter) + next[int(UnitType::Fighter)] - slots) -
                                std::max(0, hf.count(UnitType::Fighter) - slots);
             if (next[int(UnitType::Infantry)] + next[int(UnitType::Mech)] + extraF > room) return false;
+        }
+        // (the Blue Reverie debug pass, checkpoint 2 - switch fbox) the Atokera with Thunder's Edge: the revised Warfare's secondary
+        // built 2 fighters at home on top of their 5, the carrier was boxed in (the fighters left behind need its room) and they
+        // passed round 1 with 3 tactic tokens - 17 of 90 games without a planet in round 1, 9 wins of 90. In round 1 the
+        // fighters at home stay within what the docks and the ships other than carriers can hold, so the carriers stay free
+        // (rounds 1-3 at first: every faction's games ran ~0.2 rounds longer in 180 mixed games - kept to round 1)
+        if (t == UnitType::Fighter && !besideHome && sys >= 0 && sys == g.players[size_t(p)].homeSystem && g.round <= int(aiTune("fboxr", 1.f)) &&
+            !((g.modules & kModDiscordant) && isFaction(g, p, "mirveda")) && aiTune("fbox", 1.f) > 0.f) {
+            const Force& hf = g.systems[size_t(sys)].space[size_t(p)];
+            int hold = dockFighterSlots(g, p, sys);
+            for (int u : kShipIdx)
+                if (u != int(UnitType::Fighter) && u != int(UnitType::Carrier))
+                    hold += (hf.n[size_t(u)] + next[size_t(u)]) * unitDef(g, p, UnitType(u)).capacity;
+            if (hf.count(UnitType::Carrier) + next[int(UnitType::Carrier)] > 0 && hf.count(UnitType::Fighter) + next[int(UnitType::Fighter)] > hold)
+                return false;
         }
         if (costOf(next) > budget) return false;
         if (g.fixes >= 14 && sys >= 0) {  // (0.45.0: the rules let a production go over the fleet pool - the bots don't)
@@ -3420,6 +3477,26 @@ Answer aiProduceCore(const Game& g, const Decision& d) {
             for (int k = 0; k < std::max(1, best.missing()) && k < 2; ++k) tryAdd(UnitType::Dreadnought, 1);
         }
         if (G.mech > 0) tryAdd(UnitType::Mech, 2);
+        // (0.89.2) Twilight's Fall - the kings' own units (owner 2026-11-27: "go ahead with the order you suggested"): before, the bots
+        // built mechs only for objectives (0-0.6 a game), though every king's mech has an ability; and the flagships that pay every
+        // round (Airo Shir Rex: an edict, Scintillia: each splice, Nightbloom: production on the move, A Strangled Whisper: the
+        // invasions) came late or not at all. Mechs from round 2, up to a few on the board; those flagships from their round.
+        if (tfOn(g) && aiTune("tfking", 1.f) > 0.f) {
+            const int king = tfKingOf(g, p);
+            static const struct {
+                const char* key;
+                int mechs, flagRound;
+            } kKingBuild[] = {{"redtf", 1, 0},    {"orangetf", 2, 2}, {"yellowtf", 3, 2}, {"greentf", 2, 3},
+                              {"bluetf", 2, 0},   {"purpletf", 2, 0}, {"pinktf", 2, 0},   {"blacktf", 2, 3}};
+            for (const auto& kb : kKingBuild) {
+                if (king < 0 || std::strcmp(kb.key, kTfKings[king].key)) continue;
+                if (kb.flagRound > 0 && g.round >= kb.flagRound && aiTune("tfflag", 1.f) > 0.f &&
+                    unitsOnBoard(g, p, UnitType::Flagship) == 0)
+                    tryAdd(UnitType::Flagship, 1);
+                const int want = int(float(kb.mechs) * aiTune("tfmech", 1.f) + 0.5f) - unitsOnBoard(g, p, UnitType::Mech);
+                if (g.round >= 2 && want > 0 && mechAbilities(g) && !tryAdd(UnitType::Mech, std::min(2, want))) tryAdd(UnitType::Mech, 1);
+            }
+        }
         // (Sardakk review, owner 2026-11-11 - test D) a mech or two for the invasions once Valkyrie Particle Weave or G'hom
         // Sek'kus is in (they sustain and strike back)
         if (isFaction(g, p, "sardakk") && mechAbilities(g) && aiTune("sardmech", 0.f) > 0.f &&
@@ -3666,6 +3743,9 @@ Answer aiPick(const Game& g, const Decision& d, Rng& rng) {
                 }
             if (hasOption(d, 641) && forgeOk && (g.players[p].commodities >= commodityValue(g, p) || (g.round >= 3 && !aiWantsToNegotiate(g, p))))
                 return pickOne(641);
+            // (0.89.0) the Hyper Genome: a free action card (and maybe a trade good)
+            if (hasOption(d, 7100) && aiTfComponentValue(g, p, 7100) >= 0.5f) return pickOne(7100);
+            if (hasOption(d, 7101)) return pickOne(7101);  // (0.89.1) Veiled Heart: the computer players reveal what they gained
             // free faction options first (Hacan agent): they don't use the turn
             for (const Option& o : d.options)
                 if (o.id >= 700 && o.id < 1000 && aiFactionComponentValue(g, p, o.id) >= 0.5f) return pickOne(o.id);
@@ -3674,8 +3754,8 @@ Answer aiPick(const Game& g, const Decision& d, Rng& rng) {
                 int bk = -1;
                 float bv = 0.5f;
                 for (const Option& o : d.options)
-                    if (o.id >= 660 && o.id < 680) {  // (0.85.0: the Pharad'n's 670-671)
-                        const float v = o.id < 670 ? aiBrFreeValue(g, p, o.id) : aiPharFreeValue(g, p, o.id);
+                    if (o.enabled && o.id >= 660 && o.id < 690) {  // (0.85.0: the Pharad'n's 670-671; 0.88.0: the Uydai's 680-682)
+                        const float v = o.id < 670 ? aiBrFreeValue(g, p, o.id) : o.id < 680 ? aiPharFreeValue(g, p, o.id) : aiUydaiFreeValue(g, p, o.id);
                         if (v >= bv) bv = v, bk = o.id;
                     }
                 if (bk >= 0) return pickOne(bk);
@@ -3936,6 +4016,7 @@ Answer aiPick(const Game& g, const Decision& d, Rng& rng) {
                         if (g.systems[sx].hasToken(p) || (g.systems[sx].home != p && !hasShips(g, p, sx))) spot = true;
                     }
                     yes = spot && pl.strategy >= 2;
+                    if (aiUydaiNeedsDock(g, p) && (pl.strategy >= 1 || free)) yes = true;  // (0.88.0) the Uydai's first dock
                     break;
                 }
                 case 4: {  // replenish commodities: worth it when a neighbour can trade for them
@@ -3962,7 +4043,10 @@ Answer aiPick(const Game& g, const Decision& d, Rng& rng) {
                 const Goals& G = aiGoals(g, p);
                 const bool spare = pl.strategy >= 1 && pl.tactic + pl.strategy - 1 >= G.keepTokens;
                 switch (card) {
-                    case 3: yes = constructionSpot && (yes || (spare && G.structure + G.structOutside + G.pds + G.dock >= kVP * 0.5f)); break;
+                    case 3:
+                        yes = constructionSpot && (yes || (spare && G.structure + G.structOutside + G.pds + G.dock >= kVP * 0.5f));
+                        if (aiUydaiNeedsDock(g, p) && pl.strategy >= 1) yes = true;  // (0.88.0) the Uydai's first dock, even at home
+                        break;
                     case 6: {  // research when a technology our objectives want is in reach
                         float want = G.upgrade + G.factionTech;
                         for (float c : G.color) want = std::max(want, c);
@@ -4191,6 +4275,7 @@ Answer aiPick(const Game& g, const Decision& d, Rng& rng) {
                     bool dock = o.id % 2;
                     bool home = g.systems[g.planets[planet].system].home == p;
                     v = dock ? (home ? 1.f : 3.f + planetResources(g, planet)) : 1.f + planetValue(g, p, planet) * 0.2f;
+                    if (dock && aiUydaiNeedsDock(g, p)) v += 8.f + (home ? 1.f : 0.f);  // (0.88.0) the Uydai's first dock (home: safest)
                     // (0.61.1, fixes 32 - LRR 23.4a) none left: one comes off the board - what it does where it stands is lost
                     if (const UnitType bt = dock ? UnitType::SpaceDock : UnitType::PDS; unitsAvailable(g, p, bt) <= 0 && reclaimAllowed(g, p, bt)) {
                         float loss = 1e9f;

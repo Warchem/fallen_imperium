@@ -11,6 +11,7 @@
 #include "gfx/canvas.h"
 #include "gfx/font.h"
 #include "ui/cards.h"
+#include "ui/art_card.h"
 #include "ui/dice.h"
 #include "ui/icons.h"
 #include "ui/pcolors.h"
@@ -52,6 +53,7 @@ std::vector<Item> of(const Game& g, int p, int viewer) {
         Item it;
         it.kind = Kind::Note;
         it.name = noteNameOf(g, n);
+        it.note = n;
         const int owner = noteOwner(n);
         it.faction = owner >= 0 && owner < g.numPlayers ? g.players[size_t(owner)].faction : -1;
         it.col = colourOf(g, owner);
@@ -64,6 +66,7 @@ std::vector<Item> of(const Game& g, int p, int viewer) {
     for (int16_t r : pl.relics) {
         Item it;
         it.kind = Kind::Relic;
+        it.value = r;  // (0.89.93: the relic, for its card picture)
         it.name = kRelics[r].name;
         it.col = rgb(230, 190, 90);
         it.dim = pl.relicExhausted(r);
@@ -239,6 +242,22 @@ void drawCard(Canvas& c, const Item& it, int x, int y, int w, int h, int alpha, 
         const Rect cr{x, y, w, h};
         if (it.value >= 0) cards::objective(c, it.value, cr, a);
         else cards::objectiveBack(c, it.col == rgb(240, 160, 70) ? 1 : 2, cr, a);
+        return;
+    }
+    if (it.kind == Kind::Relic && artcard::has(artcard::Kind::Relic, it.value)) {  // (0.89.93) Mobius's card
+        if (w >= 100 && h >= 120) {  // large (the play-area window): the whole card with its title (the text is beside it)
+            const Rect cr = artcard::fit(artcard::Kind::Relic, Rect{x, y, w, h});
+            artcard::draw(c, artcard::Kind::Relic, it.value, cr, now, alpha, artcard::textFits(c, artcard::Kind::Relic, it.value, cr.w) ? 2 : 1, it.dim);
+            return;
+        }
+        artcard::picture(c, artcard::Kind::Relic, it.value, Rect{x, y, w, h}, now, alpha, it.dim);  // small: its picture
+        c.frameRoundRect(x, y, w, h, std::min(r, 3), it.col, w >= 24 ? 2 : 1, a);
+        if (h >= 34) {
+            std::string t = it.name.substr(0, it.name.find(' '));
+            if (t == "The" && it.name.size() > 4) t = it.name.substr(4, it.name.find(' ', 4) == std::string::npos ? std::string::npos : it.name.find(' ', 4) - 4);
+            c.fillRect(x + 1, y + h - 13, w - 2, 12, rgb(0, 0, 0), a * 150 / 255);
+            drawTextAligned(c, FONT_XS, x, y + h - 12, w, Align::Center, fitText(FONT_XS, t, w - 2), theme::text, a);
+        }
         return;
     }
     c.fillRoundRect(x, y, w, h, r, rgb(16, 18, 30), a * 235 / 255);
@@ -490,5 +509,6 @@ private:
 }  // namespace
 
 std::unique_ptr<InfoScreen> makePlayAreaScreen(const Game& g, int viewer, int player) {
+    if (!factionsChosen(g)) return makeNotYetScreen(g);  // (0.89.93)
     return std::unique_ptr<InfoScreen>(new PlayAreaScreen(g, viewer, player));
 }

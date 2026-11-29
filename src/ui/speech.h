@@ -65,5 +65,8 @@ Speech layoutFit(int speaker, const std::string& text, int width, int maxH, uint
 void draw(Canvas& c, const Speech& s, int x, int y, int shown, uint32_t now, int alpha = 255);
 // Characters typed out after `ms` (about 55 a second).
 int typed(const Speech& s, uint32_t ms);
+// (0.89.92, owner: "when the first factions text is finished ... delay slightly longer before ... the response") the wait after a
+// line's last letter before the other speaker answers: 0.9 s + 18 ms a letter (time to read it), at most 3.6 s
+uint32_t replyPause(int chars);
 
 }  // namespace speech

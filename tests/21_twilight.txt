@@ -1,0 +1,44 @@
+# (0.89.1) Twilight's Fall from the Campaigns screen (owner: "separate from the main game"): Campaigns -> Twilight's Fall -> A sets
+# up a game; the starting draft's questions show each faction with its home system's tile (owner's T2).
+wait 5
+press UP
+wait 2
+press UP
+wait 3
+press A
+wait 5
+press DOWN
+wait 2
+press DOWN
+wait 2
+press DOWN
+wait 20
+shot tf_campaign
+press A
+wait 5
+shot tf_newgame
+press START
+wait 20
+shot tf_draft_keep
+press A
+wait 30
+shot tf_draft_2
+press A
+wait 30
+shot tf_draft_3
+press A
+wait 40
+shot tf_priority
+press A
+wait 900
+shot tf_step5
+press A
+wait 900
+shot tf_step6
+press A
+wait 900
+shot tf_step7
+press A
+wait 900
+shot tf_step8
+quit

@@ -1,7 +1,398 @@
 FALLEN IMPERIUM - Miyoo Mini Plus homebrew
 (an unofficial fan project of Twilight Imperium)
 Not affiliated with or endorsed by Asmodee or Fantasy Flight Games.
-Version 0.86.0 - Pre-Beta
+Version 0.89.96 - Pre-Beta
+
+NEW IN 0.89.96 - Your tester's Twilight's Fall reports
+  - Twilight's Fall has no Thunder's Edge expedition: with Thunder's
+    Edge ticked, the game still offered to join the expedition at the
+    end of a turn. New games no longer do (a game already started keeps
+    what it did, so its save loads the same).
+  - Captain's Genome / Captain Mendosa: activating a system no ship could
+    reach, then speeding one ship up with the genome, skipped the
+    movement ("no ships can reach") and the turn ended. The game now
+    counts the faster ship, so you get to move it. The warning before
+    such an activation also says when your own genome could still get a
+    ship there.
+  - Lakoe's Roots (the green king's mech): "When this unit is produced,
+    place it on any planet you control" now also works for a mech
+    produced by an exploration card (Freelancers) or Integrated Economy;
+    the same goes for The Sharpened Edge and a flagship produced that way.
+  - Starting draft: every faction card now shows its home's resource and
+    influence total (it was left out when the card was short of room).
+
+NEW IN 0.89.95 - Cleaner card text
+  - The words on the drawn cards (Twilight's Fall abilities, genomes,
+    unit upgrades, paradigms, edicts and the base game's cards) were
+    smudged: a card is drawn once and kept, and when that first happened
+    on a screen that puts a dark outline round its text (the side panel,
+    where the splice cards show), every letter of the card got the
+    outline too. Cards are now always drawn without it, so the text is
+    as clean as the titles.
+  - On the Miyoo, a card shown at a size other than its own lost rows
+    of its letters' pixels; it is now drawn at its own size and then
+    shrunk smoothly.
+
+NEW IN 0.89.94 - Your Twilight's Fall reports
+  - Fixed a crash in Twilight's Fall's starting draft: before the kings
+    are drafted nobody has a faction yet, and opening Negotiations and
+    choosing a player, or the Faction overview, crashed the game. Until
+    every player has a faction, those screens (and the faction sheet,
+    units, technology, planets and play areas) now say "Not yet", and the
+    Players screen says "no faction yet".
+  - The tester's three Twilight's Fall improvements (the drafts you
+    approved):
+    * the starting draft's faction cards show each home planet with its
+      resources and influence (and its technology specialty), and the
+      home's total when it has more than one planet;
+    * when drafting the kings, the king under the cursor opens up: its
+      commodities, and its flagship's and mech's numbers and abilities;
+    * when splicing, the card sits beside the question instead of under
+      it (on a 4:3 screen the question gets a little narrower).
+
+NEW IN 0.89.93 - Mobius's cards
+  - Mobius's card art is in the game, as animated pixel cards made the way
+    the Monuments+ pictures were: all 40 public objectives and all 30
+    relics, his frames and pictures, with the words in English.
+    A public objective, when it is first revealed, turns over from his
+    stage I / II back to his card (the Objectives screen keeps its
+    designs). A relic shows his card when it is gained or used, and in
+    every play area: Your cards > Relics (the picture beside each relic;
+    A opens the whole card), the play-area cells on the map and their
+    window, and the faction table on PC.
+  - Credits: rearranged under headings in two columns, with a new
+    "Card Art Design" section for Mobiusuchronic and Cacotopos.
+
+NEW IN 0.89.92 - Your notes
+  - When two factions talk (a betrayal, or the words before a fight), the
+    second one now waits until you have had time to read the first: about
+    a second after a short line, up to three and a half seconds after a
+    long one (it was half a second to a second).
+  - Career: choosing a league with the D-pad follows the screen. Up and
+    Down go through the list from top to bottom as it is drawn (before,
+    they went in the game's own order, which jumps between the groups on
+    screen - most noticeable on the Miyoo, with no mouse). On the map,
+    each press goes to the nearest league in that direction.
+
+NEW IN 0.89.91 - Your notes and a tester's report
+  - Twilight's Fall has its own saved game. Casual games, leagues and
+    Twilight's Fall now each keep their own: the title screen's Continue
+    is your casual game, each league continues from Career, and
+    Twilight's Fall from Campaigns (A continues it, X starts a new one -
+    the setup screen says that starting replaces the saved one). A
+    Twilight's Fall game saved by an older version moves to its own slot
+    by itself. Save and quit says where each kind of game continues.
+  - Minor Factions (galactic event): Blue Reverie home systems could turn
+    up as minor factions in any game. Now only factions from the game's
+    modules come - Blue Reverie ones only when you have unlocked them, as
+    Mercenaries for Hire already did. Games saved before keep their board.
+
+NEW IN 0.89.90 - A tester's report
+  - Titans of Ul: once your sleeper tokens sat in two or more systems,
+    the Terragenesis question opened on the map with only the moves lit
+    up, so it looked as if you had to move a sleeper token. It is a list
+    again: "Place a new sleeper token" (with how many are left) comes
+    first and is already chosen, then moving one, then no sleeper. As the
+    card says, you may place or move one; moving is your choice.
+
+NEW IN 0.89.89 - Your 0.89.88 answers
+  - Winning a league that unlocks a Blue Reverie faction now shows its
+    unlock banner: the faction's portrait drawn large in Retrowave pixels
+    with its emblem, next to the league's emblem and colour banners.
+  - Twilight's Fall follows the cards' own words (new games; older saves
+    keep what they did): the Valiant Genome works after ANY player's unit
+    is destroyed in combat, and the player who loses a unit picks which;
+    the Experimental Genome works when ANY player spends resources, and
+    that player picks how many of their infantry go; Poison of the Nefishh
+    may claim Bio-Synthetic Synergy itself; The Sharpened Edge also comes
+    when you produce your flagship. The red king's DEPLOY units come only
+    from your reinforcements (Living Rules 30.2).
+  - Fog of war: other players' structures (space docks, PDS, monuments)
+    out of sight are hidden and remembered as ghosts like their ships.
+
+NEW IN 0.89.88 - Fog of war; Twilight's Fall with Monuments+; a debug pass
+  - Fog of war (New Game > Game options > Fog of war): a homebrew galactic
+    event and a handicap for you alone - the computer players still see
+    everything. You see the systems with your units or planets and every
+    system next to your ships or PDS. Elsewhere the other players' units
+    and command tokens hide under a drifting mist; the tiles and who
+    controls each planet stay known. The last units you saw in a system
+    stay there as faded ghosts, with the round you saw them ("seen R3").
+    What happens out of your sight - activations, moves, landings,
+    production, combats - isn't shown, and isn't in the feed or the log.
+    Any game, any modules; saved games keep it (after loading, the ghosts
+    start afresh). Hot-seat: each person has their own fog.
+  - Twilight's Fall with Monuments+ ticked on the Modules screen: the
+    eight kings' monuments (The Serrated Throne, The Starlit Redoubt, Aura
+    Vault, The Crown of Thorns, Caracas, Halo Cortex, Avatar of Mirrors,
+    The Flesh Cathedral), the Dematerialize and Materialize action cards,
+    and Monuments+'s Civitas card. The computer players use them all.
+  - Twilight's Fall debug pass: every ability, genome, paradigm, action
+    card and edict checked against its card. Fixed: Splitting Genome,
+    Awakening, Amalgamation, Terraform (monuments count), Event Horizon
+    (capacity), Production Biomes, the Helix / Evolve / Scarab decks,
+    Rise / Arise and the DMZ, Bone Picked Clean, and the Ravenous and
+    Mirror Genomes (they were never offered). The feed and the questions
+    use the Twilight's Fall names (no more base-game leader names).
+  - Twilight's Fall games saved with 0.89.x continue as they were (the
+    fixes apply to new games); every other saved game is unchanged.
+
+NEW IN 0.89.2 - Twilight's Fall: the kings' table and smarter kings
+  - Windows / Steam Deck: the faction sheet's table view now shows a
+    Twilight's Fall game as it is played - your abilities and unit
+    upgrades sorted by colour, your genomes and paradigms (ready or
+    exhausted), and your king: its commodities, flagship and mech with
+    their abilities. A on any card shows it large. With the Veiled Heart
+    variant, another player's face-down cards show only as a count (not
+    even their colour).
+  - The starting draft shows each faction's starting units with its home
+    tile.
+  - "The Dragon, Fred" is now "The Dragon, Freed" (a misspelling in the
+    source data).
+  - The computer players play their kings better: they build their
+    king's mechs and flagship, A Strangled Whisper carries all the
+    infantry it can into invasions, the Scarlet Knife gets used, and the
+    pink, yellow and black kings value their own strengths when they
+    splice. In test games the eight kings now win much more evenly.
+  - Every saved game continues as before.
+
+NEW IN 0.89.1 - Twilight's Fall, second build
+  - Twilight's Fall now lives on the title screen's Campaigns list
+    (Campaigns > Twilight's Fall > A), apart from the main game; it is no
+    longer on the Modules list.
+  - The Veiled Heart variant (Game options > Twilight's Fall): spliced
+    cards are gained face down and secret, with no effect until you reveal
+    them - on your turn ("Reveal face-down cards" in the action list; it
+    doesn't use your action), or as a combat or the strategy phase starts.
+  - A card you splice (or reveal) is shown large until you press A.
+  - Shatter can cancel every genome now.
+  - The last unit abilities: Morphwing fighters join invasions, The
+    Dragon, Freed bombards every planet around it, the Prototype War Sun
+    takes away Planetary Shields and crosses supernovas, Ambassadors may
+    coexist, Enigma ignores anomalies, Nightbloom produces along its way,
+    Tizona / Colada / The Faces of Janovet / Bone Picked Clean.
+  - The computer players pick their kings with a taste of their own, so
+    every king gets played.
+  - Twilight's Fall games saved with 0.89.0 may not continue (the mode is
+    still being built). Every other saved game is unchanged.
+
+NEW IN 0.89.0 - Twilight's Fall, first playable version
+  - Play one of the eight Mahact kings: a starting draft of faction cards
+    (your seat, home system and starting units), Determine King, then the
+    inaugural splice. Abilities, unit upgrades, genomes and paradigms are
+    spliced during the game with the eight Twilight's Fall strategy cards;
+    edicts replace agendas; 50 new action cards. MENU > Faction sheet
+    shows the kings' sheet with every card you own.
+
+NEW IN 0.88.6 - the cards, redrawn
+  - Action cards, exploration cards, relics, agendas and objectives (secret
+    and public) are shown in a new style when they come up: each deck has
+    its own back - its colour, a pattern and its symbol glowing - and a
+    card drawn, revealed or played from a hand comes in back first, its
+    symbol flares, then it turns over to show its text. The face keeps the
+    card's own words, with a plate under the title (law or directive, the
+    phase, the deck) and the victory points along the bottom. A relic used
+    or a public objective scored shows its face straight away.
+  - A card with a long text (some agendas) is drawn taller rather than in
+    tiny letters.
+  - Fixed: a secret objective you drew (from Imperial, Derelict Vessel, the
+    Obsidian...) went into your hand without being shown. It now opens
+    large until you press A, like a new action card.
+
+NEW IN 0.88.5 - the Faction overview: look closer at any card
+  - A (or a click) on any card in an opened area now shows it large with
+    all its text: technology cards (the card itself beside its full
+    text), units, leaders, faction abilities and promissory notes,
+    planets, objectives. Left / Right step to the previous / next card
+    without closing it; A, B or a click closes it. Long texts like A.I.
+    Development Algorithm or Dark Energy Tap no longer get cut short.
+  - The strip under the cards uses a smaller letter before it cuts a long
+    text short.
+  - Fixed: a click on the breakthrough or the faction pieces opened them
+    only while the mouse button was held - they now stay open until you
+    close them.
+
+NEW IN 0.88.4 - the Options screen, tidied
+  - Options (on the title screen) is no longer one long list: it opens
+    in the same kind of window as New Game's Game options, in tabs -
+    Sound (music and sound volume, map sounds, the music player),
+    Picture (picture, full screen, ground combat), Controls (keyboard &
+    mouse or a controller, edge scrolling, key bindings), Game (bots
+    learn your habits, unlock everything) and Help (your profile folder,
+    make a bug report, device tests). L1 / R1 or a click changes the
+    tab; the chosen setting is explained underneath. Every setting is
+    saved as you change it.
+  - Modules: the descriptions sit inside their rows again.
+
+NEW IN 0.88.3 - a fix for the Faction overview
+  - With a mouse, cards opened by themselves when the pointer passed over
+    them (the faction pieces, the breakthrough, the Play area cards), the
+    area tabs switched just by pointing at them, and so did the player
+    emblems at the top. Now pointing only chooses a card; a click (or A)
+    opens it, and the tabs and emblems wait for a click.
+
+NEW IN 0.88.2 - the Faction overview (Windows and Steam Deck), who can vote, Game options
+  - THE FACTION OVERVIEW takes the place of the faction sheet on Windows
+    and the Steam Deck: a player's whole table seen at an angle - the
+    Technology and Planets tabs at the back, Leaders on the left, Units in
+    the middle, Faction abilities and the Command sheet (command tokens,
+    trade goods, commodities) on the right, the Play area in front. Move
+    with the D-pad or the mouse and the area under it lifts off the table;
+    A (or a click) opens it flat and readable, Y goes on to the next area,
+    B goes back to the table. L1 / R1, or the emblems at the top, show
+    another player's table - their technology, leaders, units and play
+    area (what is hidden in the board game stays hidden: their secret
+    objectives are face down).
+  - Open it with the "Faction overview" button in the top banner, from the
+    menu, or with A on the info tiles beside a home system. The Units,
+    Technology and Planets buttons open those areas of it, so the menu no
+    longer lists them separately. On your own table, X in Technology or
+    Planets opens the full technology list and the planet cards.
+  - With Thunder's Edge the breakthrough sits with the technology cards.
+  - The Play area: an Alliance you hold shows the commander it lends you,
+    with that commander's ability (Yin Ascendant's alliances too), next to
+    the other cards in play and your scored objectives.
+  - (The Miyoo keeps the old faction sheet.)
+  - WHO CAN VOTE: before a vote, the negotiation web marks in red the
+    players who can't vote on this agenda, and the panel says why
+    (Galactic Threat, Political Secret, a rider they played, Assassinate
+    Representative, Public Execution, a spent Stellar Atomics token).
+  - GAME OPTIONS (New Game) are laid out again in two groups: Computer
+    players (Mecatol Rex, Round 1 trade, AI speed) and Rules and cards.
+    Codex updates moved here from Modules (still on unless you switch them
+    off; always on with Thunder's Edge), and the Galactic events list opens
+    from here too (it needs Thunder's Edge). Modules now lists only the
+    expansions and add-ons.
+
+NEW IN 0.88.1 - Cosmic Hatred drawn again from nothing
+  - COSMIC HATRED is now its own tileset, with nothing of Voidfall left in
+    it (no triangle sheen, no printed tile edges, no painted planets). It
+    is an ENGRAVING, like the ink plates that illustrated the old pulp
+    horror stories: everything scratched in bone-white out of black, shaded
+    with engraved lines, and blood red the only colour - Thunder's Edge is
+    the one green thing in the galaxy.
+  - The tiles: a scratched double rule round each one; open space as eight
+    engravings of the hostile dark (a far galaxy whose core is an eye, a
+    dead moon whose craters make a skull, briars growing in, the sky
+    cracked like porcelain with blood seeping through, rays of darkness,
+    currents, a forgotten star chart); nebulae of TV static (look closely
+    at one of them); the gravity rift a spiral drawing everything in; the
+    supernova a black sun with an engraved corona; asteroid fields an
+    ossuary of bones and teeth; Mecatol Rex a star fort - bastions,
+    ravelins, a moat, fires on the walls and searchlights sweeping; The
+    Dark terraces winding down into black; the Creuss gate a rip full of
+    static; Acheron a maw of teeth; the Wormhole Nexus a ritual circle; the
+    entropic scar a stitched wound; the Fracture the inside of a dead god -
+    ribs vaulting overhead, veins that pulse, wounds onto light.
+  - The planets are engraved as the light falls on them (lines along their
+    parallels, crossed in the deep shadow), each grim and its own -
+    drowned, withered, bruised, bone deserts with ribs in the sand, dried
+    blood, dead ice, embers - and some have an eye, some are stitched shut,
+    some cracked open. A crown of thorns turns round each. Wormholes are
+    eyes in their colours. Instead of twinkling stars, now and then an eye
+    opens in the dark, looks about, and closes.
+  - Battles: black briars creep in from the edges, an engraving's contrast
+    and grain. The New Game screen is now live and sharp: the station from
+    the title, turning - all well, except for the moments when it isn't.
+
+NEW IN 0.88.0 - the Uydai Conclave (Blue Reverie 5, the last), Cosmic Hatred, Artificial
+  - Blue Reverie's fifth faction, a secret unlockable like the others: the
+    Uydai Conclave, desert seers who walk a path they have already
+    foreseen. Finish its new Career league, Starlit Pilgrimage (after the
+    Gold League: six seats, Thunder's Edge, Uncharted Space and Monuments+),
+    to play them - the bots can then play them too. They start with no
+    space dock (Construction builds their first). Everything on their
+    cards, in the cards' exact wording:
+  - Prescience: at the end of each turn they place a plan face down - a
+    tactical action, a component action, a strategic action or a pass. At
+    the start of their next turn it is revealed: follow it (that is the
+    turn's action) to gain a path token, or refuse it and lose one. The
+    faction sheet shows the tokens and the plan (face down to everyone
+    else).
+  - The Starlit Path: 5 path tokens resolve any strategy card's secondary,
+    8 do it without a command token. Narrow Way: 1 path token moves 2 of
+    their infantry onto a planet they control - on their turn, or when one
+    of their planets is invaded. Harvest (Uikos): a commodity on the card
+    for every path token gained, collected when its holder passes.
+  - Leaders: Garstil lets any player send a card they drew to the bottom
+    and draw another; Reides Lupaat looks at the top of a deck and can bury
+    it; Londor II makes every unit of theirs adjacent to the system they
+    activate. Desert Sage (flagship) rerolls a die each round; the Fulgurite
+    mech grows stronger every round; Messiah Protocols and Navigation
+    Relays; Eerie Predictions lets its holder look at the top of any deck.
+  - With Thunder's Edge: Prescient Warriors - Death Commandos who take an
+    enemy with them or come back to fight again. With Monuments+: the Hidden
+    Oasis, which swaps the plan on the sheet.
+  - Their emblem, their home world Uikos in the Retrowave and Voidfall
+    looks (dunes, oases and lightning glass), a codec portrait, their own
+    lines and a voice over the comms (a draft - on the sound page to mark).
+  - A new tileset, COSMIC HATRED (title screen > Tilesets, after Voidfall):
+    the galaxy hates you. Blood nebulae and veins that throb like a
+    heartbeat, black suns, nebulae that are clouds of TV static, tiles that
+    tear sideways now and then; every planet grim and nearly dead (Thunder's
+    Edge alone is green and alive); Mecatol Rex the last fortified bastion;
+    the gravity rift a drain with hands dragged into it; the Fracture the
+    inside of a dead god (Styx is its eye). Battles in blood and shadow,
+    brutalist concrete in the ground battles, its own New Game painting -
+    and its own title screen: a station turning above a quiet world, until
+    the breach in its hull turns towards you. (Unlocked by finishing the
+    Twilight's Fall campaign once that campaign exists; open until then.)
+  - A new tileset, ARTIFICIAL (title screen > Tilesets, after Cosmic
+    Hatred). Its title screen is yours: the view pans down to a ringed
+    planet setting in a synth sun's colours behind wireframe mountains, and
+    a dreadnought, seen from behind with its engines lit, races a cruiser
+    down a neon grid towards it while planets rush past - in the Retrowave
+    title's pixels. New Game shows the same sunset, calm and sharp. The
+    tiles are the galaxy as a machine maps it, drawn in light like an 80s
+    vector screen: star charts joined into graphs, nebulae as flow fields,
+    the gravity rift a space-time grid sagging into its well, supernovae as
+    wavefronts, asteroid fields as point clouds, planets as survey globes of
+    contour lines, Mecatol Rex the hub of the network, the Wormhole Nexus a
+    spirograph, the Creuss gate a torus knot, The Dark unmapped, a neural
+    network round Thunder's Edge, the Fracture the map itself shattered. A
+    sensor sweep crosses a tile now and then; battles get signal traces and
+    a phosphor glow, ground battles wireframe buildings on a survey grid.
+    (Unlocked by finishing the Trade Wars campaign once that campaign
+    exists; open until then.)
+  - Miyoo: the Monuments+ pictures were missing from the Miyoo package (the
+    monument cards showed no picture) - they're in, kept small in memory.
+  - The Blue Reverie check: every card of the five factions read against
+    the source again. Caled (Belkosea) now fires at ships in any active
+    system, not only in combat. Razalka Gris (Belkosea) and Magruda
+    (Atokera) can be used for any player when a person holds them; they,
+    Zhroth Khuvad (Qhet) and Garstil (Uydai) ask with "No, and don't ask
+    again this round". Colonial Redistribution follows its card with the
+    Atokera's Living Metals in play. With Thunder's Edge the Atokera bots no
+    longer box their carrier in at home with fighters in round 1.
+
+NEW IN 0.87.0 - the Qhet Republic (Blue Reverie 4)
+  - Blue Reverie's fourth faction, a secret unlockable like the others: the
+    Qhet Republic, a military republic of shock troops. Finish its new Career
+    league, Tempest Vanguard (after the Gold League: four seats, Thunder's
+    Edge and Monuments+, a race to 10), to play them - the bots can then
+    play them too. Everything on their cards, in the cards' exact wording:
+  - Data Recovery: when their units are destroyed during another player's
+    action, that player's control token goes on the Qhet faction sheet (the
+    sheet shows whose and how many). Black Ops: after winning a combat as
+    the attacker, 3 of the defeated player's tokens buy a command token, 2
+    action cards or a secret objective.
+  - Tempest Squads: 2 more infantry ride along on their turn. Commandos:
+    space cannon can't fire at their infantry; Commando II come back to
+    their space docks at the start of their turn. Battlecruiser II slips
+    past other players' fleets. The Basilisk mech raises 2 infantry on
+    every world it takes. The Khage flagship's hits can't be cancelled -
+    and Alloy Shipments lends that to the player holding the note.
+  - Leaders: Zhroth Khuvad lends the active player a unit upgrade for one
+    tactical action (and can be sold in Negotiations); Ghaist Asmora gives
+    an extra action after an action in which they won a combat; Tvor Khage,
+    for one round, takes their command token back off the active system
+    after each win against a player whose token is on their sheet.
+  - With Thunder's Edge: Duranium Outfitting (an infantry that can sustain
+    damage). With Monuments+: the Sacred Pools, where their fallen infantry
+    are carried instead of dying.
+  - Their emblem, home worlds in the Retrowave and Voidfall looks, a codec
+    portrait, their own lines and a voice over the comms (a draft - it is on
+    the sound page for you to mark).
 
 NEW IN 0.86.0 - bots that defend what they hold, Blue Reverie voices
   - Competitive bots now defend their systems - Mecatol Rex, their home,

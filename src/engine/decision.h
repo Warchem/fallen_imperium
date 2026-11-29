@@ -190,6 +190,15 @@ enum MonAsk : int {
     kMonAskAtokera,       // (0.83.0 Blue Reverie) Deepmantle Interface: produce up to 1 unit in its system (1 yes, 0 no)
     kMonAskBelkosea,      // (0.84.0) Armageddon Project: the superweapon card for the control token (option = the superweapon)
     kMonAskBelkoseaUse,   // ... whose ability the monument card uses now (option = the superweapon, -1 cancel)
+    kMonAskQhet,          // (0.87.0) Sacred Pools: place the infantry that would be destroyed on its planet (1 yes, 0 no; value = how many)
+    kMonAskUydai,         // (0.88.0) Hidden Oasis: swap the plan card (1 yes, 0 no; value = the plan)
+    // (0.89.88) Twilight's Fall's monuments
+    kMonAskRedtf,         // The Serrated Throne: DEPLOY at the start of this ground combat (1 yes, 0 no; Decision::planet)
+    kMonAskOrangetf,      // The Starlit Redoubt: whose mechs gain +1 this action (option = player mask; + 0x10000 = the same all round)
+    kMonAskYellowtf,      // Aura Vault: a command token onto the card when you splice (1 yes, 0 no)
+    kMonAskYellowtfHit,   // ... tokens off the card to cancel hits (option = how many; Decision::system / planet, targetPlayer = the shooter)
+    kMonAskGreentf,       // The Crown of Thorns: 1 hit against whose units (option = player, -1 none; Decision::planet)
+    kMonAskBlacktf,       // The Flesh Cathedral: captured infantry spent as resources (option = how many; Decision::amount = the cost)
 };
 
 // Faction abilities, leaders, faction notes and unit abilities that ask questions
@@ -380,6 +389,53 @@ enum class Ab : int16_t {
     PharVaultsProduce, // Hidden Vaults: produce 1 infantry on the explored planet (yes / no)
     PharVaultsDestroy, // Hidden Vaults: pick-many units to destroy (planet*64 + type*... encoded), none = cancel
     PharPyramid,       // Black Pyramid DEPLOY: option = the planet, -1 no
+    // Blue Reverie (0.87.0): the Qhet Republic
+    QhetBlackOps,      // Black Ops: 1 a command token, 2 two action cards, 3 a secret objective, 0 don't (targetPlayer = the opponent)
+    QhetBasilisk,      // Basilisk: option = infantry to produce (2 / 1), 0 don't (value = the planet)
+    QhetKhuvad,        // Zhroth Khuvad (its owner): yes / no (targetPlayer = the active player, value = the system)
+    QhetKhuvadTech,    // ... the active player: option = the unit upgrade (targetPlayer = the agent's owner)
+    QhetAsmora,        // Ghaist Asmora: perform an additional action (yes / no)
+    QhetHero,          // Tvor Khage's ACTION (component action 6000 + this)
+    QhetAlloy,         // Alloy Shipments (its holder): yes / no at the start of a round of combat (targetPlayer = the opponent)
+    QhetAlloyUnits,    // ... pick-many: up to 3 units (type * 8 + i)
+    // Blue Reverie (0.88.0): the Uydai Conclave
+    UydaiPlan,         // Prescience: the plan card for the next turn (1 tactical, 2 component, 3 strategic, 4 pass)
+    UydaiAccept,       // ... revealed: 1 accept (gain 1 path token; that action this turn), 0 refuse (lose 1) (value = the plan)
+    UydaiOasis,        // Hidden Oasis (monument): swap the plan card (yes / no; then UydaiPlan)
+    UydaiStarlit,      // The Starlit Path: option = strategy card (5 tokens, its strategy token) / 100 + card (8 tokens), -1 don't
+    UydaiNarrow,       // Narrow Way at an invasion of their planet (yes / no; value = the planet)
+    UydaiNarrowDest,   // ... onto which planet they control (option = planet)
+    UydaiNarrowFrom,   // ... an infantry from where (option = planet, or 10000 + system for space)
+    UydaiGarstil,      // Garstil (agent, its owner): yes / no - allow targetPlayer's redraw (value = the deck kind)
+    UydaiGarstilSwap,  // ... the drawer: option = the card to put on the bottom, -1 keep (value = the deck kind)
+    UydaiLupaatDeck,   // Reides Lupaat (commander): option = the deck (0 action, 1 agenda, 2-5 exploration, 6 relic), -1 none
+    UydaiLupaatBottom, // ... the top card seen: 1 bottom for a trade good, 2 bottom for a commodity, 0 keep it on top (value = the card)
+    UydaiHero,         // Londor II: purge it after activating a non-home system (yes / no; value = the system)
+    UydaiRelays,       // Navigation Relays: exhaust it after activating a system (yes / no)
+    UydaiSage,         // Desert Sage (flagship): option = their die i (reroll) / 100 + i the opponent's die, -1 none
+    UydaiMessiah,      // Messiah Protocols: pick many - the planets (1 influence each)
+    UydaiEerie,        // Eerie Predictions (the holder): option = the deck (0 action, 1 agenda, 2 secret, 3 stage I, 4 stage II,
+    UydaiEerieTop,     // 5-8 exploration, 9 relic), -1 none / ... 1 leave it on top, 0 bottom (value = the card)
+    UydaiDeathKill,    // Death Commandos: destroy 1 infantry of which player on that planet (option = player, -1 none)
+    UydaiDeathPlace,   // ... back from the card onto which legendary planet (option = planet)
+    UydaiHarvest,      // Harvest (Uikos): exhaust it when passing for its commodities (yes / no)
+    BrCaledFire,       // (0.88.0, fixes 45) Caled outside a combat: 1000 + the player whose ship it destroys, -1 don't, -2 not this round
+    // (0.89.0) Twilight's Fall (rules_tf*.cpp; AI in ai_tf.cpp). Decision::value says more where noted.
+    TfDraftKeep,       // the starting draft: keep which faction reference card (option = faction)
+    TfPriority,        // ... reveal which of them for the priority number (option = faction)
+    TfHome,            // ... which one's home system (option = faction; the other gives the starting units)
+    TfKing,            // Determine King: which Mahact king (option = kTfKings index)
+    TfSplicePick,      // a splice: which card (value = TfDeck; option = card, 1000 / 1001 = Wavelength / Antimatter instead)
+    TfSpliceKeep,      // the inaugural splice's final decisions: keep which cards of a type (value = TfDeck; 1000 / 1001 as above)
+    TfUpgradeSlot,     // two unit upgrades for one slot: keep which (option = upgrade)
+    TfJoin,            // a strategy card's secondary (value = card): 1 use it / participate, 0 don't
+    TfChoice,          // any other choice of a Twilight's Fall card (value = TfAsk, rules.h)
+    TfEdictPick,       // the tyrant: resolve which edict (option = kTfEdicts index)
+    TfAbility,         // an ability card's "may" (value = kTfAbilities index): yes / no or its options
+    TfGenome,          // a genome's "may" (value = kTfGenomes index)
+    TfParadigm,        // a paradigm's "may" (value = kTfParadigms index)
+    TfCard,            // a Twilight's Fall action card's choice (value = TfAsk)
+    TfReveal,          // the Veiled Heart variant: reveal face-down cards now (options = TfDeck * 1000 + card, -1 none)
     Count
 };
 

@@ -1,6 +1,7 @@
 #include "game/session.h"
 
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <sstream>
 
@@ -21,6 +22,10 @@ bool GameSession::startNew(const ti::Setup& s) {
     feed_.clear();
     queue_.clear();
     viewer_ = -1;
+    for (fog::View& v : fogs_) v.reset();
+    fogLog_.clear();
+    fogCombat_ = 0;
+    ++version_;
     aiRng_.reseed(s.seed ^ 0xA11CEu);
     engine_.start(s);
     absorbEvents();
@@ -30,6 +35,25 @@ bool GameSession::startNew(const ti::Setup& s) {
 }
 
 bool GameSession::saveExists() { return fileExists(savePath()); }
+std::string GameSession::twilightPath() {
+    const std::string& p = savePath();
+    const size_t slash = p.find_last_of("/\\");
+    return (slash == std::string::npos ? std::string() : p.substr(0, slash + 1)) + "twilights-fall.ti4";
+}
+void GameSession::moveOldTwilightSave() {
+    if (fileExists(twilightPath())) return;
+    std::ifstream in(savePath());
+    if (!in) return;
+    int modules = 0;
+    std::string line;
+    for (int i = 0; i < 400 && std::getline(in, line); ++i) {  // (the setup lines come first, then "answers N")
+        if (line.compare(0, 8, "modules ") == 0) modules = std::atoi(line.c_str() + 8);
+        if (line.compare(0, 8, "answers ") == 0) break;
+    }
+    in.close();
+    if (!(modules & ti::kModTwilight)) return;
+    if (replaceFile(savePath(), twilightPath())) LOG("session: the Twilight's Fall game in %s moved to its own slot %s", savePath().c_str(), twilightPath().c_str());
+}
 bool GameSession::fileExists(const std::string& path) {
     std::ifstream in(path);
     return in.good();
@@ -37,6 +61,13 @@ bool GameSession::fileExists(const std::string& path) {
 
 void GameSession::rebuildFeed() {
     feed_.clear();
+    if (fogOn()) {  // (0.89.88) fog of war: the log would tell what the fog hides - the feed starts empty
+        FeedLine f;
+        f.text = "Fog of war: you see what your units see.";
+        f.kind = EventKind::Note;
+        feed_.push_back(f);
+        return;
+    }
     const auto& log = engine_.game().log;
     for (size_t i = log.size() > 40 ? log.size() - 40 : 0; i < log.size(); ++i) {
         FeedLine f;
@@ -58,6 +89,10 @@ bool GameSession::loadSaved(std::string* err) {
     ss << in.rdbuf();
     queue_.clear();
     viewer_ = -1;
+    for (fog::View& v : fogs_) v.reset();  // (0.89.88: nothing remembered from before the load)
+    fogLog_.clear();
+    fogCombat_ = 0;
+    ++version_;
     bool ok = engine_.loadText(ss.str(), err);
     // AI randomness continues from a fresh seed; AI choices are already in the log.
     aiRng_.reseed(engine_.setup().seed ^ uint32_t(engine_.answerCount()) ^ 0x5EEDu);
@@ -109,9 +144,11 @@ bool GameSession::undo() {
     const int n = undoDepth();
     if (n <= 0) return false;
     bool ok = engine_.undoSteps(n);
+    ++version_;
     queue_.clear();
     engine_.takeEvents();
-    rebuildFeed();
+    fogCombat_ = 0;
+    if (!fogOn()) rebuildFeed();  // (0.89.88: in a fog game the feed stays as it was - the log would tell too much)
     FeedLine f;
     f.text = "Undone: back one step.";
     f.kind = EventKind::Warning;
@@ -121,7 +158,71 @@ bool GameSession::undo() {
 }
 
 void GameSession::absorbEvents() {
+    ++version_;
     for (ti::Event& e : engine_.takeEvents()) queue_.push_back(std::move(e));
+}
+
+// ---- fog of war (0.89.88)
+bool GameSession::fogOn() const {
+    const ti::Game& g = engine_.game();
+    return g.fogOfWar && human() >= 0 && human() < ti::kMaxPlayers && !engine_.finished() && !g.draft.active;
+}
+
+const fog::View* GameSession::fogView() {
+    const int h = human();
+    if (h < 0 || h >= ti::kMaxPlayers || !fogOn()) return nullptr;
+    fog::View& v = fogs_[size_t(h)];
+    v.refresh(engine_.game(), h, version_);
+    return &v;
+}
+
+// What the seat at the device can't see: whatever happens in a system out of its sight that doesn't involve it - the
+// activation, the moves into it, the landings, production, a combat there (all of it, dice and losses too), the lines about
+// it. The rest is shown as always: turns, strategy cards, action cards, scoring, agendas, deals, planets changing hands
+// (control is known), and anything the seat itself takes part in.
+bool GameSession::fogHides(const ti::Event& e) {
+    if (!fogOn()) {
+        fogCombat_ = 0;
+        return false;
+    }
+    const fog::View* v = fogView();
+    const ti::Game& g = engine_.game();
+    const int me = human();
+    const bool mine = e.player == me || e.other == me;
+    int sys = e.system;
+    if (sys < 0 && e.planet >= 0 && e.planet < int(g.planets.size())) sys = g.planets[size_t(e.planet)].system;
+    const bool unseen = sys >= 0 && sys < int(g.systems.size()) && !v->sees(sys);
+    switch (e.kind) {
+        case EventKind::CombatStart: {
+            const bool hide = !mine && unseen;
+            fogCombat_ = hide ? 1 : 2;
+            return hide;
+        }
+        case EventKind::CombatEnd: {
+            const bool hide = fogCombat_ == 1 || (fogCombat_ == 0 && !mine && unseen);
+            fogCombat_ = 0;
+            return hide;
+        }
+        case EventKind::Dice:
+        case EventKind::Destroyed:
+        case EventKind::Damaged:
+        case EventKind::Retreat:
+            if (fogCombat_) return fogCombat_ == 1;
+            return !mine && unseen;
+        case EventKind::TurnEnd:
+        case EventKind::Phase: fogCombat_ = 0; return false;
+        case EventKind::Activate:
+        case EventKind::Move:
+        case EventKind::Land:
+        case EventKind::Produce:
+        case EventKind::Log:
+        case EventKind::Note:
+        case EventKind::Warning: return !mine && unseen;
+        case EventKind::Explore: return !mine && unseen && e.planet < 0;  // (a frontier: a planet explored is one gained - known)
+        case EventKind::Ability:  // (the moments that change the whole board are for everyone)
+            return !mine && unseen && e.label != "The Fracture" && e.label != "Puppets of the Blade" && e.tfCard < 0;
+        default: return false;
+    }
 }
 
 // How long each kind of event stays on screen at "Normal" speed (ms).
@@ -217,6 +318,7 @@ std::vector<ti::Event> GameSession::step(uint32_t now, bool hurry) {
         if (!queue_.empty()) {
             ti::Event e = std::move(queue_.front());
             queue_.pop_front();
+            if (fogHides(e)) continue;  // (0.89.88) out of sight: no time, no line, nothing on the screen
             showUntil_ = now + durationOf(e);
             // Combats (0.22.0): note who fights; after a space combat the screen waits for A so
             // the aftermath can be seen (MENU > Cards: all, only yours, or timed), unless skipped.
@@ -250,7 +352,9 @@ std::vector<ti::Event> GameSession::step(uint32_t now, bool hurry) {
                               // 0.28.0 (owner): leaders shown large when used, to read them
                               (e.kind == ti::EventKind::Leader && e.card >= 0 && e.label.find("unlocked") == std::string::npos);
             // 0.29.0 (owner): your own new action cards (only the drawing player sees them), new public objectives
-            const bool drawnMine = e.kind == ti::EventKind::CardDrawn && e.player == human() && e.count >= 0;
+            const bool drawnMine = (e.kind == ti::EventKind::CardDrawn && e.player == human() && e.count >= 0) ||
+                                   // (0.89.1) Twilight's Fall: a spliced card you gain (or reveal), large - your own only
+                                   (e.kind == ti::EventKind::Ability && e.tfCard >= 0 && e.player >= 0 && e.player == human());
             if (e.kind == ti::EventKind::CardDrawn && !drawnMine) {
                 started.push_back(std::move(e));  // someone else's card stays hidden: nothing to show
                 continue;
@@ -278,6 +382,10 @@ std::vector<ti::Event> GameSession::step(uint32_t now, bool hurry) {
                 f.system = e.system;
                 feed_.push_back(f);
                 while (feed_.size() > 300) feed_.pop_front();
+                if (fogOn()) {  // (0.89.88: the Log screen of a fog game)
+                    fogLog_.push_back(f.text);
+                    while (fogLog_.size() > 6000) fogLog_.pop_front();
+                }
             }
             started.push_back(std::move(e));
             continue;

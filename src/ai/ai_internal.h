@@ -3,6 +3,7 @@
 #include "engine/decision.h"
 #include "engine/rng.h"
 #include "engine/state.h"
+#include "engine/tf.h"
 
 #include <vector>
 
@@ -39,6 +40,20 @@ bool aiPharAnswer(const Game& g, const Decision& d, Answer& out);         // (0.
 float aiPharFreeValue(const Game& g, int p, int id);                       // ... Nokash 670 / Hidden Vaults 671 on their turn
 bool aiPharComponentValue(const Game& g, int p, int ab, float& v);         // ... Avhkan's unlocking action
 void aiPharFixMove(const Game& g, int p, int active, std::vector<int>& data);  // ... Sedtra moves only with ground forces aboard
+bool aiTfAnswer(const Game& g, const Decision& d, Answer& out);           // (0.89.0) Twilight's Fall questions (ai_tf.cpp)
+float aiTfPlayValue(const Game& g, const Decision& d, int card);          // (0.89.0) ... its action cards in a window (ai_tf_cards.cpp)
+bool aiTfCardTarget(const Game& g, const Decision& d, Answer& out);       // ... choices while one resolves
+float aiTfComponentCardValue(const Game& g, int p, int card);            // ... a component action card's worth now
+const char* aiTfEquivalent(int card);                                     // ... the base card it plays like (nullptr none)
+float aiTfCardValue(const Game& g, int p, TfDeck d, int c);              // ... a spliced card's worth to p
+float aiTfStrategyValue(const Game& g, int p, int card);                 // ... a Twilight's Fall strategy card
+float aiTfComponentValue(const Game& g, int p, int option);              // ... a paradigm's ACTION (7000 + paradigm), the Hyper Genome
+bool aiQhetAnswer(const Game& g, const Decision& d, Answer& out);         // (0.87.0) the Qhet's questions (ai_br4.cpp)
+bool aiUydaiAnswer(const Game& g, const Decision& d, Answer& out);        // (0.88.0) the Uydai's questions (ai_br5.cpp)
+float aiUydaiFreeValue(const Game& g, int p, int id);                    // ... 680-682 on their turn
+bool aiUydaiNeedsDock(const Game& g, int p);                            // (0.88.0) the Uydai with no space dock on the board yet
+int aiUydaiMonument(const Game& g, int p);                               // ... Hidden Oasis: 1 swap the plan
+bool aiQhetComponentValue(const Game& g, int p, int ab, float& v);         // ... Tvor Khage's ACTION
 // (balance pass, 0.66.0) Roh'Dhna Industrious: a space dock placed now could become a war sun - a war sun and a dock left, a planet
 // outside home with no dock in a system without other players' ships, round 2+ (or knob rhind), and 6 to spend when 'money'
 bool aiRohdhnaFactory(const Game& g, int p, bool money);

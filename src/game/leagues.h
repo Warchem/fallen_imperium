@@ -10,7 +10,7 @@ namespace league {
 
 enum Difficulty { kEasy, kNormal, kHard, kCompetitive, kAI, kRising, kMixed };
 enum Galaxy { kGalaxyRandom, kGalaxyDraft, kGalaxySeeded, kGalaxyChoice };
-enum Pool { kPoolAny, kPoolFavoured, kPoolWeighted, kPoolPlayer };
+enum Pool { kPoolAny, kPoolFavoured, kPoolWeighted, kPoolPlayer, kPoolOnly };  // (0.88.6) kPoolOnly: the favoured list and nothing else
 
 struct LeagueDef {
     const char* id;          // stable key (the profile file uses it)
@@ -34,6 +34,7 @@ struct LeagueDef {
     int colour;          // the player colour it unlocks (pcolours index), -1 none
     bool builder;        // the Custom League (the Tournament Builder)
     const char* unlockFaction;  // (0.85.2) the Blue Reverie faction you may play once it is finished ("" none)
+    const char* gate;           // (0.88.6) a hidden league: "br" = not on the ladder until every Blue Reverie faction is unlocked
 };
 struct RivalDef {
     const char* id, *name, *league;

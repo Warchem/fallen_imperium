@@ -319,5 +319,6 @@ void draw(Canvas& c, const Speech& s, int x, int y, int shown, uint32_t now, int
 }
 
 int typed(const Speech& s, uint32_t ms) { return std::min(s.chars, int(ms * 55U / 1000U)); }
+uint32_t replyPause(int chars) { return std::min(3600U, 900U + uint32_t(std::max(0, chars)) * 18U); }
 
 }  // namespace speech

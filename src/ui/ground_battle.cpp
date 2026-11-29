@@ -1254,7 +1254,70 @@ struct GroundBattle::Impl {
     }
 
     // ---------------------------------------------------------- the land (drawn once per fight)
+    // (0.88.0, owner: "Any architecture in the game that aren't pieces (such as ground combat background architecture) should
+    // look jagged and brutalist") Cosmic Hatred's buildings: raw concrete slabs stacked off centre, red slit windows, spikes
+    // jutting from the roofs at angles, broken ones split open
+    void brutal(Canvas& b, float x, float y, float w, float d, float h, uint32_t c, Rng& r, bool broken) {
+        const uint32_t conc = mix(c, rgb(58, 54, 56), 170);
+        b.fillRect(int(x + h * 0.5f), int(y + d * 0.25f), int(w), int(d), rgb(0, 0, 0), 90);  // a long hard shadow
+        auto slab = [&](float sx, float sy, float sw, float sd, float sh, uint32_t col) {
+            b.fillRect(int(sx), int(sy + sd), int(sw), int(sh * 0.6f), shade(col, 0.5f));  // the front wall, darker
+            b.fillRect(int(sx), int(sy), int(sw), int(sd), col);                         // the roof
+            b.line(sx, sy, sx + sw, sy, shade(col, 1.25f), 1.f, 200);                    // a hard lit edge
+            for (int k = 0; k < int(sw / 6.f); ++k)                                       // slit windows, a few lit red
+                if (r.f() < 0.45f) b.fillRect(int(sx + 2.f + float(k) * 6.f), int(sy + sd + 1.f), 1, std::max(2, int(sh * 0.4f)),
+                                              rgb(220, 20, 16), r.f() < 0.5f ? 230 : 90);
+        };
+        slab(x, y, w, d, h, conc);
+        if (!broken || r.f() < 0.5f)  // a narrower block stacked on it, off centre - stepped like a ziggurat
+            slab(x + w * r.r(0.1f, 0.35f), y - d * 0.25f, w * r.r(0.4f, 0.6f), d * 0.65f, h * 0.8f, shade(conc, 1.12f));
+        const int spikes = int(r.r(0.f, 3.f));
+        for (int k = 0; k < spikes; ++k) {  // spikes off the roof's edge, leaning out
+            const float sx = x + r.r(0.1f, 0.9f) * w, sy = y + r.r(0.f, 0.3f) * d;
+            const float ang = r.r(-2.6f, -0.5f), len = r.r(6.f, 15.f);
+            float xs[3] = {sx - 1.6f, sx + 1.6f, sx + std::cos(ang) * len}, ys[3] = {sy, sy, sy + std::sin(ang) * len};
+            b.fillPolygon(xs, ys, 3, shade(conc, 0.35f), 240);
+        }
+        if (broken) {  // split open: a black crack through it, rubble
+            b.line(x + w * r.r(0.2f, 0.4f), y, x + w * r.r(0.5f, 0.8f), y + d, rgb(10, 4, 4), 1.6f, 230);
+            for (int k = 0; k < 4; ++k) b.fillCircle(x + r.r(0, w), y + d + r.r(0.f, 4.f), r.r(1.f, 2.5f), shade(conc, 0.6f), 230);
+        }
+    }
+
+    // (0.88.0, Artificial) a structure as the machine maps it: a wireframe - dark see-through walls, glowing edges, rows of lit
+    // windows, a lattice on the roof; a broken one has lost some edges and flickers magenta where it's corrupted
+    void holo(Canvas& b, float x, float y, float w, float d, float h, Rng& r, bool broken) {
+        const uint32_t edge = rgb(70, 230, 255), dim = rgb(30, 120, 170), wall = rgb(4, 14, 34), roof = rgb(8, 26, 54);
+        const float fh = h * 0.55f;
+        b.fillRect(int(x + h * 0.4f), int(y + d * 0.2f), int(w), int(d), rgb(0, 0, 0), 60);
+        b.fillRect(int(x), int(y + d), int(w), int(fh), wall, 170);
+        b.fillRect(int(x), int(y), int(w), int(d), roof, 150);
+        for (int k = 1; k < 3; ++k) b.line(x + w * float(k) / 3.f, y, x + w * float(k) / 3.f, y + d, dim, 0.8f, 90);  // the roof's lattice
+        b.line(x, y + d * 0.5f, x + w, y + d * 0.5f, dim, 0.8f, 90);
+        const bool gone[4] = {broken && r.r(0.f, 1.f) < 0.5f, broken && r.r(0.f, 1.f) < 0.5f, broken && r.r(0.f, 1.f) < 0.4f, false};
+        if (!gone[0]) b.line(x, y, x + w, y, edge, 1.f, 230);
+        if (!gone[1]) b.line(x + w, y, x + w, y + d + fh, edge, 1.f, 230);
+        if (!gone[2]) b.line(x, y, x, y + d + fh, edge, 1.f, 230);
+        b.line(x, y + d, x + w, y + d, edge, 1.f, 200);
+        b.line(x, y + d + fh, x + w, y + d + fh, edge, 1.f, 230);
+        b.line(x, y + d, x + w, y + d, rgb(160, 250, 255), 2.4f, 40);  // the edge's glow
+        for (float wy = y + d + 3.f; wy < y + d + fh - 2.f; wy += 4.f)  // windows
+            for (float wx = x + 3.f; wx < x + w - 2.f; wx += 4.f)
+                if (r.r(0.f, 1.f) < 0.55f) b.fillRect(int(wx), int(wy), 1, 1, r.r(0.f, 1.f) < 0.8f ? rgb(120, 240, 255) : rgb(255, 200, 120), 200);
+        if (broken)
+            for (int k = 0; k < 3; ++k)
+                b.fillRect(int(x + r.r(0.f, w * 0.8f)), int(y + r.r(0.f, d + fh)), int(r.r(3.f, w * 0.5f)), 1 + int(r.r(0.f, 2.f)), rgb(255, 60, 210), 170);
+    }
+
     void block3d(Canvas& b, float x, float y, float w, float d, float h, uint32_t c, Rng& r, bool broken) {
+        if (retro::hd() && voidfall::look() == 1) {
+            brutal(b, x, y, w, d, h, c, r, broken);
+            return;
+        }
+        if (retro::hd() && voidfall::look() == 2) {
+            holo(b, x, y, w, d, h, r, broken);
+            return;
+        }
         // a building seen from above and a little to the south: top face, front face, a shadow
         b.fillRect(int(x + h * 0.4f), int(y + d * 0.2f), int(w), int(d), rgb(0, 0, 0), 70);
         b.fillRect(int(x), int(y + d - h * 0.0f), int(w), int(h * 0.55f), shade(c, 0.62f));  // the front wall
@@ -1691,12 +1754,22 @@ struct GroundBattle::Impl {
         if (retro::hd()) {  // Voidfall (0.33.1): the land under the void's dusk - a violet wash, the glow of the
                             // tendrils from the upper right, a shadow creeping in from the lower left
             const bool own = land == Land::Fracture || land == Land::Storm;  // 0.43.2: lighter, so their own colours show
-            b.fillRect(0, 0, W, H, land == Land::Storm ? rgb(14, 24, 64) : rgb(34, 8, 54), own ? 56 : 92);
+            const bool hate = voidfall::look() == 1;  // (0.88.0) Cosmic Hatred: ash and blood instead of the violet dusk
+            const bool wire = voidfall::look() == 2;  // (0.88.0) Artificial: deep blue, a survey grid over the land, cyan light
+            b.fillRect(0, 0, W, H, land == Land::Storm ? (hate ? rgb(10, 40, 20) : rgb(14, 24, 64)) : hate ? rgb(40, 4, 4) : wire ? rgb(4, 16, 40) : rgb(34, 8, 54),
+                       own ? 56 : 92);
             for (int i = 0; i < 9; ++i) {
                 const float k = float(i) / 8.f;
-                b.fillCircle(float(W) * 1.05f, -float(H) * 0.05f, float(H) * (0.2f + 0.6f * k), i % 2 ? rgb(255, 80, 150) : rgb(255, 130, 70),
-                             int(34.f * (1.f - k)) + 4);
-                b.fillCircle(-float(W) * 0.1f, float(H) * 1.1f, float(H) * (0.3f + 0.55f * k), rgb(12, 2, 28), int(40.f * (1.f - k)) + 8);
+                b.fillCircle(float(W) * 1.05f, -float(H) * 0.05f, float(H) * (0.2f + 0.6f * k),
+                             hate ? (i % 2 ? rgb(255, 30, 20) : rgb(255, 90, 40)) : wire ? (i % 2 ? rgb(60, 220, 255) : rgb(255, 70, 200))
+                                  : i % 2 ? rgb(255, 80, 150) : rgb(255, 130, 70), int(34.f * (1.f - k)) + 4);
+                b.fillCircle(-float(W) * 0.1f, float(H) * 1.1f, float(H) * (0.3f + 0.55f * k), hate ? rgb(10, 2, 2) : wire ? rgb(2, 4, 16) : rgb(12, 2, 28),
+                             int(40.f * (1.f - k)) + 8);
+            }
+            if (wire) {  // the survey's grid laid over the ground, and its contour lines faintly
+                const float g = std::max(12.f, float(H) / 14.f);
+                for (float gx = 0.f; gx < float(W); gx += g) b.line(gx, 0.f, gx, float(H), rgb(60, 200, 255), 1.f, 16);
+                for (float gy = 0.f; gy < float(H); gy += g) b.line(0.f, gy, float(W), gy, rgb(60, 200, 255), 1.f, 16);
             }
         }
         bakeSpecials();  // 0.44.0
@@ -1705,7 +1778,10 @@ struct GroundBattle::Impl {
     }
 
     // ---------------------------------------------------------- 0.44.0: overgrowth and moss, drawn into the land
-    uint32_t wash(uint32_t c) const { return retro::hd() ? mix(c, rgb(34, 8, 54), 92) : style == 1 ? mix(c, rgb(40, 255, 90), 40) : c; }
+    uint32_t wash(uint32_t c) const {
+        return retro::hd() ? mix(c, voidfall::look() == 1 ? rgb(40, 4, 4) : voidfall::look() == 2 ? rgb(4, 16, 40) : rgb(34, 8, 54), 92)
+                           : style == 1 ? mix(c, rgb(40, 255, 90), 40) : c;
+    }
     // the overgrowth between radius r0 and r1 of a patch (so a growing patch only adds its new ring)
     void stampGrowth(const Patch& pt, float r0, float r1) {
         if (!bg || r1 <= r0) return;

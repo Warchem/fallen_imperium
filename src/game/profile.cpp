@@ -2,6 +2,7 @@
 #include "game/profile.h"
 
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <map>
 #include <sstream>
@@ -87,10 +88,17 @@ void markFinished(const std::string& lg) {
     const std::string f = get("finished");
     set("finished", f.empty() ? lg : f + "," + lg);
 }
+bool allBrUnlocked() {
+    for (int f = 0; f < ti::kFactionCount; ++f)
+        if (ti::brBatch(f) > 0 && ti::brInPool(f, ti::kBrLevel) && !factionUnlocked(ti::kFactions[f].key)) return false;
+    return true;
+}
 bool leagueOpen(const std::string& lg) {
     const league::LeagueDef* d = league::find(lg);
     if (!d) return false;
-    if (unlockAll() || !d->after || !*d->after) return true;
+    if (unlockAll()) return true;
+    if (d->gate && !std::strcmp(d->gate, "br")) return allBrUnlocked();  // (0.88.6: the hidden Blue Reverie league)
+    if (!d->after || !*d->after) return true;
     return finished(d->after);
 }
 std::vector<std::pair<std::string, uint32_t>> earnedEmblems() {

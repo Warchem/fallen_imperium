@@ -24,10 +24,13 @@ REWARD = {"bronze": ("bronze", 10), "silver": ("silver", 9), "gold": ("gold", 8)
           "pearl": ("pearl", 13), "grid": ("circuit", 21), "blueprint": ("compass", 22), "crystal": ("shard", 18),
           "ashfall": ("ember", 19),
           # (0.85.2, owner 2026-11-24: "3 new, unique and advanced leagues for the new blue reverie faction unlocks")
-          "forge": ("forge", -1), "arsenal": ("superweapon", -1), "necropolis": ("pyramid", -1)}
+          "forge": ("forge", -1), "arsenal": ("superweapon", -1), "necropolis": ("pyramid", -1),
+          "tempest": ("spearhead", -1),  # (0.87.0: the Qhet)
+          "pilgrimage": ("eye", -1),  # (0.88.0: the Uydai)
+          "reverie": ("concord", -1)}  # (0.88.6: the hidden Blue Reverie league - owner: "A new emblem is fine")
 DIFF = {"easy": 0, "normal": 1, "hard": 2, "competitive": 3, "ai": 4, "rising": 5, "mixed": 6}
 GALAXY = {"random": 0, "draft": 1, "seeded": 2, "choice": 3}
-POOL = {"any": 0, "favoured": 1, "weighted": 2, "player": 3}
+POOL = {"any": 0, "favoured": 1, "weighted": 2, "player": 3, "only": 4}  # (0.88.6) only: the favoured list alone
 MODS = {"codex": 1, "uncharted": 2, "te": 4, "ds": 8,  # engine/state.h kModCodex .. kModDiscordant
         "absol": 16, "monuments": 32, "br": 64}      # (0.85.2) kModAbsol, kModMonuments, kModBlueReverie
 ARCH = ["politician", "peacekeeper", "warlord", "betrayer", "swindler", "merchant", "opportunist", "rusher", "turtler", "chaotic"]
@@ -63,7 +66,7 @@ def main():
         mods = sum(b for m, b in MODS.items() if (t.get("modules") or {}).get(m))
         r = t.get("rules") or {}
         emb, col = REWARD.get(k, ("", -1))
-        rows.append("    {%s, %s, 0x%06X, %d, %s, %s, %d, %d, %d, %d, %d, %d, %d, %s, %s, %s, %s, %d, %s, %s, %s, %s, %d, %s, %s, %s, %d, %s, %s}," % (
+        rows.append("    {%s, %s, 0x%06X, %d, %s, %s, %d, %d, %d, %d, %d, %d, %d, %s, %s, %s, %s, %d, %s, %s, %s, %s, %d, %s, %s, %s, %d, %s, %s, %s}," % (
             c(k), c(t["name"].strip()), int(t.get("color", "#7c6cff")[1:], 16), int(t.get("order", 0)), c(after), c(t.get("unlock", "")),
             int(t.get("threshold", 15)), int(t.get("maxGames", 6)), int(t.get("players", 6)), int(t.get("vp", 10)),
             DIFF.get(t.get("difficulty", "hard"), 2), GALAXY.get(t.get("galaxy", "draft"), 1), mods,
@@ -71,7 +74,7 @@ def main():
             "true" if r.get("freeRefills") else "false", "true" if r.get("x1") else "false",
             POOL.get(t.get("pool", "any"), 0), c(",".join(fav)), c(",".join(ban)), c(",".join(pf)), c(",".join(pb)),
             int(t.get("rivals", 0)), c((t.get("reward") or "").strip()), c((t.get("notes") or "").strip()), c(emb), col,
-            "true" if t.get("builder") else "false", c(t.get("unlockFaction", ""))))
+            "true" if t.get("builder") else "false", c(t.get("unlockFaction", "")), c(t.get("gate", ""))))
     rivals = []
     for f in glob.glob(os.path.join(DATA, "rivals", "*.json")):
         d = json.load(open(f))

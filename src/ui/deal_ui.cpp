@@ -18,6 +18,7 @@
 #include "engine/deal.h"
 #include "engine/personality.h"
 #include "engine/query.h"
+#include "engine/tf.h"
 #include "galaxy/hex.h"
 #include "ui/cards.h"
 #include "gfx/font.h"
@@ -188,6 +189,7 @@ FactionWeb factionWebLayout(const Game& g, Rect area, int viewer) {
 }
 
 void drawSpeakerToken(Canvas& c, float x, float top, float w, int alpha, uint32_t now);
+void drawTyrantToken(Canvas& c, float x, float top, float w, int alpha, uint32_t now);
 
 void drawFactionWeb(Canvas& c, const Game& g, const FactionWeb& w, int viewer, int selected, uint32_t now,
                     const std::vector<bool>* enabled) {
@@ -242,9 +244,12 @@ void drawFactionWeb(Canvas& c, const Game& g, const FactionWeb& w, int viewer, i
             }
         }
         std::string name = p == viewer ? std::string("You") : playerName(g, p);
+        bool noVote = false;  // (0.88.2, tester: "showing who can vote") barred from this vote: said in red under the name
         if (g.currentAgenda >= 0) {  // before a vote: what each player can put in
             int v = availableVotes(g, p);
-            name += " \xC2\xB7 " + std::to_string(v) + (v == 1 ? " vote" : " votes");
+            noVote = !voteBlock(g, p).empty();
+            if (noVote) name += " \xC2\xB7 can't vote";
+            else name += " \xC2\xB7 " + std::to_string(v) + (v == 1 ? " vote" : " votes");
         } else {
             name += " \xC2\xB7 " + std::to_string(g.players[p].vp) + " VP";
         }
@@ -258,14 +263,90 @@ void drawFactionWeb(Canvas& c, const Game& g, const FactionWeb& w, int viewer, i
         const int aw = arch.empty() ? 0 : textWidth(FONT_XS, arch);
         const int bw = std::max(tw, aw);
         c.fillRoundRect(int(w.x[p]) - bw / 2 - 4, ty, bw + 8, arch.empty() ? 14 : 27, 4, rgb(4, 6, 12), 170 * alpha / 255);
-        drawText(c, FONT_XS, int(w.x[p]) - tw / 2, ty, name, p == viewer ? theme::text : pcolours::readable(pcol(g, p)), alpha);
+        drawText(c, FONT_XS, int(w.x[p]) - tw / 2, ty, name, noVote ? theme::red : p == viewer ? theme::text : pcolours::readable(pcol(g, p)), alpha);
         if (!arch.empty()) {
             Attitude at = viewer >= 0 ? attitudeOf(g, p, viewer) : Attitude::Wary;
             uint32_t ac = at == Attitude::Friendly ? theme::green : at == Attitude::Hostile ? theme::red : rgb(230, 200, 110);
             drawText(c, FONT_XS, int(w.x[p]) - aw / 2, ty + 13, arch, ac, alpha);
         }
-        if (p == g.speaker) drawSpeakerToken(c, w.x[p], float(ty + (arch.empty() ? 16 : 29)), 64.f, alpha, now);
+        float tokenY = float(ty + (arch.empty() ? 16 : 29));
+        if (p == g.speaker) {
+            drawSpeakerToken(c, w.x[p], tokenY, 64.f, alpha, now);
+            tokenY += 64.f * 0.36f + 3.f;
+        }
+        if (tfOn(g) && p == g.tf.tyrant) drawTyrantToken(c, w.x[p], tokenY, 56.f, alpha, now);  // (0.89.0) Twilight's Fall: the tyrant
     }
+}
+
+// The tyrant token (0.89.0, Twilight's Fall - the owner's picture 2026-11-26, drawn in the game's own style): a wide hexagon, its top
+// and bottom shallow points edged in gold light, a starry black field with a faint circle of circuitry, neon bars in pink, violet
+// and blue at its four slanted corners, and the four golden blades of the Mahact crown in the middle. (x, top) = its top centre.
+void drawTyrantToken(Canvas& c, float x, float top, float w, int alpha, uint32_t now) {
+    const float h = w * 0.586f, k = h * 0.17f;
+    const float x0 = x - w / 2, x1 = x + w / 2, y0 = top, y1 = top + h, ym = top + h / 2;
+    const float pulse = 0.75f + 0.25f * std::sin(float(now % 2400) / 2400.f * 6.2831853f);
+    const uint32_t gold = rgb(236, 196, 48), deep = rgb(150, 112, 16);
+    {
+        const float xs[6] = {x, x1, x1, x, x0, x0}, ys[6] = {y0, y0 + k, y1 - k, y1, y1 - k, y0 + k};
+        c.fillPolygon(xs, ys, 6, deep, alpha);
+    }
+    const float in = std::max(1.2f, w * 0.022f);
+    {
+        const float xs[6] = {x, x1 - in, x1 - in, x, x0 + in, x0 + in}, ys[6] = {y0 + in, y0 + k + in * 0.5f, y1 - k - in * 0.5f, y1 - in, y1 - k - in * 0.5f, y0 + k + in * 0.5f};
+        c.fillPolygon(xs, ys, 6, rgb(6, 6, 12), alpha);
+    }
+    // stars
+    for (int i = 0; i < 14; ++i) {
+        const float sx = x0 + w * (0.06f + 0.88f * float((i * 37) % 100) / 100.f), sy = y0 + h * (0.22f + 0.56f * float((i * 53 + 11) % 100) / 100.f);
+        c.fillRect(int(sx), int(sy), 1, 1, rgb(190, 200, 235), alpha * 2 / 3);
+    }
+    // the faint circle of circuitry behind the crown
+    c.ring(x, ym, h * 0.42f, std::max(1.f, h * 0.05f), deep, alpha / 4);
+    for (int i = 0; i < 4; ++i) {
+        const float a = 0.785398f + 1.570796f * float(i), cx = x + std::cos(a) * h * 0.42f, cy = ym + std::sin(a) * h * 0.42f;
+        c.line(cx, cy, cx + std::cos(a) * h * 0.08f, cy, deep, 1.f, alpha / 4);
+    }
+    // the golden light along the shallow points, top and bottom
+    for (int side = 0; side < 2; ++side) {
+        const float yy = side ? y1 - in : y0 + in, ye = side ? y1 - k - in : y0 + k + in, d = side ? -1.f : 1.f;
+        c.line(x0 + w * 0.2f, ye + (yy - ye) * 0.4f + d * h * 0.06f, x, yy + d * h * 0.06f, gold, h * 0.09f, int(float(alpha) * 0.35f * pulse));
+        c.line(x, yy + d * h * 0.06f, x1 - w * 0.2f, ye + (yy - ye) * 0.4f + d * h * 0.06f, gold, h * 0.09f, int(float(alpha) * 0.35f * pulse));
+        c.line(x0 + w * 0.26f, ye + (yy - ye) * 0.3f + d * h * 0.02f, x, yy + d * h * 0.02f, rgb(255, 236, 140), std::max(1.f, h * 0.025f), alpha);
+        c.line(x, yy + d * h * 0.02f, x1 - w * 0.26f, ye + (yy - ye) * 0.3f + d * h * 0.02f, rgb(255, 236, 140), std::max(1.f, h * 0.025f), alpha);
+    }
+    // the neon bars at the four slanted corners: blue-white at the very corner, then violet, then pink
+    static const uint32_t bar[2][3] = {{rgb(190, 196, 240), rgb(130, 70, 220), rgb(236, 80, 200)},
+                                       {rgb(90, 110, 220), rgb(170, 90, 230), rgb(250, 120, 220)}};
+    for (int sx = -1; sx <= 1; sx += 2)
+        for (int sy = -1; sy <= 1; sy += 2)
+            for (int row = 0; row < 2; ++row)
+                for (int b = 0; b < 3; ++b) {
+                    const float f0 = 0.03f + 0.125f * float(b) + 0.05f * float(row), f1 = f0 + 0.115f;  // along the edge, side to middle
+                    const float ex = sx > 0 ? x1 : x0, ey = sy < 0 ? y0 + k : y1 - k, mx = x, my = sy < 0 ? y0 : y1;
+                    const float ax = ex + (mx - ex) * f0, ay = ey + (my - ey) * f0, bx = ex + (mx - ex) * f1, by = ey + (my - ey) * f1;
+                    const float off = -float(sy) * h * (0.075f + 0.085f * float(row));  // inside the token
+                    c.line(ax, ay + off, bx, by + off, bar[row][b], std::max(1.2f, h * 0.072f), alpha * (row ? 200 : 255) / 255);
+                }
+    // the crown: four golden blades with a pale rim
+    auto blade = [&](std::initializer_list<float> pts) {
+        float xs[8], ys[8];
+        int n = 0;
+        for (auto it = pts.begin(); it != pts.end() && n < 8; it += 2, ++n) {
+            xs[n] = x + *it * h;
+            ys[n] = ym + *(it + 1) * h;
+        }
+        c.fillPolygon(xs, ys, n, rgb(225, 225, 235), alpha);
+        float cx = 0, cy = 0;
+        for (int i = 0; i < n; ++i) cx += xs[i], cy += ys[i];
+        cx /= float(n), cy /= float(n);
+        for (int i = 0; i < n; ++i) xs[i] = cx + (xs[i] - cx) * 0.78f, ys[i] = cy + (ys[i] - cy) * 0.84f;
+        c.fillPolygon(xs, ys, n, gold, alpha);
+    };
+    for (float m : {-1.f, 1.f}) {
+        blade({m * -0.26f, -0.06f, m * -0.175f, -0.14f, m * -0.175f, 0.09f, m * -0.26f, 0.13f});
+        blade({m * -0.14f, -0.15f, m * -0.045f, -0.24f, m * -0.022f, -0.05f, m * -0.065f, 0.02f, m * -0.022f, 0.085f, m * -0.06f, 0.215f, m * -0.14f, 0.16f});
+    }
+    c.fillCircle(x, ym, h * 0.36f, gold, int(float(alpha) * 0.07f * pulse));
 }
 
 // The speaker token (0.28.0, owner's picture): a dark plate with bevelled ends, red lights
@@ -360,7 +441,9 @@ void drawRelationsPanel(Canvas& c, const Game& g, Rect r, int me, int q) {
     factionDisc(c, g, q, float(r.x + 30), float(r.y + 30), 21.f);
     const int tx = r.x + 58, tw = r.w - 64;
     drawText(c, FONT_MDB, tx, r.y + 9, fitText(FONT_MDB, q == me ? std::string("You") : playerName(g, q), tw), pcolours::readable(pcol(g, q)));
-    drawText(c, FONT_XS, tx, r.y + 30, fitText(FONT_XS, kFactions[pl.faction].name, tw), theme::faint);
+    drawText(c, FONT_XS, tx, r.y + 30, fitText(FONT_XS, pl.faction >= 0 && pl.faction < kFactionCount ? kFactions[pl.faction].name : "no faction yet", tw),
+             theme::faint);
+    if (pl.faction < 0 || pl.faction >= kFactionCount) return;  // (0.89.93: Twilight's Fall's starting draft - nothing more to show)
     int y = r.y + 58;
     const int x = r.x + 10, w = r.w - 20;
     // public numbers
@@ -378,8 +461,14 @@ void drawRelationsPanel(Canvas& c, const Game& g, Rect r, int me, int q) {
     y += 22;
     if (me < 0 || me >= g.numPlayers) return;  // an all-computer test game: nobody to relate to
     if (g.currentAgenda >= 0) {
-        drawText(c, FONT_XS, x, y, "Votes on this agenda: " + std::to_string(availableVotes(g, q)) +
-                                       (q != me ? " (you: " + std::to_string(availableVotes(g, me)) + ")" : ""), theme::cyan);
+        const std::string why = voteBlock(g, q);  // (0.88.2) who can't vote, and why
+        if (!why.empty()) {
+            drawText(c, FONT_XS, x, y, "Can't vote on this agenda", theme::red);
+            y += 15;
+            drawText(c, FONT_XS, x + 8, y, fitText(FONT_XS, why, w - 8), mix(theme::red, theme::text, 120));
+        } else
+            drawText(c, FONT_XS, x, y, "Votes on this agenda: " + std::to_string(availableVotes(g, q)) +
+                                           (q != me ? " (you: " + std::to_string(availableVotes(g, me)) + ")" : ""), theme::cyan);
         y += 15;
     }
     if (q == me) {

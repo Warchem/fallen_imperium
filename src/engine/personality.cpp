@@ -208,6 +208,10 @@ const FQ kFactionQuirks[] = {
      {"Wyvern Wings", "Fills the sky with fighters - carriers and Wyverns first."}},
     {"pharadn", {"Tomb Raiders", "Opens the tombs first - every world it takes is 2 more soldiers."},  // (0.85.0)
      {"Endless Legion", "Throws infantry into every fight - its dead come back."}},
+    {"qhet", {"Shock Doctrine", "Strikes first and often - every win can buy another action."},  // (0.87.0)
+     {"Commando Raids", "Lands its Commandos where the planets' cannons can't touch them."}},
+    {"uydai", {"Foretold Path", "Plans its turns ahead - Leadership and Technology for the path's secondaries."},  // (0.88.0)
+     {"Desert Legion", "Floods its worlds with infantry - Messiah Protocols and the Narrow Way."}},
 };
 }  // namespace
 

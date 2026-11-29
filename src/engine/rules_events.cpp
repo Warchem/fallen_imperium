@@ -159,6 +159,12 @@ void Rules::minorFactions() {
     for (int f = 0; f < kFactionCount; ++f) {
         const char* k = kFactions[f].key;
         if (kFactions[f].source == Source::Discordant && (!(G.modules & kModDiscordant) || !factionInPool(f, G.dsLevel))) continue;
+        // (fixes 48, 0.89.91 - a tester: "some blue reverie home planets were there ... minor faction should only use factions ... of the
+        // modules that have been selected") Blue Reverie's factions only when the game has them - those in its pool (unlocked), as
+        // Mercenaries for Hire draws its Alliances; before, any of them could be a minor faction
+        if (G.fixes >= 48 && kFactions[f].source == Source::BlueReverie &&
+            (!(G.modules & kModBlueReverie) || !brInPool(f, G.brLevel, G.brMask)))
+            continue;
         const bool late = !std::strcmp(k, "keleres") || !std::strcmp(k, "ghost") || !std::strcmp(k, "crimson");  // (fixes 33)
         if (!factionImplemented(f) || !std::strcmp(k, "obsidian") || (late && !v33) || (kFactions[f].homeSystem < 0 && std::strcmp(k, "keleres")))
             continue;

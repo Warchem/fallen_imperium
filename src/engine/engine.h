@@ -85,10 +85,17 @@ struct Setup {
     // when unlocked") the ones earned in the Career, a bit per brBatch() place; only those are in the game's pools. Saved as
     // "brmask" with the module when not all; older saves: all.
     uint32_t brMask = 0xFFFFFFFFu;
+    // (0.89.0) Twilight's Fall (modules & kModTwilight): bit 0 = the Veiled Heart variant (spliced cards and paradigms face down).
+    // Saved as "tf" with the mode.
+    int tf = 0;
+    // (0.89.88) Fog of war - a homebrew galactic event and a handicap for the people at the table: they see only what their units
+    // see (the computer players still see everything). It changes nothing in the rules - the screens only (ui/fog.*). Saved as
+    // "fog 1"; any game, any modules.
+    int fog = 0;
     // Rule fixes (0.33.0) that change what happened in older games, so they only apply to games started
     // with them: 1 = Lucky Shot destroys the ship that was picked (it misread odd-numbered systems).
     // Saves without the line load as 0.
-    int fixes = 44;  // 1 Lucky Shot target (0.33.0), 2 the 0.43.0 fixes, 3 the Fracture's planets at its ends (0.43.2),
+    int fixes = 49;  // 1 Lucky Shot target (0.33.0), 2 the 0.43.0 fixes, 3 the Fracture's planets at its ends (0.43.2),
                     // 4 a token gained in a tactical action no longer gives another action (0.43.3),
                     // 5 the 0.43.4 fixes (entropic scars at the start of the status phase, ...),
                     // 6 the Veldyr start with all 4 Branch Offices (0.44.1: Tax Haven was missing),
@@ -369,6 +376,21 @@ struct Setup {
                     // breakthrough's
                     // 44 (0.85.3, owner 2026-11-24 13:08): a Pharad'n tomb stays when another player takes its planet (0.85.0 -
                     // 0.85.2 games, 43, purged it)
+                    // 45 (0.88.0, found by the sims): Colonial Redistribution (Absol) - units kept by Living Metals (Atokera) are not
+                    // "removed" (not placed at home again) and nobody places infantry beside them
+                    // 46 (0.89.88, the Twilight's Fall debug pass): Splitting Genome, Awakening, Dimensional Reflection without Thunder's
+                    // Edge, Event Horizon's capacity, Production Biomes' token, Helix / Evolve / Scarab and paradigms, Arise / Rise on the
+                    // DMZ, Bone Picked Clean's dice, Amalgamation and structures, Terraform and monuments
+                    // 47 (0.89.89, the owner's RULES-CHECK 0.89.88 answers: "follow the text of the cards first"): Valiant Genome
+                    // after ANY player's unit is destroyed in combat (the opponent chooses the unit); Experimental Genome when ANY
+                    // player spends resources (that player chooses the infantry); Poison of the Nefishh may claim Bio-Synthetic
+                    // Synergy itself; The Sharpened Edge also when the flagship is produced; the red king's DEPLOYs from the
+                    // reinforcements only (LRR 30.2); a hero paradigm only when its hero's ACTION has something to do (Diaspora
+                    // with no flagship / dreadnought looped); The Helmsman offers only systems some of the ships would come to
+                    // 48 (0.89.91, a tester): Minor Factions draws Blue Reverie factions only when the game has them (in its pool)
+                    // 49 the tester's 0.89.94 reports (0.89.96): Twilight's Fall has no Thunder's Edge expedition; Captain
+                    //    Mendosa / Captain's Genome counted when deciding whether any ship can reach the active system; Lakoe's Roots
+                    //    also for a mech produced by Freelancers or Integrated Economy
     // 0.54.0: the human players' habits from their earlier games (the bots adapt to them); saved as "habits" when known
     HabitProfile habits;
     // The Council Keleres (0.21.0): per seat, the faction whose home system a
@@ -429,7 +451,7 @@ enum class EventKind : uint8_t {
     ComponentUsed,    // player uses a component action (not an action card or relic): label = name
                       // + '\n' + what it does, count = the action option id
     Planetfall,       // 0.24.0: the custodians token comes off Mecatol Rex (player = who) - the planetfall scene
-    CardDrawn,        // 0.29.0: player drew action card 'count' (display only; shown only to that player)
+    CardDrawn,        // 0.29.0: player drew action card 'count' (display only; shown only to that player); card = 1: secret objective 'count' (0.89.x)
     ObjectiveRevealed,// 0.29.0: public objective 'count' revealed (display only; the Phase log line stays)
     Note,             // 0.29.0: a feed line that stays out of the game log (old saves replay unchanged)
     WarSunAge,        // 0.73.0: the first war sun technology of the game (player = who) - the War Sun scene (display only)
@@ -458,6 +480,7 @@ struct Event {
     bool space = true;   // space or ground combat
     Force a, b;          // combat snapshots
     std::vector<int16_t> from;
+    int16_t tfCard = -1;  // (0.89.1) Ability: a Twilight's Fall card gained / revealed - TfDeck * 1000 + card (shown large to its owner)
 };
 
 class Engine {

@@ -521,6 +521,19 @@ void Rules::votingStep(int a, std::vector<int>& votedFor, std::vector<int>& vote
         order.insert(order.begin(), argent);
     }
     (void)lastVoter;
+    // (0.88.2) who may not vote and why, for the screens (Game::voteWhy - display only)
+    for (int p = 0; p < n; ++p) {
+        int8_t why = kVoteFree;
+        if ((silenced_ >> p) & 1) why = kVoteSecret;
+        else if ((G.noVote >> p) & 1) why = kVoteExecution;
+        else if ((cannotVote_ >> p) & 1)
+            why = !predictions_[p].empty() || riderGuess_[p] >= 0 || dsRiderGuess_[p] >= 0 || dsEdynRider_[p] >= 0 ? kVoteRider : kVoteAssassin;
+        G.voteWhy[p] = why;
+    }
+    struct VoteWhyClear {  // (cleared when the voting ends)
+        Game& g;
+        ~VoteWhyClear() { std::fill(g.voteWhy, g.voteWhy + kMaxPlayers, int8_t(kVoteFree)); }
+    } voteWhyClear{G};
     agendaNegotiations(order);  // Negotiations: deals before the vote
     const bool repGov = lawInPlay(G, "rep_govt");
     // (0.81.0) Absol's Representative Government: "votes equal to the number of planets exhausted ... A player that exhausts Mecatol Rex

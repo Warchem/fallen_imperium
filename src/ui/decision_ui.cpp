@@ -11,6 +11,7 @@
 #include <set>
 
 #include "ai/ai.h"
+#include "engine/tf.h"
 #include "engine/map.h"
 #include "engine/query.h"
 #include "engine/rules.h"
@@ -27,7 +28,11 @@
 
 using namespace ti;
 
-Rect decisionPanelRect() { return Rect{6, 26, 410, 362}; }  // leaves room for the event feed below
+Rect decisionPanelRect() { return Rect{6, 26, decisionPanelWidth(), 362}; }  // leaves room for the event feed below
+int& decisionPanelWidth() {
+    static int w = 410;
+    return w;
+}
 
 namespace {
 
@@ -568,6 +573,10 @@ int optionSystem(const Game& g, const Decision& d, const Option& o) {
 bool planetsOnMap(const Game& g, const Decision& d) {
     if (d.kind != DecisionKind::Pick || d.onMap || d.maxPick != 1 || d.minPick != 1) return false;
     if (d.tag == Tag::VoteOutcome) return false;  // (a vote keeps its list: the votes so far, the agenda's outcomes side by side)
+    // (0.89.90, a tester: "making me move sleeper tokens once I have 3, even though there are 5") Terragenesis' first answer is
+    // "Place a new sleeper token" - not on the map; with sleepers in 2+ systems the map pick lit up only the moves and tucked the
+    // new token into its "Also:" line. It keeps its list: place a new one (first, chosen), move one, or none.
+    if (d.tag == Tag::Faction && d.ability == int(Ab::Terragenesis)) return false;
     std::vector<int> sys;
     for (const Option& o : d.options)
         if (const int s = o.enabled ? optionSystem(g, d, o) : -1; s >= 0 && std::find(sys.begin(), sys.end(), s) == sys.end()) sys.push_back(s);
@@ -1806,9 +1815,10 @@ public:
                 continue;
             if (std::find(shipSystems.begin(), shipSystems.end(), int(s)) != shipSystems.end()) continue;
             if (!passableFor(g, p, int(s))) continue;
-            bool units = g.systems[s].space[p].count(UnitType::Fighter) || g.systems[s].space[p].groundForces();
+            bool units = g.systems[s].space[p].count(UnitType::Fighter) || g.systems[s].space[p].groundForces() ||
+                         avatarCount(g, p, g.systems[s].space[p]);  // (0.89.88: the Avatar of Mirrors)
             for (int16_t pl : g.systems[s].planets)
-                if (g.planets[pl].units[p].groundForces()) units = true;
+                if (g.planets[pl].units[p].groundForces() || avatarCount(g, p, g.planets[pl].units[p])) units = true;
             if (!units) continue;
             bool onRoute = false;
             for (const Carrier& c : carriers)
@@ -1821,8 +1831,8 @@ public:
             bool header = false;
             for (int16_t pl : g.systems[act].planets) {
                 const Force& pf = g.planets[pl].units[p];
-                for (UnitType ut : {UnitType::Infantry, UnitType::Mech}) {
-                    if (!pf.count(ut)) continue;
+                for (UnitType ut : {UnitType::Infantry, UnitType::Mech, UnitType::Monument}) {
+                    if (!pf.count(ut) || (ut == UnitType::Monument && !avatarMech(g, p))) continue;  // (0.89.88: the Avatar of Mirrors)
                     if (!header) {
                         Row h;
                         h.header = true;
@@ -1831,7 +1841,7 @@ public:
                         header = true;
                     }
                     Row r;
-                    r.label = std::string("  ") + unitTypeName(ut, true) + " on " + kPlanets[g.planets[pl].def].name;
+                    r.label = std::string("  ") + (ut == UnitType::Monument ? unitLabel(g, p, ut) : unitTypeName(ut, true)) + " on " + kPlanets[g.planets[pl].def].name;
                     r.sub = std::to_string(pf.count(ut)) + " there, carried";
                     r.max = pf.count(ut);
                     r.a = act;
@@ -2092,9 +2102,10 @@ protected:
     // a stop with our fighters / ground forces: rows to pick them up (if the list doesn't have them yet)
     void addPickupRows(int s) {
         const int p = d_.player;
-        bool units = g_.systems[size_t(s)].space[size_t(p)].count(UnitType::Fighter) || g_.systems[size_t(s)].space[size_t(p)].groundForces();
+        bool units = g_.systems[size_t(s)].space[size_t(p)].count(UnitType::Fighter) || g_.systems[size_t(s)].space[size_t(p)].groundForces() ||
+                     avatarCount(g_, p, g_.systems[size_t(s)].space[size_t(p)]);  // (0.89.88: the Avatar of Mirrors)
         for (int16_t pl : g_.systems[size_t(s)].planets)
-            if (g_.planets[size_t(pl)].units[size_t(p)].groundForces()) units = true;
+            if (g_.planets[size_t(pl)].units[size_t(p)].groundForces() || avatarCount(g_, p, g_.planets[size_t(pl)].units[size_t(p)])) units = true;
         if (!units || g_.systems[size_t(s)].hasToken(p)) return;
         for (const Row& r : rows_)
             if (r.header && !r.info && r.a == s) return;
@@ -2179,7 +2190,7 @@ protected:
             if (!f.n[t]) continue;
             UnitType ut = UnitType(t);
             const bool shipLike = movesAsShip(g_, p, ut);  // ships and floating factories
-            if (isStructure(ut) && !shipLike) continue;
+            if (isStructure(ut) && !shipLike && !(ut == UnitType::Monument && avatarMech(g_, p))) continue;  // (0.89.88: the Avatar - carried)
             Reach rch = shipReach(g_, p, s, act, ut, moveBonusMax(g_, p));
             if (shipLike && ut != UnitType::Fighter && !rch.ok) continue;
             if (pickupOnly && shipLike && ut != UnitType::Fighter) continue;
@@ -2211,12 +2222,14 @@ protected:
             }
         for (int16_t pl : g_.systems[s].planets) {
             const Force& pf = g_.planets[pl].units[p];
-            for (UnitType ut : {UnitType::Infantry, UnitType::Mech, UnitType::PDS, UnitType::SpaceDock}) {
+            for (UnitType ut : {UnitType::Infantry, UnitType::Mech, UnitType::PDS, UnitType::SpaceDock, UnitType::Monument}) {
                 if (!pf.count(ut)) continue;
-                if (isStructure(ut) && (!mini || pickupOnly)) continue;
+                const bool avatar = ut == UnitType::Monument && avatarMech(g_, p);  // (0.89.88) the Avatar of Mirrors: a mech
+                if (ut == UnitType::Monument && !avatar) continue;
+                if (isStructure(ut) && !avatar && (!mini || pickupOnly)) continue;
                 Row r;
-                r.label = std::string("  ") + unitTypeName(ut, true) + " on " + kPlanets[g_.planets[pl].def].name;
-                r.sub = std::to_string(pf.count(ut)) + (isStructure(ut) ? " there, no capacity needed" : " there, carried");
+                r.label = std::string("  ") + (avatar ? unitLabel(g_, p, ut) : unitTypeName(ut, true)) + " on " + kPlanets[g_.planets[pl].def].name;
+                r.sub = std::to_string(pf.count(ut)) + (isStructure(ut) && !avatar ? " there, no capacity needed" : " there, carried");
                 r.max = pf.count(ut);
                 r.a = s;
                 r.b = pl;
@@ -2273,7 +2286,7 @@ protected:
         const int cap = forceCapacity(g_, d_.player, after);  // ships and floating factories
         return {"Ships arriving: " + std::to_string(arriving.nonFighterShips()) + " (fleet limit " +
                     std::to_string(fleetLimit(g_, d_.player)) + ")",
-                "Capacity used: " + std::to_string(after.count(UnitType::Fighter) + after.groundForces()) + " / " +
+                "Capacity used: " + std::to_string(after.count(UnitType::Fighter) + after.groundForces() + avatarCount(g_, d_.player, after)) + " / " +
                     std::to_string(cap + dockFighterSlots(g_, d_.player, d_.system))};
     }
     bool hasSuggestion() const override { return true; }
@@ -2803,6 +2816,16 @@ private:
     bool notNow_ = false, go_ = false, skip_ = false;
     uint32_t now_ = 0;
 };
+
+void DecisionUI::tfWords() {
+    if (!tfOn(g_)) return;
+    tfRename(d_.prompt);
+    tfRename(d_.context);
+    for (Option& o : d_.options) {
+        tfRename(o.label);
+        tfRename(o.detail);
+    }
+}
 
 std::unique_ptr<DecisionUI> makeDecisionUI(const Game& g, const Decision& d, MapView& map) {
     if (d.tag == Tag::StrategyPick && d.kind == DecisionKind::Pick && !d.options.empty())  // 0.58.4: the wheel

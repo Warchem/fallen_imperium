@@ -8,6 +8,6 @@ static const char* const kPortraitKeys[] = {
     "freesystems", "ghemina", "ghoti", "gledge", "augers", "kollecc", "kolume", "kortali",
     "kyro", "lanefir", "lizho", "khrask", "mirveda", "mortheus", "mykomentori", "nivyn",
     "nokar", "olradin", "rohdhna", "tnelis", "vaden", "vaylerian", "veldyr", "zealots",
-    "zelian", "atokera", "belkosea", "pharadn",
+    "zelian", "atokera", "belkosea", "pharadn", "qhet", "uydai",
 };
 static const int kPortraitFrames = 24, kPortraitSize = 64, kPortraitFrameMs = 125;

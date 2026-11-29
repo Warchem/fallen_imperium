@@ -11,7 +11,7 @@ namespace ti {
 
 std::vector<int> Rules::scorablePublic(int p) const {
     std::vector<int> v;
-    if (!controlsHomePlanets(G, p) && !fac(p, "saar")) return v;  // LRR 61.16 (Nomadic: the Saar may score anyway)
+    if (!controlsHomePlanets(G, p) && !tfab(p, "saar", tfa::Nomadic)) return v;  // LRR 61.16 (Nomadic: the Saar may score anyway)
     if (G.players[size_t(p)].noPublics) return v;  // The Silver Flame (Thunder's Edge)
     for (int16_t o : G.publicObjectives)
         if (!hasScored(G, p, o) && meetsObjective(G, p, o)) v.push_back(o);
@@ -70,6 +70,15 @@ bool Rules::payObjectiveCost(int p, int obj) {
 bool Rules::scoreObjective(int p, int obj) {
     Player& pl = G.players[p];
     if (!payObjectiveCost(p, obj)) return false;
+    // (0.89.0) Twilight's Fall: the specialty planets counted as technologies for it are exhausted
+    if (tfOn() && (!std::strcmp(kObjectives[obj].key, "diversify") || !std::strcmp(kObjectives[obj].key, "master_science"))) {
+        int c[4];
+        for (int k = 0; k < 4; ++k) c[k] = tfTechCount(G, p, TechColor(k));
+        std::vector<int> used;
+        tfSpecialtyCounts(G, p, 2, c, &used);
+        for (int x : used) G.planets[size_t(x)].exhausted = true;
+        if (!used.empty()) say(p, pn(p) + " exhausts " + std::to_string(used.size()) + " planet(s) with technology specialties for " + kObjectives[obj].name + ".");
+    }
     // (fixes 28, the tester's report) a leaked secret objective (Classified Document Leaks) scored by a player who doesn't hold
     // it is a public objective for them - not one of their 3 secret objectives (LRR 61.21)
     if (G.fixes >= 28 && kObjectives[obj].kind == 3 && std::find(pl.secrets.begin(), pl.secrets.end(), int16_t(obj)) == pl.secrets.end() &&
@@ -112,6 +121,7 @@ bool Rules::scoreObjective(int p, int obj) {
     if (scoredAsSecret(G, p, obj) && (G.modules & kModDiscordant) && G.players[size_t(p)].dsPubSecret != -2) dsSecretScored(p, obj);  // Turra Sveyar
     if (kObjectives[obj].kind != 3 && (G.modules & kModThundersEdge)) yinAscendant(p);  // Yin Ascendant (Yin breakthrough)
     if (brOn()) pharScored(p);  // (0.85.0) Dark Purpose (Pharad'n)
+    if (tfOn()) tfScored(p, obj);  // (0.89.0) Yin Ascendant's card
     return true;
 }
 
@@ -226,9 +236,19 @@ void Rules::drawSecret(int p) {
     if (G.secretDeck.empty()) return;
     int o = G.secretDeck.back();
     G.secretDeck.pop_back();
+    if (brOn()) o = garstil(p, 1, G.secretDeck, o);  // (0.88.0) Garstil (Uydai agent)
     Player& pl = G.players[p];
     pl.secrets.push_back(int16_t(o));
     E.revealed();
+    {  // (0.89.x, owner 2026-11-26: "when imperial allows players to draw secrets, the cards are not presented") the new secret,
+       // large, for its drawer only - display only, kept out of the log like the action cards' (old saves replay unchanged)
+        Event e;
+        e.kind = EventKind::CardDrawn;
+        e.player = int8_t(p);
+        e.count = int16_t(o);
+        e.card = 1;
+        E.emit(std::move(e));
+    }
     say(p, pn(p) + " draws a secret objective.");
     if (G.modules & kModDiscordant) dsSecretDrawn(p);  // Plausible Deniability (Tnelis)
     // LRR 61.21: at most 3 secret objectives in total, scored ones included.

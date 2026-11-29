@@ -103,7 +103,8 @@ void Rules::explorePlanet(int p, int planet) {
         say(p, std::string("The ") + exploreTypeName(ExploreType(type)) + " exploration deck is empty.");
         return;
     }
-    if (fac(p, "naaz") && ps.units[p].count(UnitType::Mech)) c = distantSuns(p, planet, type, c);  // Distant Suns
+    if (brOn() && museum < 0) c = garstil(p, 2 + type, G.exploreDeck[size_t(type)], c);  // (0.88.0) Garstil (Uydai agent)
+    if (tfab(p, "naaz", tfa::DistantSuns) && ps.units[p].count(UnitType::Mech)) c = distantSuns(p, planet, type, c);  // Distant Suns
     if (G.modules & kModDiscordant) c = dsRedraw(p, type, c);  // Vassa Hagi (Lanefir agent)
     if ((G.modules & kModDiscordant) && breakthroughsOn(G) && dsbtExploreCard(p, planet, c)) {  // Cryptic Insights (0.43.0)
         if (G.fixes >= 8) {  // 0.44.4: the planet was still explored
@@ -155,6 +156,7 @@ void Rules::exploreFrontier(int p, int sys) {
         say(p, "The frontier exploration deck is empty.");
         return;
     }
+    if (brOn()) c = garstil(p, 5, G.exploreDeck[size_t(ExploreType::Frontier)], c);  // (0.88.0) Garstil (Uydai agent)
     if (G.modules & kModDiscordant) c = dsFrontierRedraw(p, c);  // Voidsailors (Nivyn)
     {
         Event e;
@@ -289,7 +291,19 @@ void Rules::resolveExplore(int p, int c, int sys, int planet) {
                     if (pay(p, cost, false, "Freelancers", false, 0, 0, true)) {
                         addUnits(p, ut, 1, sys, isGroundForce(ut) ? planet : -1);
                         say(p, pn(p) + " produces 1 " + unitTypeName(ut) + " (Freelancers).", sys);
-                        if (G.modules & kModThundersEdge) phantomProducedOne(p, sys, ut, 1);  // Homesick Phantom (fixes 24)
+                        if ((G.modules & kModThundersEdge) || (tfOn() && G.fixes >= 46)) phantomProducedOne(p, sys, ut, 1);  // Homesick Phantom (fixes 24)
+                        // (fixes 49, owner 2026-11-29: "lakoes roots allow me to lay the mech down at any planet. When an exploration card
+                        // allowed me to produce, I produced the mech but it refused to allow me to place at any planet") Lakoe's Roots:
+                        // "When this unit is produced, place it on any planet you control" - Freelancers produces too (and The
+                        // Sharpened Edge: "When your flagship is placed")
+                        if (tfOn() && G.fixes >= 49 && (ut == UnitType::Mech || ut == UnitType::Flagship)) {
+                            int counts[kUnitTypes] = {};
+                            counts[int(ut)] = 1;
+                            const bool prev = notProductionAbility_;
+                            notProductionAbility_ = true;  // (not a unit's PRODUCTION: no Production Biomes)
+                            tfProduced(p, sys, counts, planet);
+                            notProductionAbility_ = prev;
+                        }
                         removeExcessCapacity(p, sys);
                         enforceFleetLimit(p);
                     }
@@ -480,6 +494,7 @@ void Rules::gainRelic(int p, const std::string& why) {
     int r = G.relicDeck.back();
     G.relicDeck.pop_back();
     E.revealed();
+    if (brOn()) r = garstil(p, 6, G.relicDeck, r);  // (0.88.0) Garstil (Uydai agent)
     if (G.modules & kModDiscordant) r = dsRelicDraw(p, r);  // Data Leak (Florzen), Underground Market
     if ((G.modules & kModDiscordant) && dsRelicGained(p, r)) return;  // A New Edifice (Lanefir): purged instead
     {

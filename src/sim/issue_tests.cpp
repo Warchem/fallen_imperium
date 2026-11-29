@@ -11,6 +11,8 @@
 #include "engine/query.h"
 #include "engine/rules.h"
 #include "engine/state.h"
+#include "ai/ai.h"
+#include "engine/rng.h"
 
 using namespace ti;
 
@@ -42,6 +44,71 @@ int issueTests(const std::string& outDir) {
                     unitsOnBoard(g, p, UnitType::Dreadnought), capturedFrom(g, p, UnitType::Dreadnought),
                     unitsAvailable(g, p, UnitType::Dreadnought), err.empty() ? "allowed" : ("refused - " + err).c_str());
         if (fixes >= 35 && !err.empty()) ++problems;
+    }
+    // (2026-11-25, the owner's tester) "Last Bastion selection of initial tech didn't trigger": a person seated as the Last
+    // Bastion in a Thunder's Edge game must be asked for the starting technology (fixed in 0.43.0, fixes >= 2).
+    {
+        Setup s;
+        s.players = 4;
+        s.human = 0;
+        s.seed = 91;
+        s.draft = 0;
+        s.modules = kModCodex | kModThundersEdge;
+        s.factions = {findFaction("bastion"), findFaction("sol"), findFaction("hacan"), findFaction("xxcha")};
+        Engine e;
+        e.start(s);
+        Rng rng(5);
+        bool asked = false;
+        for (int step = 0; step < 400 && e.waiting() && !asked; ++step) {
+            const Decision& d = e.decision();
+            if (d.player == 0 && d.tag == Tag::SetupTech) {
+                asked = true;
+                std::printf("Last Bastion (person, seat 0): asked \"%s\" with %d options:", d.prompt.c_str(), int(d.options.size()));
+                for (const Option& o : d.options) std::printf(" %s;", o.label.c_str());
+                std::printf("\n");
+                break;
+            }
+            e.answer(aiAnswer(e.game(), d, rng));
+        }
+        if (!asked) {
+            std::printf("Last Bastion (person, seat 0): NEVER ASKED for the starting technology\n");
+            ++problems;
+        }
+    }
+    // (2026-11-25, the owner's tester) "vuil'raith space docks do not have fixed production value of 5 instead they have res plus
+    // 5": a Dimensional Tear on Acheron (4 resources) and one built on a non-home planet.
+    {
+        Setup s;
+        s.players = 3;
+        s.human = -1;
+        s.autoplay = true;
+        s.seed = 78;
+        s.draft = 0;
+        s.factions = {findFaction("cabal"), findFaction("sol"), findFaction("hacan")};
+        for (int mods : {0, int(kModCodex | kModThundersEdge), int(kModCodex | kModThundersEdge | kModMonuments)}) {
+            s.modules = mods;
+            Engine e;
+            e.start(s);
+            Game& g = e.g();
+            const int p = 0;
+            const int home = g.players[p].homeSystem;
+            std::printf("Vuil'raith (modules %d): %s production at home %d (Acheron resources %d)", mods,
+                        unitDef(g, p, UnitType::SpaceDock).name, productionCapacity(g, p, home),
+                        planetResources(g, g.systems[size_t(home)].planets[0]));
+            if (productionCapacity(g, p, home) != 5) ++problems;
+            // a planet with resources elsewhere, theirs, with a Dimensional Tear on it
+            for (size_t sy = 0; sy < g.systems.size(); ++sy) {
+                if (int(sy) == home || g.systems[sy].home >= 0 || g.systems[sy].planets.empty()) continue;
+                const int pl = g.systems[sy].planets[0];
+                if (planetResources(g, pl) < 2 || g.planets[size_t(pl)].owner >= 0) continue;
+                g.planets[size_t(pl)].owner = int8_t(p);
+                g.planets[size_t(pl)].units[p].add(UnitType::SpaceDock, 1);
+                std::printf("; on %s (resources %d): %d\n", kPlanets[g.planets[size_t(pl)].def].name, planetResources(g, pl),
+                            productionCapacity(g, p, int(sy)));
+                if (productionCapacity(g, p, int(sy)) != 5) ++problems;
+                break;
+            }
+        }
     }
     std::printf("issues: %d problems\n", problems);
     return problems == 0 ? 1 : 0;

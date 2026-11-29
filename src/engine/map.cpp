@@ -799,6 +799,15 @@ void computeAdjacency(Game& g) {
         if (eventOn(g, kEvCosmic) && (s.d().anomalies & kScar))
             for (int j = 0; j < n; ++j)
                 if (j != i && (g.systems[j].d().anomalies & kScar)) link(j);
+        // Entangle (Twilight's Fall, 0.89.0): alpha / beta / gamma wormholes and gravity rifts adjacent during the movement
+        if (g.fx.tfEntangle) {
+            auto tangled = [&](int k) {
+                return (wormholesOf(g, k) & (kAlpha | kBeta | kGamma)) != 0 || (g.systems[size_t(k)].d().anomalies & kRift) != 0;
+            };
+            if (tangled(i))
+                for (int j = 0; j < n; ++j)
+                    if (j != i && !g.systems[size_t(j)].isHyperlane() && tangled(j)) link(j);
+        }
         // Abyssal Starpaths (Uncharted Space): two systems without planets joined for a tactical action
         if (g.fx.starA >= 0 && g.fx.starB >= 0) {
             if (i == g.fx.starA) link(g.fx.starB);

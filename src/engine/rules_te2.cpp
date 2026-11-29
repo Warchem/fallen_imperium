@@ -451,12 +451,12 @@ bool Rules::teResolve(int p, int card, const WinCtx* c) {
 // ------------------------------------------------------------------ the hooks
 void Rules::teTurnStart(int p) {
     G.players[size_t(p)].duress = -1;
-    if (!(G.modules & kModThundersEdge)) return;
+    if (!(G.modules & kModThundersEdge) && !tfOn()) return;  // (0.89.0: Stasis in Twilight's Fall)
     WinCtx w;
     w.w = Win::TurnStart;
     w.a = p;
     window(w);
-    obsidianTurnStart(p);  // Neural Parasite (Obsidian)
+    if (G.modules & kModThundersEdge) obsidianTurnStart(p);  // Neural Parasite (Obsidian)
 }
 
 bool Rules::teTurnEnd(int p) {

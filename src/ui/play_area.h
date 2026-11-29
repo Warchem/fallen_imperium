@@ -24,6 +24,7 @@ struct Item {
     uint32_t col = 0;    // frame colour
     int faction = -1;    // emblem (kFactions index)
     int unit = -1;       // UnitType (Axis Orders)
+    int note = -1;       // the promissory note (Kind::Note)
     int value = 0;       // die face (Omen), trade goods (Sowing), objective (Objective; -1 face down), side (Policy: 1 = "-")
     bool dim = false;    // used / exhausted
     bool glow = false;   // a card only the viewer may see (Oracle AI)

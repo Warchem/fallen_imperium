@@ -59,6 +59,7 @@ std::vector<int> holdersOf(const Game& g, const char* key) {
 bool sleepingWorldOn(const Game& g, int p, int planet) {
     if (!(g.modules & kModMonuments) || p < 0 || p >= g.numPlayers || planet < 0) return false;
     if (pyramidOn(g, p, planet)) return true;  // (0.85.0) Black Pyramid (Pharad'n): "treated as a structure and a ground force" - always
+    if (avatarCount(g, p, g.planets[size_t(planet)].units[size_t(p)]) > 0) return true;  // (0.89.88) Avatar of Mirrors: a mech - it fights
     int s = -1, pl = -1;
     return monAbilityAt(g, p, "khrask", &s, &pl) && pl == planet && g.planets[size_t(planet)].units[size_t(p)].count(UnitType::Monument) > 0;
 }

@@ -1,6 +1,7 @@
 #include "engine/data.h"
 
 #include <cstring>
+#include <string>
 
 namespace ti {
 
@@ -151,10 +152,12 @@ const char* factionShortName(int f) {
                  {"mahact", "Mahact"},   {"nomad", "Nomad"},    {"naaz", "Naaz-Rokha"},   {"titans", "Titans of Ul"},
                  {"keleres", "Keleres"}, {"bastion", "Last Bastion"}, {"ralnel", "Ral Nel"}, {"crimson", "Crimson"},
                  {"deepwrought", "Deepwrought"}, {"firmament", "Firmament"}, {"obsidian", "Obsidian"},
-                 {"atokera", "Atokera"}, {"belkosea", "Belkosea"}, {"pharadn", "Pharad'n"}};  // (0.85.2: Blue Reverie)
+                 {"atokera", "Atokera"}, {"belkosea", "Belkosea"}, {"pharadn", "Pharad'n"}, {"qhet", "Qhet"}};  // (0.85.2: Blue Reverie)
     if (f < 0 || f >= kFactionCount) return "?";
     for (const auto& n : names)
         if (!std::strcmp(n.key, kFactions[f].key)) return n.name;
+    for (int k = 0; k < kTfKingCount; ++k)  // (0.89.0) the Mahact kings
+        if (kTfKings[k].faction == f) return kTfKings[k].shortName;
     return kFactions[f].name;
 }
 
@@ -351,6 +354,9 @@ const KeyText kTechText[] = {
     {"dsatoky", "Once during each of your actions, choose 1 of your units and 1 unit ability. That unit gains that unit ability with a value of 3, if applicable, until the end of that action.", true},
     {"dsbelky", "At any time, you may exhaust this card to ready 1 non-technology component other than a strategy card in your play area.", true},  // (0.84.0)
     {"dspharb", "After you activate a system, you may choose 1 anomaly on the game board; that anomaly has no effect until the end of this tactical action.", true},  // (0.85.0)
+    // (0.88.0) the Uydai Conclave (rules_br5.cpp)
+    {"dsuydag", "During the action phase, you may exhaust this card and spend any amount of influence to place 1 infantry from your reinforcements on a number of different planets you control equal to the influence spent.", true},
+    {"dsuydab", "After you activate a system, you may exhaust this card to allow your ships and units they transport to move out of systems that contain your command tokens during this tactical action.", true},
 };
 }  // namespace
 
@@ -598,22 +604,37 @@ bool objectiveImplemented(int o) {
 }
 
 // ---------------------------------------------------------------------------
-const char* strategyName(int c) {
-    static const char* n[] = {"Leadership", "Diplomacy", "Politics", "Construction",
-                              "Trade",      "Warfare",   "Technology", "Imperial"};
-    return (c >= 0 && c < kStrategyCards) ? n[c] : "?";
-}
-
 // 0.43.3 (tester): with Thunder's Edge, its revised Construction and Warfare (set when a game starts or opens)
 bool g_teStrategy = false;
 bool g_monStrategy = false;  // (0.82.0) Monuments+'s Construction card
-void setStrategyTexts(bool thundersEdge, bool monuments) {
+bool g_tfStrategy = false;   // (0.89.0) Twilight's Fall: Lux .. Aeterna
+
+const char* strategyName(int c) {
+    static const char* n[] = {"Leadership", "Diplomacy", "Politics", "Construction",
+                              "Trade",      "Warfare",   "Technology", "Imperial"};
+    if (g_tfStrategy && c >= 0 && c < kStrategyCards) return kTfStrategy[c].name;
+    return (c >= 0 && c < kStrategyCards) ? n[c] : "?";
+}
+void setStrategyTexts(bool thundersEdge, bool monuments, bool twilight) {
     g_teStrategy = thundersEdge;
     g_monStrategy = monuments;
+    g_tfStrategy = twilight;
 }
+bool twilightStrategy() { return g_tfStrategy; }
 
 // (0.61.0, the strategy card pass: the cards' wording - AsyncTI4 strategy_cards/pok.json and te.json)
 const char* strategyPrimary(int c) {
+    // (0.89.88) Monuments+'s Civitas (the owner's v3.1 card file "TF Monuments Civitas SC") replaces Twilight's Fall's - the card's words
+    if (g_tfStrategy && g_monStrategy && c == 3)
+        return "Either place 1 structure on a planet you control or use the PRODUCTION ability of 1 of your space docks. Place 1 "
+               "structure on a planet you control. If your monument is not on the board, you may place it.";
+    if (g_tfStrategy && c >= 0 && c < kStrategyCards) {  // (0.89.0) the Twilight's Fall cards' words, clauses in one line
+        static std::string t[kStrategyCards];
+        if (t[c].empty())
+            for (const char* x : kTfStrategy[c].primary)
+                if (x && *x) t[c] += (t[c].empty() ? "" : " ") + std::string(x);
+        return t[c].c_str();
+    }
     // (0.82.0) Monuments+'s Construction replaces the others (owner 2026-11-21) - the card's wording
     if (g_monStrategy && c == 3)
         return "Either place 1 structure on a planet you control or use the PRODUCTION ability of 1 of your space docks. Place 1 "
@@ -644,6 +665,9 @@ const char* strategyPrimary(int c) {
 }
 
 const char* strategySecondary(int c) {
+    if (g_tfStrategy && g_monStrategy && c == 3)  // (0.89.88) Monuments+'s Civitas
+        return "Spend 1 token from your strategy pool to place 1 non-monument structure on a planet you control.";
+    if (g_tfStrategy && c >= 0 && c < kStrategyCards) return kTfStrategy[c].secondary;
     if (g_monStrategy && c == 3) return "Spend 1 token from your strategy pool to place 1 non-monument structure on a planet you control.";
     if (g_teStrategy && c == 3) return "Spend 1 token from your strategy pool to place 1 structure on a planet you control.";
     if (g_teStrategy && c == 5)

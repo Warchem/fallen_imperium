@@ -12,7 +12,8 @@
 //                    in a system with their ships (productionCore, fighters only).
 //   Caled          - in a combat in the active system: 1 of the opponent's ships there, the opponent choosing which (destroyed, not a
 //                    hit), when the active system lies straight along a hex direction from Caled's with no anomaly on the way
-//                    (query caledLine; hyperlanes count as empty systems).
+//                    (query caledLine; hyperlanes count as empty systems). Fixes 45 (owner 2026-11-25 "Any active system"): also outside
+//                    a combat, once a system is active - after the activation and after movement (brCaledWindow).
 //   Glatison       - the card repairs all their damaged units everywhere; other players' units in its system lose SUSTAIN DAMAGE
 //                    (query sustainBlockedAt); ANTI-FIGHTER BARRAGE 4 (x2) in its system's space combats they fight (brExtraDice).
 //   Grom           - a die at 4 for each other player's fighter in its system or an adjacent one.
@@ -195,7 +196,13 @@ bool Rules::brSwUsable(int p, int k, int att, int def, int sys, bool mon) const 
             return false;
         }
         case kSwCaled: {
-            if (att < 0 || sys != G.activeSystem || (p != att && p != def)) return false;
+            if (att < 0) {  // (fixes 45, owner 2026-11-25: "any active system") outside a combat: another player's ships in the active system
+                if (G.fixes < 45 || sys < 0 || sys != G.activeSystem || !caledLine(G, home, sys)) return false;
+                for (int t = 0; t < kSides; ++t)
+                    if (t != p && (t < G.numPlayers || t == kNeutral) && G.systems[size_t(sys)].space[size_t(t)].ships() > 0) return true;
+                return false;
+            }
+            if (sys != G.activeSystem || (p != att && p != def)) return false;
             const int opp = p == att ? def : att;
             return opp >= 0 && G.systems[size_t(sys)].space[size_t(opp)].ships() > 0 && caledLine(G, home, sys);
         }
@@ -481,6 +488,12 @@ void Rules::brFreeOptions(int p, std::vector<Option>& o) {
     for (int k = 0; k < kSuperweaponCount; ++k)
         if (brSwUsable(p, k, -1, -1, -1))
             o.push_back({660 + k, std::string("Superweapon: ") + kSuperweapons[k].name, std::string(kSuperweapons[k].text) + " Doesn't use your action."});
+    // (fixes 45) Caled on the turn menu: shown, greyed, with when it can fire (no system is active yet)
+    if (G.fixes >= 45 && swCardReady(G, p, kSwCaled))
+        o.push_back({660 + kSwCaled, "Superweapon: Caled (when a system is active)",
+                     "Caled fires once a system is active - after an activation, after movement or in a combat round - when its line reaches "
+                     "another player's ships there. The game asks you then.",
+                     false});
     const int c = convictionOf(G, p);
     if (c >= 0 && !G.planets[size_t(c)].abilityExhausted && pl.commodities < commodityCap(G, pl))
         o.push_back({665, "S.O.L.G. Industries Group (Conviction)", "Exhaust it to gain 2 commodities. Doesn't use your action."});
@@ -510,6 +523,49 @@ bool Rules::brFreeAction(int p, int id) {
     if (id == 667) return brTrinity(p, -1);
     if (id == 668) return brArmageddonUse(p, -1, -1, -1);
     return false;
+}
+
+// (fixes 45 - the owner's answer 2026-11-25 11:53, "Any active system": the card's "At any time ... in the active system") Caled once a
+// system is active, not only in a combat: right after the activation (before anything moves) and after movement (before space cannon
+// and combat); each combat round stays (brAnyTime). Asked only when its line reaches the active system and another player has ships
+// there - "your opponent" outside a combat is any other player with ships there (neutral units too); that player chooses the ship
+// (S5). A person may answer "Not this round". The active player is asked first, then the others in initiative order.
+void Rules::brCaledWindow(int sys) {
+    if (!brOn() || G.fixes < 45 || sys < 0 || sys != G.activeSystem) return;
+    std::vector<int> order{G.activePlayer};
+    for (int q : initiativeOrder(G))
+        if (q != G.activePlayer) order.push_back(q);
+    for (int q : order) {
+        if (q < 0 || q >= G.numPlayers || G.players[size_t(q)].eliminated || caledQuiet_[q] == G.round) continue;
+        const bool card = brSwUsable(q, kSwCaled, -1, -1, sys);
+        const bool mon = !card && brSwUsable(q, kSwCaled, -1, -1, sys, true);  // (Armageddon Project with a token on Caled)
+        if (!card && !mon) continue;
+        std::vector<Option> o;
+        for (int t = 0; t < kSides; ++t) {
+            if (t == q || (t >= G.numPlayers && t != kNeutral)) continue;
+            const Force& f = G.systems[size_t(sys)].space[size_t(t)];
+            if (f.ships() <= 0) continue;
+            std::string what;
+            for (int u : kShipIdx)
+                if (f.n[u]) what += (what.empty() ? "" : ", ") + std::to_string(f.n[u]) + " " + unitTypeName(UnitType(u), f.n[u] > 1);
+            o.push_back({1000 + t, std::string("Fire at ") + (t == kNeutral ? std::string("the neutral") : pn(t) + "'s") + " ships",
+                         what + (t == kNeutral ? "" : " - " + pn(t) + " chooses which is destroyed.")});
+        }
+        if (o.empty()) continue;
+        o.push_back({-1, "Don't", "Keep Caled ready."});
+        if (G.players[size_t(q)].human) o.push_back({-2, "Not this round", "Don't ask about Caled again until the next round."});
+        curValue_ = sys;
+        curFor_ = o[0].id - 1000;
+        const int c = fpick(q, Ab::BrCaledFire,
+                            std::string(mon ? monName(monumentIndex("belkosea")) + " (Caled)" : "Caled") + ": destroy 1 of another player's ships in " +
+                                sysName(sys) + "?",
+                            o, kSuperweapons[kSwCaled].text);
+        curFor_ = -1;
+        curValue_ = 0;
+        if (c == -2) caledQuiet_[q] = int16_t(G.round);
+        if (c < 1000) continue;
+        brUseSw(q, kSwCaled, q, c - 1000, sys, mon);
+    }
 }
 
 // "At any time" in a combat side fights: superweapon cards, Synchrony Matrix, Trinity Stockpile (the planet fought over)
@@ -554,6 +610,8 @@ void Rules::brAnyTime(int side, int att, int def, int sys, int planet) {
 // Spike (Belkosea hero), Mercenary Sortie (note) - "At the start of combat"
 void Rules::brCombatStart(int att, int def, int sys, int planet) {
     if (planet >= 0) pharGroundStart(att, def, planet);  // (0.85.0) Avhkan (Pharad'n commander)
+    if (planet >= 0) qhetGroundStart(att, def, planet);  // (0.87.0) Duranium Outfitting (Qhet breakthrough)
+    if (planet >= 0) uydaiInvaded(def, att, planet);     // (0.88.0) Narrow Way (Uydai): 2 infantry onto the invaded planet
     brSpike_ = 0;
     brNoAsk_ = 0;
     brSortie_ = -1;
@@ -638,6 +696,9 @@ void Rules::brSortieBack() {
 void Rules::brCombatRoundStart(int att, int def, int sys, int planet, int round, RollMods* mods) {
     const bool space = planet < 0;
     if (round == 2) brSortieBack();
+    qhetCombatRoundEnd();                      // (0.87.0) Alloy Shipments: back after the round it was played in
+    qhetRoundStart(att, def, sys, planet);     // ... and played at the start of a round
+    if (!space) uydaiRoundMods(att, def, round, mods);  // (0.88.0) Fulgurite (Uydai mech)
     for (int side : {att, def}) {
         if (side < 0 || side >= G.numPlayers || G.players[size_t(side)].eliminated) continue;
         const int opp = side == att ? def : att;
@@ -714,6 +775,8 @@ bool Rules::brSpikeOn(int side) const { return side >= 0 && side < kSides && ((b
 // The end of a combat: Spike readies after a loss ("After you lose a combat, ready this card."); Mercenary Sortie goes back
 void Rules::brCombatEnd(int att, int def, int sys, int planet) {
     brSortieBack();
+    qhetCombatRoundEnd();  // (0.87.0) Alloy Shipments back after the last round
+    if (planet >= 0) qhetGroundEnd(planet);  // ... Duranium Outfitting's SUSTAIN DAMAGE ends
     for (int side : {att, def}) {
         if (side < 0 || side >= G.numPlayers || !fac(side, "belkosea")) continue;
         const int opp = side == att ? def : att;
@@ -774,8 +837,19 @@ bool Rules::wyvernsLand(int p, int sys) const {
 // system do not affect ships' movement."
 void Rules::brActivated(int p, int sys) {
     if (!brOn() || G.fx.razalkaSys >= 0) return;
-    const int user = agentUser(p, "belkosea");
-    if (user < 0) return;
+    // who may use it: before fixes 45 its owner for themselves or for a player it was promised to (agentUser); fixes 45 (the Blue
+    // Reverie debug pass - as the Discordant Stars agents): a person holding it may use it on any player's activation (asked in
+    // initiative order, "not again this round"); a bot still only for itself or a promise
+    std::vector<int> users;
+    if (G.fixes >= 45) {
+        for (int o : initiativeOrder(G))
+            if (!G.players[size_t(o)].eliminated && canUseAgent(o, "belkosea") &&
+                (o == p || G.agentFor[size_t(o)] == p || (G.players[size_t(o)].human && razalkaQuiet_[o] != G.round)))
+                users.push_back(o);
+    } else if (const int u = agentUser(p, "belkosea"); u >= 0) {
+        users.push_back(u);
+    }
+    if (users.empty()) return;
     std::vector<Option> o;
     for (size_t s = 0; s < G.systems.size(); ++s) {
         if (int(s) == sys || G.systems[s].offBoard) continue;
@@ -789,19 +863,27 @@ void Rules::brActivated(int p, int sys) {
     }
     if (o.empty()) return;
     o.push_back({-1, "Don't", ""});
-    curFor_ = p;
-    curValue_ = sys;
-    const int c = fpick(user, Ab::BrRazalka,
-                        user == p ? std::string("Razalka Gris: move through other players' ships in which system?")
-                                  : "Razalka Gris: let " + pn(p) + "'s ships move through other players' ships in which system?",
-                        o, "Exhaust Razalka Gris: until the end of movement, other players' ships there don't block movement.", true);
-    curFor_ = -1;
-    curValue_ = 0;
-    if (c < 0) return;
-    spendAgent(user, "belkosea");
-    agentDone(user, p);
-    G.fx.razalkaSys = int16_t(c);
-    bkEvent(E, user, "Razalka Gris", pn(p) + "'s ships may pass the ships in " + sysName(c) + " this movement (Razalka Gris).", c);
+    for (int user : users) {
+        std::vector<Option> oo = o;
+        const bool quiet = G.fixes >= 45 && user != p && G.agentFor[size_t(user)] != p && G.players[size_t(user)].human;
+        if (quiet) oo.push_back({-2, "Don't, and don't ask again this round", "You'll be asked again next round."});
+        curFor_ = p;
+        curValue_ = sys;
+        const int c = fpick(user, Ab::BrRazalka,
+                            user == p ? std::string("Razalka Gris: move through other players' ships in which system?")
+                                      : "Razalka Gris: let " + pn(p) + "'s ships move through other players' ships in which system?",
+                            oo, "Exhaust Razalka Gris: until the end of movement, other players' ships there don't block movement.", true);
+        curFor_ = -1;
+        curValue_ = 0;
+        if (c == -2) razalkaQuiet_[user] = int16_t(G.round);
+        if (c < 0) continue;
+        spendAgent(user, "belkosea");
+        if (G.fixes >= 45) agentUsedFor(user, p);
+        else agentDone(user, p);
+        G.fx.razalkaSys = int16_t(c);
+        bkEvent(E, user, "Razalka Gris", pn(p) + "'s ships may pass the ships in " + sysName(c) + " this movement (Razalka Gris).", c);
+        return;
+    }
 }
 
 }  // namespace ti

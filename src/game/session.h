@@ -15,6 +15,7 @@
 #include "ai/ai.h"
 
 #include "engine/engine.h"
+#include "game/fog.h"
 
 struct FeedLine {
     std::string text;
@@ -32,6 +33,13 @@ public:
     bool loadSaved(std::string* err);
     static bool saveExists();
     static bool fileExists(const std::string& path);
+    // (0.89.91, owner: "a separate continue for Twilight's Fall ... saved games for casual games, leagues, and campaigns") Twilight's
+    // Fall keeps its own save next to savegame.ti4 (casual games; leagues have theirs, league-<id>.ti4), continued from
+    // Campaigns > Twilight's Fall
+    static std::string twilightPath();
+    static bool twilightSaved() { return fileExists(twilightPath()); }
+    // a Twilight's Fall game saved in savegame.ti4 before it had its own slot (0.89.1 - 0.89.90) moves there (at start)
+    static void moveOldTwilightSave();
     // League mode (0.80.0): a league game keeps its own save file (its own slot) and says which league it belongs to
     void setSavePath(const std::string& p) { path_ = p; }
     const std::string& path() const { return path_.empty() ? savePath() : path_; }
@@ -95,10 +103,19 @@ public:
     bool hurrying() const { return hurry_; }  // (0.69.0) A held: the events fly by
     // (0.74.0) An A.I. seat is playing its options out (the look-ahead): which seat, or -1
     int thinking() const { return think_ ? engine_.decision().player : -1; }
+    // (0.89.88) Fog of war (New Game > Game options): on for this game, a person at the device, the game not over
+    bool fogOn() const;
+    // what the seat at the device sees and remembers (nullptr: no fog) - brought up to date when asked
+    const fog::View* fogView();
+    // the game log as that seat saw it (the Log screen in a fog game: only what was shown)
+    const std::deque<std::string>& fogLog() const { return fogLog_; }
+    // a counter that moves on with every change to the game (an answer, an undo, a load)
+    uint64_t version() const { return version_; }
 
 private:
     void absorbEvents();
     void rebuildFeed();
+    bool fogHides(const ti::Event& e);  // (0.89.88) an event the seat at the device can't see: not shown, not in the feed
     int viewer() const { return viewer_ >= 0 ? viewer_ : engine_.setup().human; }
     int viewer_ = -1;  // hot-seat: the human seat at the device (-1 = the primary seat)
     std::string path_, league_;
@@ -118,4 +135,10 @@ private:
     int combatSides_[2] = {-1, -1};
     int unsavedAnswers_ = 0;
     std::unique_ptr<ti::AiThinkJob> think_;  // (0.74.0) the A.I.'s look-ahead, run a little each frame
+    // (0.89.88) fog of war: one memory per seat (hot-seat: each person their own), the state counter, a combat out of sight
+    // (1) or in sight (2) - all its dice and losses go the same way - and the log as the seat saw it
+    uint64_t version_ = 1;
+    fog::View fogs_[ti::kMaxPlayers];
+    int fogCombat_ = 0;
+    std::deque<std::string> fogLog_;
 };

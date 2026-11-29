@@ -51,7 +51,7 @@ std::string tgs(int n) { return std::to_string(n) + (n == 1 ? " trade good" : " 
 // At the start of the strategy phase: refill commodities, then gain 1 trade good.
 void Rules::councilPatronage() {
     for (int p = 0; p < G.numPlayers; ++p) {
-        if (!fac(p, "keleres") || G.players[p].eliminated) continue;
+        if (!tfab(p, "keleres", tfa::PuppetCouncil) || G.players[p].eliminated) continue;  // (0.89.0: Puppet Council = Council Patronage)
         Player& pl = G.players[p];
         const int before = pl.commodities;
         pl.commodities = int8_t(refreshTo(G, pl));
@@ -389,7 +389,7 @@ int Rules::xanderOffer(int payer, int amount, bool influence, bool mixed) {
         curFor_ = -1;
         return -1;
     }
-    spendAgent(user, "keleres");
+    if (!spendAgent(user, "keleres")) return -1;  // (0.89.1 Twilight's Fall: Shatter)
     agentDone(user, payer);
     return user;
 }

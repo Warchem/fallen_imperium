@@ -21,13 +21,24 @@ namespace {
 
 uint32_t hex(uint32_t v) { return rgb(int(v >> 16) & 255, int(v >> 8) & 255, int(v) & 255); }
 
-// the pictures, loaded once (monuments/<key>.png next to the game, else assets/monuments/<key>.png)
+// the pictures, loaded when first shown (monuments/<key>.png next to the game, else assets/monuments/<key>.png). Kept as palette
+// indices (the strips are paletted PNGs: 1.2 MB each instead of 4.9 MB as RGBA); on the Miyoo (~100 MB of memory) at most 10 stay
+// loaded - the least recently drawn goes first (0.88.0: the Miyoo package hadn't shipped the pictures at all).
 struct Strip {
     std::string key;
-    Image img;
+    std::vector<uint8_t> idx;
+    uint32_t pal[256] = {};
+    int w = 0, h = 0;
     bool ok = false;
+    uint32_t used = 0;
 };
 std::vector<Strip> g_strips;
+uint32_t g_clock = 0;
+#ifdef __arm__
+constexpr size_t kMaxLoaded = 10;
+#else
+constexpr size_t kMaxLoaded = 100;
+#endif
 
 bool loadFile(const std::string& path, Image& out) {
     FILE* f = std::fopen(path.c_str(), "rb");
@@ -40,15 +51,55 @@ bool loadFile(const std::string& path, Image& out) {
     return decodePicture(b.data(), b.size(), out);
 }
 
-const Image* stripFor(const char* key) {
-    for (const Strip& s : g_strips)
-        if (s.key == key) return s.ok ? &s.img : nullptr;
+bool palettize(const Image& img, Strip& s) {
+    s.w = img.w, s.h = img.h;
+    s.idx.assign(size_t(img.w) * size_t(img.h), 0);
+    std::vector<uint32_t> keys(1024, 0);  // open hash colour -> palette index + 1 (0 = empty)
+    std::vector<uint16_t> vals(1024, 0);
+    int used = 0;
+    for (size_t i = 0; i < img.px.size(); ++i) {
+        const uint32_t v = img.px[i] | 0xFF000000u;
+        size_t h = size_t((v * 2654435761u) >> 22);
+        while (vals[h] && keys[h] != v) h = (h + 1) & 1023;
+        if (!vals[h]) {
+            keys[h] = v;
+            if (used < 256) s.pal[used] = v, vals[h] = uint16_t(++used);
+            else vals[h] = 256;  // more than 256 colours (pack_monuments.py makes <= 256): the overflow shares the last entry
+        }
+        s.idx[i] = uint8_t(vals[h] - 1);
+    }
+    return true;
+}
+
+const Strip* stripFor(const char* key) {
+    ++g_clock;
+    for (Strip& s : g_strips)
+        if (s.key == key) {
+            s.used = g_clock;
+            if (s.ok || s.w < 0) return s.ok ? &s : nullptr;  // w < 0: no picture for this monument
+        }
+    // make room: drop the least recently drawn loaded strip
+    size_t loaded = 0;
+    for (const Strip& s : g_strips) loaded += s.ok ? 1 : 0;
+    while (loaded >= kMaxLoaded) {
+        size_t old = g_strips.size();
+        for (size_t i = 0; i < g_strips.size(); ++i)
+            if (g_strips[i].ok && (old == g_strips.size() || g_strips[i].used < g_strips[old].used)) old = i;
+        if (old == g_strips.size()) break;
+        g_strips.erase(g_strips.begin() + long(old));
+        --loaded;
+    }
+    for (size_t i = 0; i < g_strips.size(); ++i)
+        if (g_strips[i].key == key) g_strips.erase(g_strips.begin() + long(i));
     Strip s;
     s.key = key;
-    s.ok = loadFile(std::string("monuments/") + key + ".png", s.img) || loadFile(std::string("assets/monuments/") + key + ".png", s.img);
-    s.ok = s.ok && s.img.w >= kArtW * kArtFrames && s.img.h >= kArtH;
+    s.used = g_clock;
+    Image img;
+    s.ok = loadFile(std::string("monuments/") + key + ".png", img) || loadFile(std::string("assets/monuments/") + key + ".png", img);
+    s.ok = s.ok && img.w >= kArtW * kArtFrames && img.h >= kArtH && palettize(img, s);
+    if (!s.ok) s.w = -1, s.idx.clear();
     g_strips.push_back(std::move(s));
-    return g_strips.back().ok ? &g_strips.back().img : nullptr;
+    return g_strips.back().ok ? &g_strips.back() : nullptr;
 }
 
 std::string upper(std::string s) {
@@ -118,6 +169,21 @@ void placeIcon(Canvas& c, uint16_t bit, int x, int y, int s, bool crossed) {
             c.fillCircle(cx + r * 0.6f, cy - r * 0.6f, r * 0.13f, rgb(150, 200, 230));
             break;
         }
+        case kMonSpaceOwned: {  // (0.89.88) the Halo Cortex: a star over a crescent world - the card's space mark
+            const float cx = float(x + s / 2), cy = float(y + s / 2), r = float(s) * 0.5f;
+            c.fillCircle(cx, cy, r, rgb(14, 20, 40));
+            c.ring(cx, cy, r * 0.92f, 1.2f, rgb(150, 190, 255));
+            c.fillCircle(cx + r * 0.08f, cy + r * 0.18f, r * 0.5f, rgb(200, 205, 215));
+            c.fillCircle(cx + r * 0.28f, cy + r * 0.02f, r * 0.46f, rgb(14, 20, 40));  // (the crescent)
+            float sx[8], sy[8];
+            for (int k = 0; k < 8; ++k) {
+                const float a = float(k) * 0.7854f - 1.5708f, rr = (k % 2 ? 0.1f : 0.32f) * r;
+                sx[k] = cx - r * 0.3f + rr * std::cos(a);
+                sy[k] = cy - r * 0.32f + rr * std::sin(a);
+            }
+            c.fillPolygon(sx, sy, 8, rgb(255, 255, 255));
+            break;
+        }
         case kMonEmpty: {
             const float cx = float(x + s / 2), cy = float(y + s / 2), r = float(s) * 0.5f;
             float hx[6], hy[6];
@@ -144,7 +210,8 @@ int placeIcons(Canvas& c, int monument, int right, int y, int s, int gap) {
     for (uint16_t b = 1; b && b <= ti::kMonSupernova; b = uint16_t(b << 1))
         if (m.notPlaces & b) icons.push_back({b, true});
     static const uint16_t kOrder[] = {ti::kMonIndustrial, ti::kMonCultural, ti::kMonHazardous, ti::kMonTechSpecialty, ti::kMonLegendary, ti::kMonMecatol,
-                                      ti::kMonHome,       ti::kMonEmpty,    ti::kMonStation,   ti::kMonFracture,      ti::kMonSupernova};
+                                      ti::kMonHome,       ti::kMonEmpty,    ti::kMonStation,   ti::kMonFracture,      ti::kMonSupernova,
+                                      ti::kMonSpaceOwned};
     for (uint16_t b : kOrder)
         if (m.places & b) icons.push_back({b, false});
     int x = right - int(icons.size()) * s - std::max(0, int(icons.size()) - 1) * gap;
@@ -169,7 +236,7 @@ void temple(Canvas& c, float cx, float cy, float s, uint32_t col, int a) {
 void art(Canvas& c, int monument, Rect box, uint32_t now, bool cover, float focusY) {
     const Rect p = c.toPx(box);
     if (p.w <= 0 || p.h <= 0) return;
-    const Image* strip = monument >= 0 && monument < kMonumentCount ? stripFor(kMonuments[monument].key) : nullptr;
+    const Strip* strip = monument >= 0 && monument < kMonumentCount ? stripFor(kMonuments[monument].key) : nullptr;
     const int frame = int((now / 100u) % uint32_t(kArtFrames));
     Image out;
     out.w = p.w;
@@ -184,12 +251,12 @@ void art(Canvas& c, int monument, Rect box, uint32_t now, bool cover, float focu
             if (y < oy) continue;
             const int sy = int(float(y - oy) / k);
             if (sy >= kArtH) continue;
-            const uint32_t* row = strip->px.data() + size_t(sy) * size_t(strip->w) + size_t(frame * kArtW);
+            const uint8_t* row = strip->idx.data() + size_t(sy) * size_t(strip->w) + size_t(frame * kArtW);
             uint32_t* dst = out.px.data() + size_t(y) * size_t(p.w);
             for (int x = std::max(0, ox); x < p.w; ++x) {
                 const int sx = int(float(x - ox) / k);
                 if (sx >= kArtW) break;
-                dst[x] = row[sx] | 0xFF000000u;
+                dst[x] = strip->pal[row[sx]];
             }
         }
     }
@@ -258,7 +325,7 @@ void draw(Canvas& c, int monument, Rect r, uint32_t now) {
         for (uint16_t b = 1; b && b <= kMonSupernova; b = uint16_t(b << 1))
             if (m.notPlaces & b) icons.push_back({b, true});
         static const uint16_t kOrder[] = {kMonIndustrial, kMonCultural, kMonHazardous, kMonTechSpecialty, kMonLegendary, kMonMecatol, kMonHome,
-                                          kMonEmpty, kMonStation, kMonFracture, kMonSupernova};
+                                          kMonEmpty, kMonStation, kMonFracture, kMonSupernova, kMonSpaceOwned};
         for (uint16_t b : kOrder)
             if (m.places & b) icons.push_back({b, false});
         const int is = 28, gap = 8;

@@ -96,6 +96,14 @@ int monumentSystem(const Game& g, int p, int* planet = nullptr);
 int epiphanyTokens(const Game& g, int p);
 // (0.82.2) Discordant Stars' monuments
 bool sleepingWorldOn(const Game& g, int p, int planet);  // Sleeping World (Khrask): their monument on this planet fights as a ground force
+// (0.89.88) Avatar of Mirrors (El Nen Janovet, Twilight's Fall): "While this unit is on the game board it is a mech as well as a
+// monument. It can be transported." - p's monument is one (a ground force wherever it is: carried, committed, fighting)
+bool avatarMech(const Game& g, int p);
+int avatarCount(const Game& g, int p, const Force& f);  // ... how many of f's units it is (0 / 1)
+// The Crown of Thorns (Il Sai Lakoe): "Units cannot be placed into coexistence in this system." - this planet's system
+bool coexistBarred(const Game& g, int planet);
+// The Flesh Cathedral (the Sickening Lurch): the captured infantry p may spend as resources producing in sys (0: none / not there)
+int cathedralInfantry(const Game& g, int p, int sys);
 bool freeholdAt(const Game& g, int p, int sys);          // Freehold Starport (Nokar): their units may leave sys despite their token
 // (0.82.3) Discordant Stars' monuments, batch 2 (rules_monuments6.cpp)
 int keepFighterSlots(const Game& g, int p, int sys);   // Gravelord's Keep (Myko-Mentori): 3 fighters there / next door need no capacity
@@ -214,6 +222,8 @@ bool breakthroughIs(const Game& g, int p, const char* factionKey);  // p has the
 // Gravleash Maneuvers (0.44.4, fixes 8): while a move plan is checked, the units moving out of each system (nullptr:
 // every ship there counts, as before)
 extern const std::map<int, struct Force>* g_movingShips;
+// (0.89.1) the systems passed through on a shortest way (Nightbloom)
+std::vector<int> movePathFor(const Game& g, int p, int from, int to, UnitType t);
 extern const std::map<int, int>* g_movingFromPlanets;  // (0.85.0 Sedtra) ... and the ground forces picked up from planets in each
 
 // p's breakthrough card as the rules see it (0.44.4: the Creuss's only from fixes 8 - its key didn't match before)
@@ -333,6 +343,8 @@ int actionCardLimit(const Game& g, int p);           // 7, or 3 with Executive S
 bool holdsActionCard(const Game& g, int p, const char* key);
 int voteValue(const Game& g, int p, int planet);     // votes a planet gives (its influence)
 int availableVotes(const Game& g, int p);            // ready planets' influence
+// (0.88.2) why p may not vote on the agenda being voted on ("" = they may): Galactic Threat, Political Secret, a rider, ...
+std::string voteBlock(const Game& g, int p);
 bool canPlayActionCards(const Game& g, int p);       // Political Censure stops it
 bool ownsWarSunTech(const Game& g, int p);
 bool unitSustains(const Game& g, int p, UnitType t); // Sustain Damage (Publicize Weapon Schematics)
@@ -341,7 +353,9 @@ bool sustainBlockedAt(const Game& g, int p, UnitType t, int sys, int planet);  /
 int tgWorth(const Game& g, int p);                   // what one trade good pays (Mirror Computing: 2)
 
 // ---- factions, leaders, notes (Stage 5) -----------------------------------------
-bool isFaction(const Game& g, int p, const char* key);        // p plays this faction (and it is implemented)
+bool isFaction(const Game& g, int p, const char* key);
+bool helTitans(const Game& g, int p);  // p's PDS are Hel-Titans (structures and ground forces): the Titans, or the TF card
+bool dimensionalTearOf(const Game& g, int sys, int p);  // (0.89.0) p's Dimensional Tear card makes sys a gravity rift        // p plays this faction (and it is implemented)
 int leaderIndex(const Game& g, int p, int type, int nth = 0);  // index into Player::leaders, -1 if none
 int leaderStatus(const Game& g, int p, int type, int nth = 0); // LeaderStatus, kLocked if none
 bool agentReady(const Game& g, int p, int nth = 0);
@@ -435,5 +449,19 @@ bool brPharadn(const Game& g, int p);                       // p plays the Phara
 bool markOfPharadn(const Game& g, int p);                   // ... and the game has begun (setup places their starting infantry as usual)
 int pharCaptured(const Game& g, int p);                     // their captured infantry (tokens on their faction sheet)
 bool pyramidOn(const Game& g, int p, int planet);           // Black Pyramid (their monument): on this planet, a structure and a ground force
+// ---- the Qhet Republic (0.87.0, query_br.cpp)
+bool brQhet(const Game& g, int p);                          // p plays the Qhet Republic (with the module)
+bool qhetCommando(const Game& g, int p);                    // p's infantry are Commandos: "Units cannot use SPACE CANNON against this unit."
+int qhetTokensOf(const Game& g, int qhet, int q);           // Data Recovery: q's control tokens on the Qhet's faction sheet
+int qhetTokensTotal(const Game& g, int qhet);
+// (0.88.0) the Uydai Conclave
+bool brUydai(const Game& g, int p);                          // p plays the Uydai Conclave (with the module)
+int pathTokensOf(const Game& g, int p);                      // their path tokens (0 for anyone else)
+constexpr int kPathTokenMax = 8;                             // (AsyncTI4's limit)
+int uikosPlanet(const Game& g);                              // the planet Uikos in this game, -1 none
+const char* uydaiPlanName(int plan);                         // "Tactical Action", "Component Action", "Strategic Action", "Pass"
+int tempestSquadsFree(const Game& g, int p, int sys, int infantry);  // Tempest Squads: infantry there not counting against capacity
+int duraniumSustainLeft(const Game& g, int p, UnitType t, int planet); // Duranium Outfitting: 1 while its infantry hasn't sustained yet
+int battlecruiserPass(const Game& g, int p, int to, UnitType t);  // Battlecruiser II: -1 no pass, else the players still blocking (bit 8: neutral)
 
 }  // namespace ti

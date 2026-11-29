@@ -258,10 +258,26 @@ void emblem(Canvas& c, float cx, float cy, const std::string& key, uint32_t colo
 void factionArt(Canvas& c, float cx, float cy, int faction, const Image* pic, uint32_t now, int a) {
     const Rect f{int(cx - 100), int(cy - 104), 200, 200};
     c.fillRoundRect(f.x - 6, f.y - 6, f.w + 12, f.h + 12, 14, rgb(6, 2, 18), a * 230 / 255);
+    const bool portrait = !pic && faction >= 0 && portraits::has(faction);
     if (pic) {
         ClipIn clip(c, f);
         c.blit(*pic, f.x, f.y, a);
-    } else {  // (draft: the owner's picture goes here)
+    } else if (portrait) {
+        // (0.89.89) the faction's own picture: its codec portrait, drawn large in whole pixels (the pixel-art version of the faction's
+        // art - owner 2026-11-21: Blue Reverie unlocks in hi-def Retrowave pixels) on a Retrowave dusk with a rolling grid
+        ClipIn clip(c, f);
+        c.verticalGradient(f.x, f.y, f.w, f.h * 3 / 5, rgb(64, 16, 92), rgb(214, 70, 126));
+        c.verticalGradient(f.x, f.y + f.h * 3 / 5, f.w, f.h - f.h * 3 / 5, rgb(26, 6, 46), rgb(8, 2, 20));
+        const float hy = float(f.y + f.h * 3 / 5);
+        const float roll = float(now % 1200u) / 1200.f;
+        for (int k = 0; k < 7; ++k) {  // horizon lines coming toward you
+            const float u = (float(k) + roll) / 7.f;
+            c.hline(f.x, f.x + f.w, int(hy + u * u * float(f.h) * 0.4f), kMagenta, a * int(60.f + 120.f * u) / 255);
+        }
+        for (int k = -6; k <= 6; ++k)  // and the lines to the vanishing point
+            c.line(cx + float(k) * 6.f, hy, cx + float(k) * 40.f, float(f.y + f.h), kMagenta, 1.f, a * 90 / 255);
+        portraits::draw(c, faction, f.x, f.y, f.w, now, a);
+    } else {  // (no picture: a placeholder frame)
         c.verticalGradient(f.x, f.y, f.w, f.h, rgb(40, 18, 80), rgb(16, 6, 34));
         {
             ClipIn clip(c, f);
@@ -273,9 +289,17 @@ void factionArt(Canvas& c, float cx, float cy, int faction, const Image* pic, ui
     }
     c.frameRoundRect(f.x - 4, f.y - 4, f.w + 8, f.h + 8, 12, kCyan, 2, a);
     c.frameRoundRect(f.x - 8, f.y - 8, f.w + 16, f.h + 16, 15, kMagenta, 1, a * 180 / 255);
-    // the codec window
     const Rect p{f.x + f.w - 70, f.y + f.h - 58, 92, 92};
     c.fillRoundRect(p.x - 5, p.y - 5, p.w + 10, p.h + 10, 8, rgb(4, 2, 12), a);
+    if (portrait) {  // the big picture is the portrait: the badge is the faction's emblem, glowing
+        const float pulse = 0.5f + 0.5f * float((now / 40u) % 50u) / 50.f;
+        c.fillCircle(float(p.x + p.w / 2), float(p.y + p.h / 2), float(p.w) * 0.46f, rgb(40, 14, 70), a);
+        c.fillCircle(float(p.x + p.w / 2), float(p.y + p.h / 2), float(p.w) * 0.44f, kMagenta, int(float(a) * 0.25f * pulse));
+        drawFactionIcon(c, faction, p.x + 10, p.y + 10, p.w - 20, a);
+        c.frameRoundRect(p.x - 3, p.y - 3, p.w + 6, p.h + 6, 6, kCyan, 2, a);
+        return;
+    }
+    // the codec window
     if (faction >= 0 && portraits::has(faction)) portraits::draw(c, faction, p.x, p.y, p.w, now, a);
     else c.fillRect(p.x, p.y, p.w, p.h, rgb(20, 30, 50), a);
     for (int y = p.y; y < p.y + p.h; y += 3) c.hline(p.x, p.x + p.w, y, rgb(0, 0, 0), a * 50 / 255);

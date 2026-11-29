@@ -223,6 +223,7 @@ std::vector<int> factionPool(const LeagueDef* d) {
             (!(d->modules & ti::kModBlueReverie) || !ti::brInPool(f, ti::kBrLevel, profile::brUnlockedMask())))
             continue;
         if (league::listHas(d->banned, fd.key)) continue;
+        if (d->pool == league::kPoolOnly && !league::listHas(d->favoured, fd.key)) continue;  // (0.88.6) those factions alone
         v.push_back(f);
     }
     return v;

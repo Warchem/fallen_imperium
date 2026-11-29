@@ -41,7 +41,8 @@ ORDER = [
                           ('zelian', 'The Zelian Purifiers', faces_b7)]),
     # (0.83.0) Blue Reverie: each faction as it comes into the game (approved drafts in faces_br.py)
     ('Blue Reverie', [('atokera', 'The Atokera Legacy', faces_br), ('belkosea', 'The Belkosea Allied States', faces_br),
-                      ('pharadn', "The Pharad'n Order", faces_br)]),
+                      ('pharadn', "The Pharad'n Order", faces_br), ('qhet', 'The Qhet Republic', faces_br),
+                      ('uydai', 'The Uydai Conclave', faces_br)]),
 ]
 
 

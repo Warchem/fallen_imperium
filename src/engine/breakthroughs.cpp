@@ -214,6 +214,11 @@ const BreakthroughDef kBt[] = {
     // (0.85.0) rules_br3.cpp pharExplored / pharFreeAction 671 (synergy: green and yellow - BIOTIC, CYBERNETIC)
     {"pharadn", "Hidden Vaults", G_, Y, "When you explore a planet, you may produce 1 infantry on that planet. At any time, you may exhaust this "
                                         "card to destroy any number of your units on the game board.", true},
+    // (0.87.0, added 0.88.0 - it was missing from this table, so the Qhet never gained it) rules_br4.cpp qhetGroundStart
+    {"qhet", "Duranium Outfitting", G_, R, "At the start of ground combat, choose 1 of your plastic-piece infantry participating in that combat; "
+                                          "that plastic-piece unit gains SUSTAIN DAMAGE until the end of that combat.", true},
+    // (0.88.0) rules_br5.cpp: Death Commandos on top of Infantry II (refreshUnits)
+    {"uydai", "Prescient Warriors", B, R, "If you have the Infantry II technology, flip this card and place it on top of Infantry II.", true},
 };
 }  // namespace
 

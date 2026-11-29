@@ -35,6 +35,7 @@
 using namespace ti;
 
 std::unique_ptr<Scene> makeGameScene(std::unique_ptr<GameSession> session);
+std::unique_ptr<Scene> makeEventsScene();  // scene_title.cpp (0.36.0): the galactic events list
 
 namespace {
 
@@ -106,11 +107,11 @@ struct SeatSetup {
 
 class NewGameScene : public Scene {
 public:
-    NewGameScene() {
+    explicit NewGameScene(bool twilight = false) : twilight_(twilight) {
         std::vector<int> fs;
         for (int f = 0; f < kFactionCount; ++f)
             if (kFactions[f].source != Source::ThundersEdge && kFactions[f].source != Source::Discordant &&
-                kFactions[f].source != Source::BlueReverie)
+                kFactions[f].source != Source::BlueReverie && kFactions[f].source != Source::TwilightsFall)
                 fs.push_back(f);  // (Thunder's Edge, Discordant Stars, Blue Reverie: their own groups)
         std::sort(fs.begin(), fs.end(), [](int a, int b) { return std::strcmp(factionShortName(a), factionShortName(b)) < 0; });
         // the Council Keleres (0.21.0): random home, or the Mentak / Xxcha / Argent home
@@ -268,7 +269,9 @@ public:
 
     void update(App& app, const Input& in, uint32_t now) override {
         teOn_ = (app.settings().getInt("modules", ti::kModCodex) & ti::kModThundersEdge) != 0;
-        modules_ = app.settings().getInt("modules", ti::kModCodex);
+        modules_ = app.settings().getInt("modules", ti::kModCodex) & ~ti::kModTwilight;
+        if (twilight_) modules_ |= ti::kModTwilight;  // (0.89.1, owner: Twilight's Fall from the Campaigns screen, not a module)
+        events_ = app.settings().getInt("events", 0);
         dsOn_ = (app.settings().getInt("modules", ti::kModCodex) & ti::kModDiscordant) != 0;
         // (0.85.3, owner: no Blue Reverie box - its factions are secret unlockables earned in the Career) on when any is unlocked
         brMask_ = profile::brUnlockedMask();
@@ -294,6 +297,8 @@ public:
             myColor_ = std::max(-1, std::min(pcolours::kCount - 1, app.settings().getInt("color", 0)));  // (0.62.0: up to the 16th)
             freeTrade_ = app.settings().getInt("trade_r1", 1) != 0;
             contested_ = app.settings().getInt("mecatol_contested", 1) != 0;  // (0.54.0)
+            veiled_ = app.settings().getInt("tf_veiled", 0) != 0;               // (0.89.1) the Veiled Heart variant (Twilight's Fall)
+            fog_ = app.settings().getInt("fog_of_war", 0) != 0;                 // (0.89.88) fog of war
             hyperlanes_ = app.settings().getInt("hyperlanes", 1) != 0;          // (0.58.0)
             draft_ = app.settings().getInt("galaxy_draft", 1) != 0;
             galaxy_ = std::max(0, std::min(2, app.settings().getInt("galaxy_mode", draft_ ? 1 : 0)));  // 0.43.0: + Seeded
@@ -316,6 +321,17 @@ public:
         }
         if (pop_ != kNoPop) {  // (0.63.0) the Players, Galaxy and Game options windows
             updatePop(in, now);
+            if (codexFlip_) {  // (0.88.2) Codex updates moved here from the Modules screen (the same setting)
+                codexFlip_ = false;
+                const int m = app.settings().getInt("modules", ti::kModCodex) ^ ti::kModCodex;
+                app.settings().setInt("modules", m);
+                app.settings().save();
+                modules_ = m;
+            }
+            if (openEvents_) {  // (0.88.2) the galactic events list, from Game options
+                openEvents_ = false;
+                app.push(makeEventsScene());
+            }
             return;
         }
         if (in.pressed(Btn::Up)) sel_ = (sel_ + kRows - 1) % kRows;
@@ -371,6 +387,8 @@ public:
         if (me >= 0) app.settings().setInt("color", seats_[size_t(me)].color);
         app.settings().setInt("trade_r1", freeTrade_ ? 1 : 0);
         app.settings().setInt("mecatol_contested", contested_ ? 1 : 0);
+        if (twilight_) app.settings().setInt("tf_veiled", veiled_ ? 1 : 0);  // (0.89.1)
+        app.settings().setInt("fog_of_war", fog_ ? 1 : 0);                   // (0.89.88)
         app.settings().setInt("hyperlanes", hyperlanes_ ? 1 : 0);
         app.settings().setInt("galaxy_draft", galaxy_ == 1 ? 1 : 0);
         app.settings().setInt("galaxy_mode", galaxy_);
@@ -387,7 +405,10 @@ public:
         s.mapSeed = galaxy_ == 2 ? mapSeed_ : 0;   // ...or the map of the player's number (0.43.0)
         s.unbalanced = galaxy_ != 2 && !fair_ ? 1 : 0;  // (0.63.0) "Fair slices" unticked: the first deal as it falls
         s.layout = layout();                        // the printed board without hyperlanes (0.58.0)
-        s.modules = app.settings().getInt("modules", ti::kModCodex);  // the Modules screen (0.31.0)
+        s.modules = app.settings().getInt("modules", ti::kModCodex) & ~ti::kModTwilight;  // the Modules screen (0.31.0)
+        if (twilight_) s.modules |= ti::kModTwilight;  // (0.89.1) Twilight's Fall: started from the Campaigns screen
+        if (twilight_ && veiled_) s.tf |= 1;            // (0.89.1) the Veiled Heart variant
+        s.fog = fog_ && !watch ? 1 : 0;                 // (0.89.88) fog of war: for the people at the table (watching: none)
         s.modules = (s.modules & ~ti::kModBlueReverie) | (brOn_ ? ti::kModBlueReverie : 0);  // (0.85.3: by the unlocks, not a box)
         s.brMask = brMask_;
         if (s.modules & ti::kModThundersEdge) {  // galactic events (0.36.0): only the playable ones
@@ -441,6 +462,7 @@ public:
             }
         }
         std::unique_ptr<GameSession> session(new GameSession());
+        if (twilight_) session->setSavePath(GameSession::twilightPath());  // (0.89.91) its own save, continued from Campaigns
         if (!session->startNew(s)) {
             LOG("newgame: engine failed to start: %s", session->engine().crashMessage().c_str());
             error_ = "The game could not start: " + session->engine().crashMessage();
@@ -513,7 +535,9 @@ public:
             c.fillRoundRect(240, 18, 160, 30, 10, rgb(10, 4, 18), 170);
             c.fillRoundRect(40, 368, 560, 20, 8, rgb(10, 4, 18), 175);
         }
-        drawTextAligned(c, FONT_LG, 0, 22, 640, Align::Center, "New game", theme::gold);
+        drawTextAligned(c, FONT_LG, 0, 22, 640, Align::Center, twilight_ ? "Twilight's Fall" : "New game", theme::gold);
+        if (twilight_ && twilightSaved_)  // (0.89.91) starting replaces the saved Twilight's Fall game (casual and league saves stay)
+            drawTextAligned(c, FONT_XS, 0, 44, 640, Align::Center, "Starting replaces your saved Twilight's Fall game", rgb(240, 190, 110));
         Rect r{100, 58, 440, 284};  // (0.63.0: five rows - the rest went into the windows)
         drawPanel(c, r, theme::panel, theme::border, 12, retro::on() || retro::hd() ? 228 : 255);
         struct R {
@@ -583,8 +607,9 @@ public:
         return std::string(galaxy_ == 1 ? "Everyone places tiles in turn" : "A random map") + (fair_ ? " - fair slices" : " - unbalanced");
     }
     std::string optionsSummary() const {
+        const bool codex = teOn_ || (modules_ & ti::kModCodex);
         return std::string(contested_ ? "Mecatol contested" : "Mecatol calm") + " \xC2\xB7 " + (freeTrade_ ? "free refills" : "Trade as printed") +
-               " \xC2\xB7 AI " + kSpeedNames[speed_];
+               " \xC2\xB7 AI " + kSpeedNames[speed_] + (codex ? " \xC2\xB7 Codex" : "");
     }
 
     // 0.58.0 (owner): Hyperlanes On = the usual maps; Off = the printed board without them, at any player count
@@ -615,7 +640,7 @@ public:
         popSel_ = 0;
         seedTyped_.clear();
     }
-    int popRows() const { return pop_ == kPopPlayers ? 3 : 4; }  // (the last row is the Done button)
+    int popRows() const { return pop_ == kPopPlayers ? 3 : pop_ == kPopOptions ? (twilight_ ? 8 : 7) : 4; }  // (the last row is the Done button)
     void setSeed(uint32_t v) { mapSeed_ = std::max<uint32_t>(1, std::min<uint32_t>(999999u, v)); }
 
     void updatePop(const Input& in, uint32_t now) {
@@ -674,6 +699,11 @@ public:
                 if (popSel_ == 0 && (step || a)) contested_ = !contested_;
                 if (popSel_ == 1 && (step || a)) freeTrade_ = !freeTrade_;
                 if (popSel_ == 2 && (step || a)) speed_ = (speed_ + (step < 0 ? 3 : 1)) % 4;
+                // (0.88.2, owner: "Codex: let's move it" - from Modules) Thunder's Edge brings the Codex with it: no switch then
+                if (popSel_ == 3 && (step || a) && !teOn_) codexFlip_ = true;
+                if (popSel_ == 4 && a && teOn_) openEvents_ = true;  // the galactic events list (Thunder's Edge)
+                if (popSel_ == 5 && (step || a)) fog_ = !fog_;                     // (0.89.88) fog of war
+                if (popSel_ == 6 && twilight_ && (step || a)) veiled_ = !veiled_;  // (0.89.1) the Veiled Heart variant
                 break;
             default: break;
         }
@@ -921,17 +951,181 @@ public:
             if (popSel_ == 1) drawHintBar(c, {{"\xE2\x97\x80\xE2\x96\xB6", "Seed -/+1"}, {"L1/R1", "-/+100"}, {"X", "New seed"}, {"B", seedTyped_.empty() ? "Done" : "Delete"}});
             else drawHintBar(c, {{"D-PAD", "Move"}, {"\xE2\x97\x80\xE2\x96\xB6", "Change"}, {"A", popSel_ == 3 ? "Done" : "Change"}, {"B", "Done"}});
         } else if (pop_ == kPopOptions) {
-            const Rect r{100, 92, 440, 252};
-            popFrame(c, r, "Game options");
-            popValueRow(c, Rect{116, 130, 408, 44}, 0, "Mecatol Rex", contested_ ? "Contested" : "Calm",
-                        contested_ ? "Bots fight its holder for it - Imperial's points" : "Bots take it only when its holder leaves it open");
-            popValueRow(c, Rect{116, 178, 408, 44}, 1, "Round 1 trade", freeTrade_ ? "Free refills" : "As printed",
-                        freeTrade_ ? "A computer playing Trade refills everyone" : "Trade card as printed in round 1");
-            popValueRow(c, Rect{116, 226, 408, 44}, 2, "AI speed", kSpeedNames[speed_], "How fast the computer players' turns are shown");
-            popDone(c, Rect{250, 290, 140, 32}, 3);
-            c.fillRect(0, 446, 640, 34, rgb(5, 8, 16));
-            drawHintBar(c, {{"D-PAD", "Move"}, {"\xE2\x97\x80\xE2\x96\xB6", "Change"}, {"A", popSel_ == 3 ? "Done" : "Change"}, {"B", "Done"}});
+            drawOptions(c);
         }
+    }
+
+    // (0.88.2, owner: "redesign the game options since it's getting crowded") two groups of rows, a value on the right of
+    // each, and the chosen row explained in a box under the list - room for more rules later (Codex updates and the
+    // galactic events came here from the Modules screen)
+    std::string eventsValue() const {
+        if (!teOn_) return "Needs Thunder's Edge";
+        int k = 0;
+        for (int e = 0; e < ti::kEventCount; ++e)
+            if (((events_ >> e) & 1) && ti::galacticEvent(e).done) ++k;
+        return k ? std::to_string(k) + " on" : "None";
+    }
+    void optionIcon(Canvas& c, int idx, int x, int y, bool lit) {
+        const uint32_t col = lit ? theme::gold : theme::dim;
+        c.fillRoundRect(x, y, 24, 24, 6, rgb(8, 10, 18));
+        c.frameRoundRect(x, y, 24, 24, 6, lit ? theme::goldDim : theme::border, 1);
+        const float cx = float(x) + 12.f, cy = float(y) + 12.f;
+        switch (idx) {
+            case 0:  // Mecatol Rex: a world with a crown of lights
+                c.fillCircle(cx, cy, 6.5f, mix(rgb(8, 10, 18), col, 150));
+                c.ring(cx, cy, 6.5f, 1.2f, col);
+                for (int k = 0; k < 5; ++k) c.fillCircle(cx - 6.f + float(k) * 3.f, cy - 1.f + float((k % 2) * 2), 0.9f, rgb(255, 230, 160));
+                break;
+            case 1:  // round 1 trade: the trade good
+                if (!icons::draw(c, "trade_good", x + 3, y + 3, 18, lit ? 255 : 150)) c.fillCircle(cx, cy, 5.f, col);
+                break;
+            case 2:  // AI speed: chevrons
+                for (int k = 0; k < 3; ++k) {
+                    const float ox = float(x) + 6.f + float(k) * 5.f;
+                    c.line(ox, cy - 5.f, ox + 4.f, cy, col, 1.6f);
+                    c.line(ox + 4.f, cy, ox, cy + 5.f, col, 1.6f);
+                }
+                break;
+            case 3:  // Codex: its icon, else an omega
+                if (!icons::draw(c, "codex", x + 3, y + 3, 18, lit ? 255 : 150)) drawTextAligned(c, FONT_SMB, x, y + 4, 24, Align::Center, "\xCE\xA9", col);
+                break;
+            case 5:  // fog of war: an eye half lost in drifting mist
+                c.line(cx - 8.f, cy, cx - 3.f, cy - 4.f, col, 1.4f);
+                c.line(cx - 3.f, cy - 4.f, cx + 3.f, cy - 4.f, col, 1.4f);
+                c.line(cx + 3.f, cy - 4.f, cx + 8.f, cy, col, 1.4f);
+                c.fillCircle(cx, cy - 1.f, 2.2f, col);
+                for (int k = 0; k < 3; ++k) c.fillRoundRect(x + 4 + (k % 2) * 3, int(cy) + 1 + k * 3, 14 - (k % 2) * 3, 2, 1, col, lit ? 200 - k * 40 : 110 - k * 25);
+                break;
+            default:  // galactic events: a burst
+                for (int k = 0; k < 8; ++k) {
+                    const float a = 0.785398f * float(k), r1 = (k % 2) ? 4.f : 8.f;
+                    c.line(cx, cy, cx + std::cos(a) * r1, cy + std::sin(a) * r1, col, 1.3f);
+                }
+                c.fillCircle(cx, cy, 2.2f, col);
+                break;
+        }
+    }
+    void optionRow(Canvas& c, Rect rr, int idx, const std::string& label, const std::string& value, bool enabled, bool opens) {
+        popRowFrame(c, rr, idx, true);
+        const bool sel = popSel_ == idx;
+        optionIcon(c, idx, rr.x + 8, rr.y + (rr.h - 24) / 2, sel && enabled);
+        drawText(c, FONT_MDB, rr.x + 42, rr.y + (rr.h - FONT_MDB.lineHeight) / 2, label, !enabled ? theme::faint : sel ? theme::text : rgb(200, 206, 220));
+        // the value in a pill on the right
+        const int vw = textWidth(FONT_SMB, value) + 20, vx = rr.x + rr.w - 36 - vw, vy = rr.y + (rr.h - 22) / 2;
+        c.fillRoundRect(vx, vy, vw, 22, 11, enabled ? rgb(46, 36, 14) : rgb(20, 24, 34));
+        c.frameRoundRect(vx, vy, vw, 22, 11, enabled ? (sel ? theme::gold : theme::goldDim) : theme::border, 1);
+        drawTextAligned(c, FONT_SMB, vx, vy + 3, vw, Align::Center, value, enabled ? theme::gold : theme::faint);
+        if (opens) {  // a list opens on A
+            drawText(c, FONT_SM, rr.x + rr.w - 24, rr.y + (rr.h - FONT_SM.lineHeight) / 2, "\xE2\x96\xB6", enabled ? theme::gold : theme::faint);
+        } else if (sel && enabled) {
+            drawText(c, FONT_SM, vx - 18, vy + 3, "\xE2\x97\x80", theme::dim);
+            drawText(c, FONT_SM, rr.x + rr.w - 26, vy + 3, "\xE2\x96\xB6", theme::dim);
+            hits::addButton(Rect{vx - 24, rr.y, 22, rr.h}, Btn::Left);
+            hits::addButton(Rect{rr.x + rr.w - 32, rr.y, 30, rr.h}, Btn::Right);
+        }
+    }
+    void drawOptions(Canvas& c) {
+        const Rect r{40, 24, 560, 416};
+        popFrame(c, r, "Game options");
+        auto section = [&](int y, const char* name, const char* sub) {
+            drawText(c, FONT_SMB, r.x + 22, y, name, theme::gold);
+            const int x2 = r.x + 32 + textWidth(FONT_SMB, name);
+            drawText(c, FONT_XS, x2, y + 2, sub, theme::faint);
+            const int x3 = x2 + textWidth(FONT_XS, sub) + 10;
+            c.fillRect(x3, y + 8, r.x + r.w - 22 - x3, 1, theme::border);
+        };
+        const int rx = r.x + 16, rw = r.w - 32;
+        // (0.89.1) Twilight's Fall: a third section (the Veiled Heart variant) - the rows close up
+        const bool tf = twilight_;
+        const int rh = tf ? 27 : 32, gap = tf ? 29 : 35;  // (0.89.88: one more row - fog of war)
+        int y = r.y + (tf ? 40 : 44);
+        section(y, "COMPUTER PLAYERS", "how the bots play and how fast");
+        y += tf ? 17 : 20;
+        optionRow(c, Rect{rx, y, rw, rh}, 0, "Mecatol Rex", contested_ ? "Contested" : "Calm", true, false);
+        optionRow(c, Rect{rx, y + gap, rw, rh}, 1, "Round 1 trade", freeTrade_ ? "Free refills" : "As printed", true, false);
+        optionRow(c, Rect{rx, y + 2 * gap, rw, rh}, 2, "AI speed", kSpeedNames[speed_], true, false);
+        y += 3 * gap + (tf ? 4 : 6);
+        section(y, "RULES AND CARDS", "what the game plays with");
+        y += tf ? 17 : 20;
+        const bool codex = teOn_ || (modules_ & ti::kModCodex);
+        optionRow(c, Rect{rx, y, rw, rh}, 3, "Codex updates", teOn_ ? "On with Thunder's Edge" : codex ? "On" : "Off", !teOn_, false);
+        optionRow(c, Rect{rx, y + gap, rw, rh}, 4, "Galactic events", eventsValue(), teOn_, true);
+        optionRow(c, Rect{rx, y + 2 * gap, rw, rh}, 5, "Fog of war", fog_ ? "On" : "Off", true, false);  // (0.89.88)
+        y += 3 * gap;
+        if (tf) {
+            y += 4;
+            section(y, "TWILIGHT'S FALL", "optional rules of the campaign");
+            y += 17;
+            optionRow(c, Rect{rx, y, rw, rh}, 6, "Veiled Heart variant", veiled_ ? "On" : "Off", true, false);
+            y += gap;
+        }
+        // the chosen row explained
+        const Rect box{rx, y + 2, rw, 72};
+        c.fillRoundRect(box.x, box.y, box.w, box.h, 8, rgb(8, 11, 20), 230);
+        c.frameRoundRect(box.x, box.y, box.w, box.h, 8, theme::border, 1);
+        std::string head, text;
+        switch (popSel_) {
+            case 0:
+                head = "Mecatol Rex";
+                text = contested_ ? "Contested: the computer players fight whoever holds Mecatol Rex for it - the Imperial card's extra point is "
+                                    "worth a war."
+                                  : "Calm: the computer players take Mecatol Rex only when its holder leaves it open.";
+                break;
+            case 1:
+                head = "Round 1 trade";
+                text = freeTrade_ ? "Free refills (a house rule): a computer player who takes Trade in round 1 refills everyone's commodities "
+                                    "for nothing - a friendly start that gets the deals going."
+                                  : "As printed: the Trade card works the way the card says, in round 1 too.";
+                break;
+            case 2:
+                head = "AI speed";
+                text = "How fast the computer players' turns are shown on the map. Instant skips the animations; you can still hold A "
+                       "to hurry any of them.";
+                break;
+            case 3:
+                head = "Codex updates";
+                text = teOn_ ? "The Codex's reworked cards (marked \xCE\xA9) replace the originals. Thunder's Edge comes with them, so they "
+                               "are always on while it is ticked on the Modules screen."
+                             : "The Codex's reworked cards (marked \xCE\xA9) - Fantasy Flight's official updates - replace the original "
+                               "cards. Off: the cards as first printed.";
+                break;
+            case 4:
+                head = "Galactic events";
+                text = teOn_ ? "Optional rules that change the whole game, from Thunder's Edge. A opens the list to tick them one by one."
+                             : "Optional rules that change the whole game. They come with Thunder's Edge: tick it on the Modules screen "
+                               "first.";
+                break;
+            case 5:
+                head = "Fog of war";
+                text = fog_ ? "A homebrew galactic event, a handicap for you alone: you see the systems with your units or planets and "
+                              "those next to your ships or PDS. Other units hide in mist (the last ones seen stay as ghosts). Bots see all."
+                            : "Off: you see the whole board, as in the board game. On: you see only what your units see.";
+                break;
+            case 6:
+                if (tf) {
+                    head = "Veiled Heart variant";
+                    text = veiled_ ? "Spliced cards and paradigms are gained face down - secret, with no effect until revealed (on your turn, or "
+                                     "as a combat or the strategy phase starts)."
+                                   : "Off: every spliced card is gained face up and works at once (the standard rules).";
+                    break;
+                }
+                [[fallthrough]];
+            default:
+                head = "Done";
+                text = "Back to the New Game screen. These choices are kept for your next games too.";
+                break;
+        }
+        drawText(c, FONT_SMB, box.x + 12, box.y + 7, head, theme::gold);
+        int ty = box.y + 26;
+        for (const std::string& l : wrapText(FONT_SM, text, box.w - 24)) {
+            if (ty > box.y + box.h - 16) break;
+            drawText(c, FONT_SM, box.x + 12, ty, l, theme::dim);
+            ty += 15;
+        }
+        popDone(c, Rect{r.x + r.w / 2 - 70, r.y + 380, 140, 30}, popRows() - 1);
+        c.fillRect(0, 446, 640, 34, rgb(5, 8, 16));
+        drawHintBar(c, {{"D-PAD", "Move"}, {"\xE2\x97\x80\xE2\x96\xB6", "Change"}, {"A", popSel_ == popRows() - 1 ? "Done" : popSel_ == 4 ? "Open the list" : "Change"},
+                        {"B", "Done"}});
     }
 
     void drawWrapped(Canvas& c, const FontData& f, int x, int y, int w, const std::string& s, uint32_t col) {
@@ -1013,6 +1207,7 @@ public:
         pickH_ = y + (col ? kCellH : 0);
     }
     void openPicker() {
+        if (twilight_) return;  // (0.89.1) Twilight's Fall: the starting draft deals the factions
         picks_.clear();  // (rebuilt: the Modules choice may have changed)
         pickX_.clear();
         pickY_.clear();
@@ -1251,7 +1446,8 @@ public:
             };
             std::string who = !s.human ? "Computer" : i == me ? "You" : "Person " + std::to_string(++personNo);
             cell(kWho, who, s.human ? theme::text : theme::dim);
-            cell(kFaction, choiceName(s.faction, s.tribunii), s.faction < 0 ? theme::dim : theme::gold, s.faction);
+            if (modules_ & ti::kModTwilight) cell(kFaction, "Starting draft", theme::dim, -1);  // (0.89.0) Twilight's Fall deals the kings in play
+            else cell(kFaction, choiceName(s.faction, s.tribunii), s.faction < 0 ? theme::dim : theme::gold, s.faction);
             {
                 const int x = kX[kColour];
                 if (rowSel && colSel_ == kColour) c.frameRoundRect(x, y + 2, kX[kColour + 1] - x - 4, rowH - 7, 5, theme::gold, 2);
@@ -1605,9 +1801,15 @@ public:
     int optSel_ = 0, optSeat_ = 0, optCol_ = 0, optLastCol_ = 0;
 
 private:
+    bool twilight_ = false;  // (0.89.1) the Twilight's Fall game mode (from the Campaigns screen)
+    bool twilightSaved_ = GameSession::twilightSaved();  // (0.89.91) a Twilight's Fall game is saved: starting replaces it
     std::vector<std::pair<int, int>> factions_;  // (faction, Keleres home: -1 = random)
     bool freeTrade_ = true, draft_ = true;
     bool contested_ = true;  // Mecatol Rex: Contested / Calm (0.54.0, Setup::extras bit 128)
+    bool veiled_ = false;    // (0.89.1) Twilight's Fall: the Veiled Heart variant (Setup::tf bit 0)
+    bool fog_ = false;       // (0.89.88) fog of war (Setup::fog)
+    bool codexFlip_ = false, openEvents_ = false;  // (0.88.2) asked for by the Game options window (they need the app)
+    int events_ = 0;  // (0.88.2) the galactic events ticked (settings "events"), for the Game options row
     bool hyperlanes_ = true; // Hyperlanes: On / Off (0.58.0, Setup::layout 0 / 1)
     int galaxy_ = 1;              // 0 Random, 1 Draft, 2 Seeded (0.43.0)
     uint32_t mapSeed_ = 1;
@@ -1632,4 +1834,4 @@ private:
 
 }  // namespace
 
-std::unique_ptr<Scene> makeNewGameScene() { return std::unique_ptr<Scene>(new NewGameScene()); }
+std::unique_ptr<Scene> makeNewGameScene(bool twilight) { return std::unique_ptr<Scene>(new NewGameScene(twilight)); }

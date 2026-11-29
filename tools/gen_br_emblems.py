@@ -134,6 +134,71 @@ def pharadn():
             (glint, (120, 124, 140), (70, 74, 88), (120, 124, 140))]
 
 
+def qhet():
+    """the Qhet Republic (0.87.0): a gunmetal hexagonal shield, a dark field inside it, a crimson spearhead striking upward out of it
+    and two steel chevrons below (rank marks) - (mask, fill top, fill bottom, edge) per part, drawn in order"""
+    c = S / 2
+    k = S / 380.0
+    P = lambda v: v * k
+
+    def hexagon(cx, cy, r):  # pointy top
+        return poly([(cx + r * math.sin(math.radians(a)), cy - r * math.cos(math.radians(a))) for a in range(0, 360, 60)])
+    cy = c + P(8)
+    shield = hexagon(c, cy, P(168))
+    field = hexagon(c, cy, P(138))
+    spear = poly([(c, cy - P(182)), (c + P(62), cy - P(40)), (c + P(22), cy - P(58)), (c + P(22), cy + P(44)),
+                  (c - P(22), cy + P(44)), (c - P(22), cy - P(58)), (c - P(62), cy - P(40))])
+    ridge = poly([(c, cy - P(160)), (c + P(8), cy - P(60)), (c + P(8), cy + P(36)), (c, cy + P(36))]) & spear
+    chev = np.zeros((S, S), bool)
+    for y0 in (cy + P(54), cy + P(84)):
+        chev |= poly([(c - P(60), y0), (c, y0 + P(30)), (c + P(60), y0), (c + P(60), y0 + P(17)), (c, y0 + P(47)), (c - P(60), y0 + P(17))])
+    chev &= field
+    steel = ((176, 186, 200), (82, 92, 108), (214, 222, 232))
+    crimson = ((236, 70, 60), (130, 18, 22), (255, 150, 130))
+    return [(shield & ~field, *steel),
+            (field, (34, 38, 48), (12, 14, 20), (60, 66, 80)),
+            (chev, *steel),
+            (spear & ~ridge, *crimson),
+            (ridge, (255, 170, 150), (190, 70, 60), (255, 190, 170))]
+
+
+def uydai():
+    """the Uydai Conclave (0.88.0): a desert seer's sign - a sand-gold crescent moon cradling an open eye of starlit blue, a
+    four-pointed star for its pupil, and a trail of steps leading up to it (the Starlit Path)"""
+    c = S / 2
+    k = S / 380.0
+    P = lambda v: v * k
+    cy = c - P(6)
+    moon = disc(c, cy, P(170)) & ~disc(c, cy - P(46), P(150))
+    # the eye: two arcs (an almond), its white, the iris ring and the star pupil
+    ex, ey, ew, eh = c, cy - P(18), P(118), P(62)
+    t = (XX - ex) / ew
+    lid = np.clip(1 - t * t, 0, 1) * eh
+    almond = (np.abs(t) <= 1) & (np.abs(YY - ey) <= lid)
+    inner = (np.abs(t) <= 0.86) & (np.abs(YY - ey) <= lid * 0.72)
+    iris = disc(ex, ey, P(40))
+    star = np.zeros((S, S), bool)
+    for a in range(0, 360, 90):  # a four-pointed star
+        r0, r1 = P(34), P(9)
+        pts = []
+        for d, r in ((a - 45, r1), (a, r0), (a + 45, r1)):
+            pts.append((ex + r * math.sin(math.radians(d)), ey - r * math.cos(math.radians(d))))
+        pts.append((ex, ey))
+        star |= poly(pts)
+    star |= disc(ex, ey, P(10))
+    steps = np.zeros((S, S), bool)
+    for i, (dx, dy, r) in enumerate(((-P(52), P(150), P(15)), (-P(16), P(118), P(13)), (P(14), P(92), P(11)))):
+        steps |= disc(c + dx, cy + dy, r)
+    sand = ((240, 200, 120), (150, 96, 42), (255, 232, 170))
+    sky = ((90, 170, 220), (24, 60, 110), (170, 230, 255))
+    return [(moon, *sand),
+            (almond & ~inner, (250, 236, 200), (190, 160, 110), (255, 246, 220)),
+            (inner & ~iris, (28, 34, 60), (10, 12, 28), (60, 70, 110)),
+            (iris & ~star, *sky),
+            (star, (255, 255, 255), (200, 236, 255), (255, 255, 255)),
+            (steps, (200, 240, 255), (110, 180, 230), (240, 252, 255))]
+
+
 def render_parts(parts, edge_px=9):
     """parts drawn in order, each with its own gradient fill and edge (the later on top)"""
     img = np.zeros((S, S, 4), np.float32)
@@ -192,6 +257,8 @@ def main():
     render(atokera(), (120, 200, 110), (30, 105, 50), (205, 140, 80)).save(os.path.join(out, "atokera.png"))
     render_parts(belkosea(), edge_px=7).save(os.path.join(out, "belkosea.png"))  # (0.84.0)
     render_parts(pharadn(), edge_px=6).save(os.path.join(out, "pharadn.png"))  # (0.85.0)
+    render_parts(qhet(), edge_px=6).save(os.path.join(out, "qhet.png"))  # (0.87.0)
+    render_parts(uydai(), edge_px=5).save(os.path.join(out, "uydai.png"))  # (0.88.0)
     print("wrote", out)
 
 

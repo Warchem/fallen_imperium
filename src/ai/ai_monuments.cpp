@@ -189,6 +189,34 @@ float aiMonumentAbilityValue(const Game& g, int p, int sys, int planet) {
             v += 0.4f + (productionCapacity(g, p, sys) > 0 ? 0.f : 0.3f);
         } else if (is("rhodun_front") || is("rhodun_back")) {  // +1 / +2 to our combat rolls in and around it: the front
             v += 0.5f + (enemyAround(1) ? 0.6f : enemyAround(2) ? 0.3f : 0.f);
+        // (0.89.88) Twilight's Fall's kings
+        } else if (is("redtf")) {  // its ability is its DEPLOY (2 hits at a ground combat): raised by Civitas it is wasted - keep it
+            v -= 8.f;
+        } else if (is("orangetf")) {  // +1 to our mechs fighting in and around it
+            int mechs = 0;
+            for (int s : near) {
+                mechs += g.systems[size_t(s)].space[size_t(p)].count(UnitType::Mech);
+                for (int16_t x : g.systems[size_t(s)].planets) mechs += g.planets[size_t(x)].units[size_t(p)].count(UnitType::Mech);
+            }
+            v += 0.3f + 0.2f * float(std::min(mechs, 4)) + (enemyAround(1) ? 0.5f : enemyAround(2) ? 0.25f : 0.f);
+        } else if (is("yellowtf")) {  // tokens on the card cancel hits in and around it: the front
+            v += 0.4f + (enemyAround(1) ? 0.6f : enemyAround(2) ? 0.3f : 0.f);
+        } else if (is("greentf")) {  // a hit in others' ground combats around it; no coexistence there
+            for (int q = 0; q < g.numPlayers; ++q) {
+                if (q == p) continue;
+                bool there = false;
+                for (int s : near)
+                    for (int16_t x : g.systems[size_t(s)].planets) there = there || g.planets[size_t(x)].units[size_t(q)].groundForces() > 0;
+                if (there) v += 0.25f;
+            }
+        } else if (is("bluetf")) {  // our destroyers / cruisers carry from here: where the fleet is built
+            v += productionCapacity(g, p, sys) > 0 ? 0.8f : 0.3f;
+        } else if (is("purpletf")) {  // PRODUCTION 3 and CAPACITY 3 in space, 1 ship free of the fleet limit: a forward base
+            v += 0.6f + (g.systems[size_t(sys)].space[size_t(p)].nonFighterShips() > 0 ? 0.4f : 0.f) + (enemyAround(2) ? 0.3f : 0.f);
+        } else if (is("pinktf")) {  // a 2-dice ground force with SUSTAIN DAMAGE: guards the planet
+            v += 0.6f + (enemyAround(1) ? 0.5f : enemyAround(2) ? 0.25f : 0.f);
+        } else if (is("blacktf")) {  // infantry dying here are captured: where the ground fights are
+            v += 0.4f + (enemyAround(1) ? 0.6f : enemyAround(2) ? 0.3f : 0.f);
         }
     }
     return v;
@@ -222,7 +250,7 @@ float aiMonumentCardBonus(const Game& g, int p) {
     if (playerMonument(g, p) < 0 || unitsAvailable(g, p, UnitType::Monument) <= 0) return 0.f;
     const int m = playerMonument(g, p);
     float best = 0.f;
-    if (kMonuments[m].places & (kMonEmpty | kMonStation)) {
+    if (kMonuments[m].places & (kMonEmpty | kMonStation | kMonSpaceOwned)) {  // (0.89.88: the Halo Cortex)
         for (size_t s = 0; s < g.systems.size(); ++s)
             if (monumentFitsSpace(g, p, int(s))) best = std::max(best, aiMonumentSpotValue(g, p, kMonSpaceId + int(s)));
     } else {
@@ -512,6 +540,8 @@ Answer abilityAnswer(const Game& g, const Decision& d) {
         }
         case kMonAskXxcha: return pickOne(1);
         case kMonAskAtokera: return pickOne(spendable(g, p, false) >= 2 ? 1 : 0);  // (0.83.0) Deepmantle Interface: a unit when it can pay
+        case kMonAskQhet: return pickOne(d.value >= 2 || g.round >= 5 ? 1 : 0);  // (0.87.0) Sacred Pools: 2+ infantry saved, or late
+        case kMonAskUydai: return pickOne(aiUydaiMonument(g, d.player));         // (0.88.0) Hidden Oasis: a plan that no longer fits
         case kMonAskBelkosea: {  // (0.84.0) Armageddon Project: Mors (a shield there, damage far away), Glatison, Availyn, Grom, Caled
             for (int k : {kSwMors, kSwGlatison, kSwAvailyn, kSwGrom, kSwCaled})
                 if (hasOpt(d, k)) return pickOne(k);
@@ -721,6 +751,32 @@ Answer abilityAnswer(const Game& g, const Decision& d) {
             return pickOne(frac > 0 ? 1 : 0);
         }
         case kMonAskRhodunBack: return pickOne(1);  // (asked only when the front helps in this combat and the back doesn't)
+        // (0.89.88) Twilight's Fall's monuments
+        case kMonAskRedtf: return pickOne(1);  // 2 hits against each other player there - and the monument raised
+        case kMonAskOrangetf:  // our own mechs only (others' +1 helps them); none of ours there: nobody's
+            return pickOne(hasOpt(d, 1 << p) ? (1 << p) : 0);
+        case kMonAskYellowtf: return pickOne(g.players[size_t(p)].monTokens < 3 ? 1 : 0);
+        case kMonAskYellowtfHit: {  // cancel the hits that would destroy more than fighters / infantry and what SUSTAIN DAMAGE takes
+            const Force& f = d.planet >= 0 ? g.planets[size_t(d.planet)].units[size_t(p)]
+                                           : g.systems[size_t(std::max(0, d.system))].space[size_t(p)];
+            int cheap = f.count(UnitType::Fighter) + f.count(UnitType::Infantry), sus = 0;
+            for (int t = 0; t < kUnitTypes; ++t)
+                if (f.n[t] && t != int(UnitType::Fighter) && t != int(UnitType::Infantry) && unitDef(g, p, UnitType(t)).sustain) sus += f.n[t] - f.dmg[t];
+            int want = std::max(0, d.amount - cheap - sus);
+            if (d.system >= 0 && d.system == g.players[size_t(p)].homeSystem) want = d.amount;  // (home: everything)
+            int pickK = 0;
+            for (const Option& o : d.options)
+                if (o.enabled && o.id <= want && o.id > pickK) pickK = o.id;
+            return pickOne(pickK);
+        }
+        case kMonAskGreentf:
+            return best([&](int q) { return harmWish(g, p, q); }, 0.3f);
+        case kMonAskBlacktf: {  // as many as it may (they pay nothing else)
+            int most = -1;
+            for (const Option& o : d.options)
+                if (o.enabled && o.id > most) most = o.id;
+            return pickOne(most);
+        }
         case kMonAskCeldauri:  // a ground force to a dock planet that has none, while 2 stay on the Relay's planet
             return best([&](int c) {
                         const int y = c / 16;
@@ -761,14 +817,17 @@ bool aiMonumentAnswer(const Game& g, const Decision& d, Rng& rng, Answer& out) {
     }
     if (d.tag != Tag::MonumentPlace) return false;
     const int p = d.player;
-    int best = -1;
-    float bv = 0.5f;  // (worth less than this: keep it for a better moment - "Not now" is -1)
+    int best = -1, any = -1;
+    float bv = 0.5f, av = -1e9f;  // (worth less than this: keep it for a better moment - "Not now" is -1)
+    bool notNow = false;
     for (const Option& o : d.options) {
+        if (o.enabled && o.id == -1) notNow = true;
         if (!o.enabled || !isMonumentOption(o.id)) continue;
         const float v = aiMonumentSpotValue(g, p, o.id);
         if (v > bv) bv = v, best = o.id;
+        if (v > av) av = v, any = o.id;
     }
-    out = one(best);
+    out = one(best >= 0 || notNow ? best : any);  // (0.89.88: Materialize has no "not now" - the best spot then)
     return true;
 }
 

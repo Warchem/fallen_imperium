@@ -2,10 +2,14 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <vector>
 
 #include "gfx/canvas.h"
 #include "gfx/image.h"
 #include "ui/icons.h"
+#include "ui/title_hatred.h"
+#include "ui/title_synth.h"
 #include "ui/voidfall.h"
 
 namespace backdrops {
@@ -513,10 +517,21 @@ void drawRetroNewGame(Canvas& c, uint32_t now) {
 }
 
 bool drawVoidfallNewGame(Canvas& c, uint32_t now) {
+    if (voidfall::look() == 2) {  // (0.88.0) Artificial: the owner's sunset, live - calm, in high definition (ui/title_synth)
+        WholeClip whole(c);
+        titlesynth::drawCalm(c, now);
+        return true;
+    }
+    if (voidfall::look() == 1) {  // (0.88.1) Cosmic Hatred: the station, live and sharp (ui/title_hatred; was a still painting)
+        WholeClip whole(c);
+        titlehate::drawCalm(c, now);
+        return true;
+    }
     static Image pic;
-    static int gen = -1;
-    if (pic.w != c.pw() || pic.h != c.ph() || gen != Canvas::scaleGeneration()) {
+    static int gen = -1, picLook = -1;
+    if (pic.w != c.pw() || pic.h != c.ph() || gen != Canvas::scaleGeneration() || picLook != voidfall::look()) {
         gen = Canvas::scaleGeneration();
+        picLook = voidfall::look();
         // (widescreen, 0.46.0: the painting covers the wider screen - enlarged and its top and bottom trimmed, not stretched)
         const bool ok = c.fullWidth() > 640 ? voidfall::pictureCover("newgame", c.pw(), c.ph(), pic)
                                             : voidfall::picture("newgame", c.pw(), c.ph(), pic);

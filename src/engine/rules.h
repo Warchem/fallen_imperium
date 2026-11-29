@@ -19,6 +19,7 @@
 
 #include "engine/deal.h"
 #include "engine/engine.h"
+#include "engine/tf.h"
 #include "engine/query.h"
 
 namespace ti {
@@ -77,6 +78,18 @@ enum class Win : uint8_t {
     TurnEnd,              // Puppets on a String, Crisis (a = the player whose turn ended)
     LastShipLost,         // Crash Landing (a = the player who lost their last ship in the active system)
     DealNegotiation,      // Black Market Dealings (a = the player making an offer, b = the other player)
+    // Twilight's Fall (0.89.0, rules_tf_ac.cpp) - opened only in Twilight's Fall games
+    SpliceStart,          // Reverse, Engineer (a = the initiator, value = the deck)
+    SpliceDrawn,          // Manipulate (players not in the splice)
+    SpliceEnd,            // Thieve (players not in the splice)
+    UnitDestroyed,        // Lash, Atomize (a = the owner, b = the destroyer, value = unit type)
+    WouldDestroy,         // Divinity (a = the owner, value = unit type)
+    GenomeExhausted,      // Shatter (a = the genome's owner, value = the genome)
+    CannonOffenseStep,    // Trine (a = the active player)
+    BeforeCannonRoll,     // Converge (a = the shooter, b = the target, value 0 offense / 1 defense)
+    RetreatAnnounced,     // Feint (a = the retreating player)
+    CapacityRemove,       // Meteor (a = the player, value = units over capacity)
+    ComponentResolved,    // Twinning (a = the player, value = the action card)
     Count
 };
 
@@ -96,6 +109,7 @@ struct Played {
 };
 bool usCard(int card);  // an Uncharted Space action card (0.33.0)
 bool teCard(int card);  // a Thunder's Edge action card (0.34.0)
+bool tfCard(int card);  // a Twilight's Fall action card (0.89.0)
 bool monCard(int card);  // a Monuments+ action card (0.82.0)
 bool teRelicReady(int r);  // a relic that goes into the deck (Thunder's Edge ones wait for their parts)
 
@@ -170,6 +184,50 @@ int maxAbsorbableHits(const Game& g, int p, int sys, int planet, int mask, bool 
 int galvanizedOnBoard(const Game& g, int p);  // Last Bastion (rules_factions6.cpp)
 int egeiroBonus(const Game& g, int p);         // The Egeiro: non-home systems with our planets
 int coexistPlanets(const Game& g, int p);      // planets where p's units coexist (Oceanbound)
+
+// (0.89.0) Twilight's Fall: what a Tf* question asks (Decision::value), for the computer players and the screens
+enum TfAskKind {
+    kTfAskFacTech = 1,   // which faction technology (option 0 Wavelength, 1 Antimatter)
+    kTfAskScintillia,    // Scintillia (Avarice Rex flagship): 0 gain 2 commodities, 1 convert
+    kTfAskDelver,        // Delver (Avarice Rex mech): 0 gain 1 commodity, 1 convert
+    kTfAskSpeaker,       // Tyrannus: who gains the speaker token (option = player)
+    kTfAskBenediction,   // Tyrannus: who gains the benediction token (option = player)
+    kTfAskCivitas,       // Civitas: 0 place a structure, 1 a space dock's PRODUCTION
+    kTfAskCalamitasSys,  // Calamitas: the system whose units produce (option = system)
+    kTfAskMagusExtra,    // Magus: 1 pay 3 resources and 3 influence for the extra ability, 0 don't
+    kTfAskCalamitas2,    // Calamitas secondary: 0 the splice, 1 home system PRODUCTION
+    kTfAskMagus2,        // Magus secondary: 0 pay with resources, 1 with influence
+    kTfAskAeterna2,      // Aeterna secondary: 0 a secret objective, 1 a paradigm
+    kTfAskBless,         // Bless: 0 command token, 1 two action cards, 2 three trade goods
+    kTfAskExecute,       // Execute: planets (option = planet)
+    kTfAskConvene,       // Convene: which revealed ability for that player (targetPlayer)
+    kTfAskCensure,       // Censure: whose control token (option = player)
+    kTfAskArtifice,      // Artifice: 1 draw another, 0 stop; then keep which (option = TfDeck * 1000 + card, relics 5000 + relic)
+    kTfAskArise,         // Arise: 0 infantry on each planet, 1 fighters in each system with ships
+    kTfAskArbitrate,     // Arbitrate: discard which spliced cards (option = TfDeck * 1000 + card)
+    kTfAskArbitrateWho,  // Arbitrate: allow which other players (option = player)
+    kTfAskLegacyDeck,    // Legacy of Ixth: draw from which deck (option = TfDeck)
+    kTfAskDragon,        // (0.89.1) The Dragon, Freed: 1 bombard every planet in and next to the system (Decision::system), 0 don't
+    kTfAskAmbassador,    // (0.89.1) Ambassador: 1 coexist with the planet's units instead of fighting (targetPlayer = them), 0 fight
+    kTfAskMorphwing,     // (0.89.1) Morphwing: how many landed fighters become infantry (option = that number)
+    kTfAskForetell,      // Foretell: (information only)
+    kTfAskDestroy,       // destroy which of your units (option = unit type * 1000 + planet % 999, 999 = space)
+    kTfAskScarletKnife,  // The Scarlet Knife: discard which ability / genome to place it (TfDeck * 1000 + card, -1 none)
+    kTfAskSystem,        // a system for an ability (option = system, -1 none)
+    kTfAskPlanet,        // a planet for an ability (option = planet, -1 none)
+    kTfAskRadical,       // Radical Advancement: replace which ability (-1 none)
+    kTfAskGenetic,       // Genetic Research: which technology colour (option = TechColor)
+    kTfAskDeck,          // draw from which splice deck (option = TfDeck)
+    kTfAskMove,          // move which unit (option = system * 64 + unit type, -1 done)
+    kTfAskWormhole,      // Ahk Syl Fier: which Creuss wormhole token where (option = token * 1000 + system, -1 none)
+    kTfAskPurge,         // purge which player's ability (option = player * 1000 + ability, -1 none)
+    kTfAskSearch,        // gain which card from the decks (option = TfDeck * 1000 + card)
+    kTfAskClaim,         // claim which of another player's abilities (option = player * 1000 + ability, -1 none)
+    kTfAskKill,          // destroy which of another player's units (option = player * 1000 + unit type, -1 none)
+    kTfAskTakeCard,      // take which action card (option = kActionCards index)
+    kTfAskGiveTg,        // give trade goods to which player (option = player)
+    kTfAskInfantryPay,   // (0.89.89) another player's Experimental Genome: how many of your infantry to remove (option = that number)
+};
 
 class Rules {
 public:
@@ -693,7 +751,10 @@ private:
     bool dsKadryn(int p, int scorable);                   // Kadryn (Edyn commander): a secret instead of a public
     void dsSoulCaged(int p, int leader);                  // Soul Cage: another player's hero attached instead of purged
     int cageHolder(const char* heroKey) const;            // (fixes 28) the Myko-Mentori whose Soul Cage holds that hero (-1)
-    bool caged(int p, const char* heroKey) const { return p >= 0 && cageHolder(heroKey) == p; }
+    bool caged(int p, const char* heroKey) const {
+        if (tfOn()) return tfCaged(p, heroKey);  // (0.89.0) Twilight's Fall: the paradigm with that hero's ability
+        return p >= 0 && cageHolder(heroKey) == p;
+    }
     bool phantomGoing_ = false;                           // (fixes 28) the Phantom's ships are on their way out (Soul Cage)
     void dsRetreatExtra(int p, int sys, std::vector<int>& out) const;  // Nokar Navigator, Jack Hallard, Freelance Outfit
     int dsDiplomats(int p, int amount, bool influence, const std::string& why, int& planet);  // Diplomats (Free Systems)
@@ -782,6 +843,7 @@ private:
     void brFreeOptions(int p, std::vector<Option>& o);    // their turn: options 660-668 (no action used)
     bool brFreeAction(int p, int id);
     void brAnyTime(int side, int att, int def, int sys, int planet);
+    void brCaledWindow(int sys);  // (0.88.0, fixes 45) Caled once a system is active: after the activation and after movement
     void brCombatStart(int att, int def, int sys, int planet);  // Spike, Mercenary Sortie
     void brSortieBack();
     void brCombatRoundStart(int att, int def, int sys, int planet, int round, RollMods* mods);  // "at any time", Ascendancy, Ciphus Gault
@@ -817,6 +879,48 @@ private:
     void pharGroundStart(int att, int def, int planet);    // Avhkan
     void pharActivated(int p, int sys);                    // Reality-Field Impactor
     void pharLanded(int p, int sys, std::vector<int>& landed);  // Black Pyramid DEPLOY, Pharad'n the Immortal
+    // Blue Reverie (rules_br4.cpp, 0.87.0): the Qhet Republic
+    void qhetUnitsLost(int p);                             // Data Recovery (destroyUnits)
+    bool qhetCommandosBack(int p);                         // Commando II: back at the start of their turn
+    void qhetControl(int planet, int p);                   // Basilisk (setControl)
+    void qhetWonCombat(int winner, int loser, int sys);    // Ghaist Asmora's mark, Tvor Khage, Black Ops
+    bool qhetAsmora(int p);                                // Ghaist Asmora: an additional action
+    void qhetActionOptions(int p, std::vector<Option>& o); // Tvor Khage's ACTION
+    bool qhetAction(int p, Ab ab);
+    void qhetRoundEnd();                                   // Tvor Khage purged
+    std::vector<Option> qhetKhuvadTechs(int q) const;
+    void qhetActivated(int p, int sys);                    // Zhroth Khuvad
+    void qhetEndTactical();                                // ... the technology back
+    int qhetUncancellable(int shooter, const RollResult& r, RollKind kind) const;  // Khage, Alloy Shipments
+    void qhetRoundStart(int att, int def, int sys, int planet);  // Alloy Shipments
+    void qhetCombatRoundEnd();
+    void qhetGroundStart(int att, int def, int planet);    // Duranium Outfitting
+    void qhetGroundEnd(int planet);
+    int qhetPools(int p, int k, int sys, int planet);      // Sacred Pools (Monuments+): infantry saved (destroyUnits)
+    // Blue Reverie (rules_br5.cpp, 0.88.0): the Uydai Conclave
+    void gainPath(int p, int n);                           // path tokens (at most 8) - Harvest's commodities
+    void uydaiUnits(int p);                                // Death Commandos on top of Infantry II (Prescient Warriors)
+    bool uydaiPlanAble(int p, int plan);
+    int uydaiChoosePlan(int p, int except, const std::string& why);
+    void uydaiTurnStart(int p);                            // Hidden Oasis, the plan revealed
+    void uydaiFilter(int p, std::vector<Option>& opts);    // the accepted plan: the turn's first action
+    void uydaiTurnEnd(int p);                              // Harvest, The Starlit Path, Death Commandos back, the next plan
+    bool uydaiNarrow(int p, int dest);                     // Narrow Way
+    void uydaiInvaded(int def, int att, int planet);       // ... at an invasion of their planet
+    void uydaiFreeOptions(int p, std::vector<Option>& o);  // 680 Narrow Way, 681 Reides Lupaat, 682 Messiah Protocols
+    bool uydaiFreeAction(int p, int id);
+    int garstil(int q, int kind, std::vector<int16_t>& deck, int card);  // Garstil (agent): a card drawn
+    void garstilHand(int q, int n);                        // ... action cards drawn
+    bool garstilOffer(int k, const std::string& prompt);  // (0.88.0) Garstil offered to another player's draw (a person: "not again this round")
+    void uydaiActivated(int p, int sys);                   // Navigation Relays, Londor II
+    void uydaiSage(int att, int def, int sys, RollResult& rA, RollResult& rD);  // Desert Sage
+    void uydaiRoundMods(int att, int def, int round, RollMods* mods);         // Fulgurite
+    bool uydaiCommandosDied(int p, int k, int sys, int planet);               // Death Commandos
+    bool uydaiDeathWait(int p) const;                      // ... they come back at the end of the turn, not the start
+    void uydaiStatusStart();                               // Eerie Predictions
+    int alloySide_ = -1, alloyQhet_ = -1;                  // Alloy Shipments this round of combat: its player, the Qhet
+    int alloyUnits_[kUnitTypes] = {};                      // ... the chosen units per type
+    bool hitsNoSustain_ = false;                           // the next assignHitsCore: hits that cannot be canceled (no SUSTAIN DAMAGE)
     void ds7StatusStart();
     void ds7Researched(int p, int t);
     int ds7VoteBonus(int p, const std::vector<int>& spent);
@@ -1028,7 +1132,7 @@ private:
     void gainTGNotSupply(int p, int n);  // (fixes 28) commodities turned into trade goods / another player's: no Artuno
     bool convertTG_ = false;
     bool canUseAgent(int who, const char* factionKey) const;  // own agent ready, or Ssruu (Yssaril)
-    void spendAgent(int who, const char* factionKey);
+    bool spendAgent(int who, const char* factionKey);  // (0.89.1) false: Twilight's Fall - the genome was exhausted without effect (Shatter)
     void mitosis();                          // start of the status phase
     void bioplasmosis();                     // end of the status phase
     void oracle();                           // end of the status phase (Naalu hero)
@@ -1122,7 +1226,7 @@ private:
     bool tgFromPlayer_ = false;       // 0.43.0: these trade goods come from another player (deal, loan), not the supply
     bool artunoPay_ = false;          // Artuno's trade goods are being paid out (not from the supply)
     bool canUseNomadAgent(int who, int nth) const;  // 0 Mercer, 1 Thundarian, 2 Artuno (or Ssruu)
-    void spendNomadAgent(int who, int nth);
+    bool spendNomadAgent(int who, int nth);
     void readyAgent(int p, int index);              // ready an exhausted agent (Artuno pays out)
     void capture(int by, int owner, UnitType t, int k, const char* why);
     bool returnCaptured(int p, UnitType t, bool preferOwn = false);  // give back 1 captured unit of that type (fixes 35: own first)
@@ -1188,7 +1292,12 @@ private:
     int16_t xanderQuiet_[kMaxPlayers] = {};     // Xander when not needed (fixes 27): the same
     int16_t carrinaQuiet_[kMaxPlayers] = {};    // Doctor Carrina when not needed (fixes 27): the same
     bool carrinaNo_ = false;                    // (fixes 27) the Deepwrought said no: the researcher picks again
-    int16_t peaceQuiet_[kMaxPlayers] = {};      // Minister of Peace: the same (0.28.0)
+    int16_t peaceQuiet_[kMaxPlayers] = {};
+    int16_t caledQuiet_[kMaxPlayers] = {};      // (0.88.0) Caled outside a combat: "Not this round" (the round)
+    int16_t razalkaQuiet_[kMaxPlayers] = {};    // (0.88.0, fixes 45) Razalka Gris / Magruda / Zhroth Khuvad / Garstil offered to a person for any
+    int16_t magrudaQuiet_[kMaxPlayers] = {};    // player: "don't ask again this round" (the round)
+    int16_t khuvadQuiet_[kMaxPlayers] = {};
+    int16_t garstilQuiet_[kMaxPlayers] = {};      // Minister of Peace: the same (0.28.0)
     int8_t warSunAgeBy_ = -1;                    // 0.73.0: the first war sun technology was just gained by this player (scene to show)
     int16_t icarusQuiet_[kMaxPlayers] = {};     // Icarus Drive (fixes 24): the same
     int16_t taivraQuiet_[kMaxPlayers] = {};     // Emissary Taivra for another player (fixes 24): the same
@@ -1513,6 +1622,115 @@ private:
     void bombardment(int p, int sys);
     void spendTokensForObjective(int p, int count, const std::string& why);
 
+    // ---- Twilight's Fall (rules_tf*.cpp, 0.89.0; docs/design/twilights_fall.md) ----
+    bool tfOn() const { return (G.modules & kModTwilight) != 0; }
+    bool tfab(int p, const char* factionKey, int ab) const;  // an ability: in Twilight's Fall its card (kTfAbilities), else the faction's
+    int tfAsk(int p, Ab ab, int value, const std::string& prompt, std::vector<Option> opts, const std::string& context = "");
+    bool tfYes(int p, Ab ab, int value, const std::string& prompt, const std::string& context = "");
+    std::string tfCardLine(TfDeck d, int c) const;
+    void tfSetupGame();
+    void tfStartingDraft(std::vector<int>& homeFaction);
+    void tfDetermineKings();
+    void tfSetupFaction(int p);
+    void tfSetupDecks();
+    void tfInauguralSplice();
+    int tfDraw(TfDeck d);
+    void tfShuffleBack(TfDeck d, int c);
+    bool tfOwnsAny(int p, TfDeck d, int c) const;
+    void tfApplyUpgrades(int p);
+    void tfFloatingCheck(int p);  // Floating Factories gained / lost: the space docks move
+    bool tfGain(int p, TfDeck d, int c, const std::string& why);
+    bool tfReveal(int p, const std::string& when);  // the Veiled Heart variant: reveal face-down cards (true if any were revealed)
+    bool tfHasHidden(int p) const;
+    void tfLose(int p, TfDeck d, int c, bool toDeck, const std::string& why, bool handedOver = false);  // handedOver: to another player
+    void tfGained(int p, TfDeck d, int c);
+    void tfSpliced(int p);
+    void tfBonePicked(int p);
+    void tfFactionTech(int p, int which);
+    void tfGainTechnology(int p, const std::string& why);
+    std::vector<bool> tfSplice(TfDeck d, int initiator, std::vector<int> order, int extraCards, const std::string& why);
+    std::vector<int> tfSpliceOrder(int initiator, const std::vector<int>& participants) const;  // the initiator, then to the right
+    // strategy cards (rules_tf_sc.cpp)
+    void tfStrategicAction(int p, int card);
+    void tfPrimary(int p, int card);
+    bool tfSecondary(int q, int card, int initiator);  // true = q used it (splice cards: q participates)
+    void tfTyrannus(int p);
+    void tfCivitas(int p, bool primary);
+    void tfCalamitasProduction(int p, int sys);
+    void tfAeterna(int p, bool primary);
+    // the benediction phase and the edicts
+    void tfBenediction();
+    void tfResolveEdict(int tyrant, int edict);
+    void tfDestroyPick(int p, int sys, int k, int byPlayer, const std::string& why);
+    void tfStatusPhase();      // genomes and exhausted abilities ready; Censure goes at the end of the status phase
+    bool tfCensured(int p) const { return tfOn() && G.tf.censure == p; }
+    // genomes (agents) and paradigms (heroes)
+    bool tfGenomeReady(int p, const char* factionKey, int nth = 0) const;  // the genome with that faction's agent's ability
+    bool tfExhaustGenome(int p, const char* factionKey, int nth = 0);  // false: Shatter cancelled its effect
+    bool tfGenomeReadyIdx(int p, int g) const;  // (also the Clever Genome)
+    void tfExhaustGenomeIdx(int p, int g);
+    void tfReadyGenome(int p, int g);
+    void tfGenomeExhausted(int p, int g);  // Temporal Command Suite
+    int tfExperimental(int p, int amount, const std::string& why);  // Experimental Genome: infantry removed, the resources spent less
+    bool tfExperimentalBusy_ = false;
+    void tfValiant(int p, UnitType t, int sys, int planet);          // Valiant Genome
+    void tfHyper(int p);                                            // Hyper Genome
+    void tfTurnOptions(int p, std::vector<Option>& opts);           // the action list: paradigms' ACTIONs, the Hyper Genome
+    bool tfParadigmAction(int p, int x);                            // a paradigm's ACTION (false: cancelled)
+    void tfPoison();                                                // Poison of the Nefishh (end of the status phase)
+    void tfPrimaryStandalone(int p, int card);                      // a strategy card's primary outside a strategic action
+    void tfSecondaryStandalone(int q, int card);
+    bool& tfFreeProduction_ = G.tf.freeProduction;                  // Sanction of the Quieron: this PRODUCTION costs nothing
+    bool tfParadigmHeld(int p, const char* heroKey) const;
+    void tfPurgeParadigm(int p, const char* heroKey);
+    bool tfCaged(int p, const char* heroKey) const;  // p holds that hero's paradigm (remembers it: purgeHero purges it)
+    void tfHeroFirst(int p, int leader);
+    void tfLeaderSync();
+    int tfOwnerOf(int ab) const;                     // the player who owns this ability card (-1 none)
+    int tfStatusTokens(int p) const;                 // command tokens more in the status phase (Inheritance Systems)
+    void tfGainedControl(int planet, int p, int old);  // after p gains control of planet (Liberate, ...)
+    void tfAfterMove(int p, int sys);                // after p moves ships into sys (Stymie, Overwatch, ...)
+    void tfCaptureDestroyed(int p, UnitType t, int k, int sys, int planet);  // Amalgamation, Vortexer
+    void tfCombatMods(int p, int opp, int sys, int planet, bool space, RollMods& m);
+    void tfUnitDestroyed(int p, UnitType t, int k, int sys, int planet, int byPlayer);
+    void tfAfterActivate(int p, int sys);
+    void tfStartOfTurn(int p);
+    void tfStatusStart();
+    void tfScored(int p, int obj);
+    void tfSingularity(int owner, int victim);  // place a singularity token (once per combat)
+    uint8_t tfSingUsed_ = 0;                    // ... used this combat (bit per token)
+    void tfCombatRoundStart(int att, int def, int sys, int planet, bool space, RollMods mods[2]);
+    // action cards (rules_tf_ac.cpp)
+    bool tfCardPlayable(int p, int card, const WinCtx& c) const;
+    bool tfComponentUsable(int p, int card) const;
+    bool tfResolve(int p, int card, const WinCtx* c);
+    std::vector<int> tfNeighboursOf(int p) const;
+    bool tfOthersIn(int p, int sys) const;  // another player's (or neutral) units there
+    std::vector<int> tfLocustTargets(int p, int lastSys, int lastOwner) const;
+    bool tfShattered(int p, int genome);                                    // Shatter on a genome: true = no effect
+    int tfDivinity(int p, UnitType t, int k, int sys, int planet, int byPlayer);  // Divinity: units saved (0 / 1)
+    void tfDestroyedWindow(int p, UnitType t, int sys, int planet, int byPlayer);  // Lash, Atomize
+    void tfCannonStep(int p, int sys);                                      // Trine
+    bool tfConverge(int q, int target, int sys, bool defense);
+    bool tfFeint(int who, int opp, int sys);
+    bool tfMeteor(int p, int sys, int over);
+    void tfComponentResolved(int p, int card);                              // Twinning
+    void tfProduced(int p, int sys, const int* counts, int gfPlanet);       // Production Biomes, Lakoe's Roots
+    void tfRetreated(int p, int from, int to);                              // Linkship
+    void tfWonGround(int winner, int sys);                                  // Analyzer
+    void tfGuildAgents(int p, int sys);                                     // Guild Agents (after a move)
+    bool tfTriune(int p, int card);  // Triune: another player cancels p's card (true)
+    void tfBoneReroll(int p, int sys, RollResult& r);  // Bone Picked Clean: reroll a mech's dice
+    void tfNightbloom(int p, int from, int to);  // Nightbloom: production where it started and on its way
+    void tfDragonFreed(int p, int sys, int firedAt);  // The Dragon, Freed: bombardment of every planet in and next to its system
+    int32_t tfGuildSeq_[kMaxPlayers] = {};                                  // ... once per action
+    int tfSpliceWindow(Win w, int initiator, int deck, uint16_t participants);  // bits: 1 Reverse, 2 Engineer, 4 Manipulate, 8 Thieve
+    uint8_t tfTrine_ = 0;         // Trine: these players' space cannon reach 2 systems this step
+    int tfManifest_ = 0;          // Manifest: this production costs 3 less
+    bool tfStasis_ = false;       // Stasis: the turn starting now ends at once
+    uint16_t tfSpliceMask_ = 0;   // the players in the splice whose window is open
+    bool tfTwinning_ = false;
+
     // ---- strategy cards (rules_strategy.cpp) ----
     void strategicAction(int p, int card);
     void primaryAbility(int p, int card);
@@ -1542,7 +1760,7 @@ private:
     // ---- Monuments+ (rules_monuments.cpp, 0.82.0) ----
     bool monumentsOn() const { return (G.modules & kModMonuments) != 0; }
     // coexistence (Thunder's Edge; 0.82.0: Monuments+ brings it too - Flaah Orbitals, Nefishh Projector)
-    bool coexistOn() const { return (G.modules & (kModThundersEdge | kModMonuments)) != 0; }
+    bool coexistOn() const { return (G.modules & (kModThundersEdge | kModMonuments | kModTwilight)) != 0; }  // (0.89.0: Twilight's Fall)
     void giveMonument(int p);                                                      // their monument unit (setup / refreshUnits)
     std::vector<Option> monumentSpots(int p, bool reinforcementsOnly, int onlySys = -1);  // where it may go now (option ids)
     void placeMonument(int p, int id);                                             // at a monumentSpots() option
@@ -1658,6 +1876,23 @@ private:
     bool rhodunCanFlipBack(int p) const;              // ... "Flip this card at any time" (free option 648)
     void monActivatedDS3(int p, int sys);             // ... the Vault flips when its system is activated
     void rhodunCombatStart(int a, int b, int sys);    // ... back to the Vault at a combat it helps in
+    // (0.89.88) Twilight's Fall's monuments (rules_monuments_tf.cpp; the kings get their cards with fixes 46 - giveMonument)
+    void tfmGroundCombatStart(int att, int def, int planet);  // The Serrated Throne (DEPLOY + 2 hits), The Crown of Thorns (1 hit)
+    void tfmGroundCombatOver(int planet);                     // ... a Serrated Throne on a planet its owner didn't take is destroyed
+    void tfmTacticalStart(int p, int sys);                    // The Starlit Redoubt (whose mechs get +1), Caracas (capacity 1)
+    void tfmCombatMods(int p, int sys, RollMods& m);          // ... the Redoubt's +1 to the mechs allowed
+    void tfmSpliced(int p);                                   // Aura Vault: a command token from the reinforcements onto the card
+    int tfmCancelHits(int victim, int sys, int planet, int hits, int mask);  // ... tokens off the card cancel hits (the hits left)
+    bool tfmCathedral(int p, int k, int sys);                 // The Flesh Cathedral: infantry destroyed in its system are captured
+    int tfmCathedralSpend(int p, int sys, int cost);          // ... captured infantry spent as resources producing there (how many)
+    bool tfmCardUsable(int p, int card) const;                // Dematerialize, Materialize (the Twilight's Fall deck, with Monuments+)
+    bool tfmResolve(int p, int card);
+    int tfmPick(int p, int card, int ask, const std::string& prompt, std::vector<Option> opts, const std::string& context, int sys, int planet,
+                int amount);  // (a Tag::MonumentAbility question that also names the system / planet / amount, for the AI)
+    int valiantQuiet_[kMaxPlayers] = {};       // (0.89.89) a person's "not again in this battle" for the Valiant Genome (round * 4096 + system + 1)
+    int experimentalQuiet_[kMaxPlayers] = {};  // (0.89.89) ... "not again this round" for the Experimental Genome (round + 1)
+    int redoubtQuiet_[kMaxPlayers] = {};   // (the Starlit Redoubt: a person's "same for the rest of this round" - the round, and the
+    uint16_t redoubtPref_[kMaxPlayers] = {};  //  players they allow then)
 
     // ---- objectives (rules_objectives.cpp) ----
     void scoringStep();

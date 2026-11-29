@@ -35,7 +35,7 @@ struct Grey {
     std::vector<uint8_t> v;
     bool ok() const { return w > 0; }
 };
-enum Motion : uint8_t { Drift, Turn, Slide };
+enum Motion : uint8_t { Drift, Turn, Slide, Static };  // (0.88.0) Static: grain re-rolled every step inside a grey mask (Cosmic Hatred's nebulae)
 struct Sky {
     std::string name, flow;
     Motion motion = Drift;
@@ -59,8 +59,27 @@ struct PlanetRec {
     bool hasAtmo = false, hasE = false, hasC = false;
 };
 
+// (0.88.0) the look's own colours - index.txt "style KEY RRGGBB ..." lines; the defaults are Voidfall's
+struct Style {
+    uint32_t lattice = rgb(185, 160, 255), shimmer = rgb(255, 120, 200), edgeHi = rgb(214, 196, 255), rule = rgb(255, 90, 170);
+    uint32_t base = rgb(14, 8, 34);                                                   // a tile with no sky
+    uint32_t lane[3] = {rgb(255, 70, 170), rgb(255, 110, 200), rgb(255, 220, 245)};  // hyperlanes: glow, body, core
+    uint32_t laneDot = rgb(255, 120, 210);
+    uint32_t star[3] = {rgb(255, 214, 180), rgb(255, 170, 230), rgb(214, 210, 255)};
+    uint32_t ring = rgb(214, 196, 255);                                               // the planets' sighting ring
+    uint32_t night = rgb(6, 0, 18);                                                   // added on the planets' night side
+    uint32_t tendril[3] = {rgb(150, 50, 10), rgb(255, 170, 60), rgb(255, 120, 30)};  // the nebulae's tendrils: root, tip, glow
+    int latticeK = 30;    // how strongly the lattice shows (0..255)
+    int sunBreath = 1;    // supernovae: a breathing light in the middle (Cosmic Hatred's are black suns: 0)
+    int nebTendrils = 1;  // nebulae: tendrils reaching in from the edges
+    int glitch = 0;       // tears: how many a minute on each tile (Cosmic Hatred)
+    int scan = 0;         // sensor sweeps: how many a minute on each tile (Artificial)
+    int look = 0;         // battles / New Game: 0 Voidfall's, 1 Cosmic Hatred's, 2 Artificial's
+};
+
 struct Pack {
     bool tried = false, ok = false;
+    Style st;
     std::vector<uint8_t> blob;
     std::unordered_map<std::string, std::pair<uint32_t, uint32_t>> toc;
     std::unordered_map<std::string, Sky> skies;
@@ -75,8 +94,18 @@ uint32_t parseRgb(const std::string& s) {
     return uint32_t(std::strtoul(s.c_str(), nullptr, 16));
 }
 
-Pack& pack() {
-    static Pack p;
+// (0.88.0) the painted tilesets share this engine, each with a pack of its own: 0 Voidfall, 1 Cosmic Hatred, 2 Artificial.
+// The look in use follows the tileset chosen (Retrowave borrows Voidfall's skies).
+int curLook() {
+    const int t = retro::tileset();
+    return t == retro::kHatred ? 1 : t == retro::kArtificial ? 2 : 0;
+}
+const char* kStem[3] = {"voidfall", "hatred", "artificial"};
+
+Pack& packOf(int look) {
+    static Pack packs[3];
+    look = look < 0 || look > 2 ? 0 : look;
+    Pack& p = packs[look];
     if (p.tried) return p;
     p.tried = true;
 #if defined(_WIN32) || defined(TI4_SDL2)
@@ -84,7 +113,8 @@ Pack& pack() {
 #else
     const bool pcFirst = std::getenv("TI4_VOIDFALL_PC") != nullptr;  // tests: the sharp PC art
 #endif
-    const char* names[2] = {pcFirst ? "voidfall-pc.dat" : "voidfall-miyoo.dat", pcFirst ? "voidfall-miyoo.dat" : "voidfall-pc.dat"};
+    const std::string pcName = std::string(kStem[look]) + "-pc.dat", miName = std::string(kStem[look]) + "-miyoo.dat";
+    const char* names[2] = {pcFirst ? pcName.c_str() : miName.c_str(), pcFirst ? miName.c_str() : pcName.c_str()};
     for (const char* n : names) {
         for (const char* dir : {"", "assets/", "../assets/"}) {
             const std::string path = std::string(dir) + n;
@@ -108,7 +138,7 @@ Pack& pack() {
         if (!p.blob.empty()) break;
     }
     if (p.blob.empty()) {
-        LOG("voidfall: no voidfall pack - the Voidfall tileset is off");
+        LOG("voidfall: no %s pack - that tileset is off", kStem[look]);
         return p;
     }
     const uint8_t* b = p.blob.data();
@@ -141,7 +171,7 @@ Pack& pack() {
             Sky s;
             std::string motion, veil;
             ls >> s.name >> s.flow >> motion >> s.speed >> veil >> s.twinkles;
-            s.motion = motion == "turn" ? Turn : motion == "slide" ? Slide : Drift;
+            s.motion = motion == "turn" ? Turn : motion == "slide" ? Slide : motion == "static" ? Static : Drift;
             s.veil = parseRgb(veil);
             std::string f2, m2;
             float sp2 = 0.f;
@@ -161,7 +191,7 @@ Pack& pack() {
                 sit->second.pulseMask = mask;
                 sit->second.pulseCol = parseRgb(col);
                 sit->second.pulsePeriod = std::max(0.5f, period);
-                sit->second.pulseDir = dir < 0 ? -1 : 1;
+                sit->second.pulseDir = dir < 0 ? -1 : dir == 0 ? 0 : 1;  // (0.88.0: 0 = a heartbeat)
             }
         } else if (kind == "planet") {
             PlanetRec r;
@@ -176,6 +206,28 @@ Pack& pack() {
             r.hasC = hc != 0;
             byKey[r.key] = int(p.planets.size());
             p.planets.push_back(r);
+        } else if (kind == "style") {  // (0.88.0) style KEY VALUE... (colours as RRGGBB)
+            std::string key, v[3];
+            ls >> key >> v[0] >> v[1] >> v[2];
+            Style& st = p.st;
+            auto col = [&](int i) { return parseRgb(v[i]); };
+            if (key == "lattice") st.lattice = col(0);
+            else if (key == "shimmer") st.shimmer = col(0);
+            else if (key == "edge") st.edgeHi = col(0);
+            else if (key == "rule") st.rule = col(0);
+            else if (key == "base") st.base = col(0);
+            else if (key == "lane") st.lane[0] = col(0), st.lane[1] = col(1), st.lane[2] = col(2);
+            else if (key == "lanedot") st.laneDot = col(0);
+            else if (key == "star") st.star[0] = col(0), st.star[1] = col(1), st.star[2] = col(2);
+            else if (key == "ring") st.ring = col(0);
+            else if (key == "night") st.night = col(0);
+            else if (key == "tendril") st.tendril[0] = col(0), st.tendril[1] = col(1), st.tendril[2] = col(2);
+            else if (key == "latticek") st.latticeK = std::atoi(v[0].c_str());
+            else if (key == "sunbreath") st.sunBreath = std::atoi(v[0].c_str());
+            else if (key == "nebtendrils") st.nebTendrils = std::atoi(v[0].c_str());
+            else if (key == "glitch") st.glitch = std::atoi(v[0].c_str());
+            else if (key == "scan") st.scan = std::atoi(v[0].c_str());
+            else if (key == "look") st.look = std::atoi(v[0].c_str());
         }
     }
     p.planetOf.assign(size_t(ti::kPlanetCount), -1);
@@ -186,6 +238,7 @@ Pack& pack() {
     p.ok = !p.skies.empty();
     return p;
 }
+Pack& pack() { return packOf(curLook()); }
 
 const Tex* texRgb(const std::string& name) {
     Pack& p = pack();
@@ -352,11 +405,15 @@ inline float fastLog(float x) {  // x > 0
     return float(e) * 0.693147181f + 2.f * t * (1.f + t2 * (0.333333f + t2 * 0.2f));
 }
 
+// (0.88.1) 1-D value noise, 0..1 (Cosmic Hatred's scratched border)
+inline float vnoise1(float x, uint32_t seed) {
+    const float fl = std::floor(x), f = x - fl;
+    const uint32_t i = uint32_t(int32_t(fl));
+    const float a = rnd01(i * 2654435761u + seed), b = rnd01((i + 1u) * 2654435761u + seed);
+    return a + (b - a) * f * f * (3.f - 2.f * f);
+}
+
 // colours (the box art's)
-constexpr uint32_t kLattice = rgb(185, 160, 255);
-constexpr uint32_t kShimmer = rgb(255, 120, 200);
-constexpr uint32_t kEdgeHi = rgb(214, 196, 255);
-constexpr uint32_t kRule = rgb(255, 90, 170);
 
 // A veil enlarged to a tile's pixels, tileable (period n x n).
 struct VeilPlane {
@@ -366,7 +423,7 @@ struct VeilPlane {
 const VeilPlane* veilPlane(const std::string& name, float R) {
     static std::unordered_map<std::string, VeilPlane> cache;
     const int n = std::max(16, int(2.2f * R + 0.5f));
-    const std::string key = name + "@" + std::to_string(n);
+    const std::string key = std::string(kStem[curLook()]) + ":" + name + "@" + std::to_string(n);
     auto it = cache.find(key);
     if (it != cache.end()) return it->second.n ? &it->second : nullptr;
     if (cache.size() > 24) cache.clear();
@@ -467,7 +524,7 @@ const char* skyName(const retro::Tile& t) {
 }
 
 uint64_t tileKey(const retro::Tile& t, int rq) {
-    uint64_t h = 1469598103934665603ull;
+    uint64_t h = 1469598103934665603ull ^ (uint64_t(curLook()) << 56);  // (0.88.0: per painted tileset)
     auto mixIn = [&](uint64_t v) {
         h ^= v;
         h *= 1099511628211ull;
@@ -555,6 +612,7 @@ void buildBase(Built& b, const retro::Tile& t, float R, Pack& pk) {
     const float lw = std::max(0.55f, R / 220.f);              // its lines' half width
     const float band = std::max(2.f, R * 0.06f);              // the darker band inside the edge
     const float rule = R * 0.045f;                            // the inner rule
+    const bool etched = pk.st.look == 1;                      // (0.88.1) Cosmic Hatred's own plate: no lattice, no print
     for (int y = 0; y < b.H; ++y) {
         const float dy = float(y) + 0.5f - b.cy;
         for (int x = 0; x < b.W; ++x) {
@@ -564,7 +622,7 @@ void buildBase(Built& b, const retro::Tile& t, float R, Pack& pk) {
             if (cov <= 0.f) continue;
             const size_t i = size_t(y) * size_t(b.W) + size_t(x);
             b.mask[i] = uint8_t(std::min(1.f, cov) * 255.f + 0.5f);
-            uint32_t col = rgb(14, 8, 34);
+            uint32_t col = pk.st.base;
             if (sky) {
                 const float sx = fx ? -dx : dx, sy = fy ? -dy : dy;
                 const int fu = int((sx * tk + float(sky->w) * 0.5f - 0.5f) * 256.f);
@@ -572,6 +630,19 @@ void buildBase(Built& b, const retro::Tile& t, float R, Pack& pk) {
                 col = sampleClamp(*sky, fu, fv) & 0xFFFFFFu;
             }
             col = scaleRGB(col, 212);  // a little darker than the painting: the pieces go on top
+            const float e = -d;
+            if (etched) {  // (0.88.1) Cosmic Hatred: an engraved plate - ink pooled at the edge, a scratched double rule
+                col = scaleRGB(col, int(70.f + 186.f * smoothstep(0.f, band * 2.4f, e)));
+                const float ang = std::atan2(dy, dx);
+                const float jit = 0.45f + 1.1f * vnoise1(ang * R * 0.16f, 77u) * vnoise1(ang * R * 0.05f + 9.f, 91u);
+                const float ow = std::max(0.55f, R / 170.f) * jit;
+                const float ol = 1.f - std::fabs(e - std::max(0.8f, ow * 1.3f)) / std::max(0.45f, ow);
+                if (ol > 0.f) col = mix(col, pk.st.edgeHi, int(std::min(1.f, ol) * 215.f));
+                const float il = 1.f - std::fabs(e - rule * 1.2f) / std::max(0.45f, R / 300.f);
+                if (il > 0.f && R > 40.f) col = mix(col, pk.st.rule, int(il * 120.f * (0.4f + 0.6f * vnoise1(ang * R * 0.3f, 13u))));
+                b.base[i] = col;
+                continue;
+            }
             // the triangle lattice
             float la = 0.f;
             const float proj[3] = {dy, kS3 * dx + 0.5f * dy, kS3 * dx - 0.5f * dy};
@@ -582,15 +653,14 @@ void buildBase(Built& b, const retro::Tile& t, float R, Pack& pk) {
             }
             if (la > 0.f) {
                 b.latt[i] = uint8_t(la * 255.f);
-                col = mix(col, kLattice, int(la * 30.f));
+                col = mix(col, pk.st.lattice, int(la * float(pk.st.latticeK)));
             }
             // the printed tile's edge: darker inside, a fine pink rule, a pale outer line
-            const float e = -d;
             const float k = smoothstep(0.f, band, e);
             col = scaleRGB(col, int(140.f + 116.f * k));
             const float rl = 1.f - std::fabs(e - rule) / std::max(0.6f, R / 200.f);
-            if (rl > 0.f) col = mix(col, kRule, int(rl * 80.f));
-            if (e < 1.8f) col = mix(col, kEdgeHi, int((1.f - e / 1.8f) * 170.f));
+            if (rl > 0.f) col = mix(col, pk.st.rule, int(rl * 80.f));
+            if (e < 1.8f) col = mix(col, pk.st.edgeHi, int((1.f - e / 1.8f) * 170.f));
             b.base[i] = col;
         }
     }
@@ -689,7 +759,7 @@ void buildBase(Built& b, const retro::Tile& t, float R, Pack& pk) {
         st.size = std::max(0.7f, R / 130.f) * (0.7f + rnd01(h + 2) * 0.8f);
         st.period = 1800u + (hash32(h + 3) % 3400u);
         st.phase = hash32(h + 4) % st.period;
-        st.col = rnd01(h + 5) < 0.35f ? rgb(255, 214, 180) : rnd01(h + 6) < 0.5f ? rgb(255, 170, 230) : rgb(214, 210, 255);
+        st.col = rnd01(h + 5) < 0.35f ? pk.st.star[0] : rnd01(h + 6) < 0.5f ? pk.st.star[1] : pk.st.star[2];
         b.stars.push_back(st);
     }
     // hyperlanes: glowing paths painted into the base
@@ -706,9 +776,9 @@ void buildBase(Built& b, const retro::Tile& t, float R, Pack& pk) {
                 for (int s = 1; s <= 24; ++s) {
                     const float u = float(s) / 24.f, w0 = (1 - u) * (1 - u), w1 = 2 * (1 - u) * u, w2 = u * u;
                     const float qx = w0 * x0 + w1 * b.cx + w2 * x1, qy = w0 * y0 + w1 * b.cy + w2 * y1;
-                    tmp.line(px, py, qx, qy, rgb(255, 70, 170), std::max(3.f, R * 0.16f), 40);
-                    tmp.line(px, py, qx, qy, rgb(255, 110, 200), std::max(1.5f, R * 0.07f), 110);
-                    tmp.line(px, py, qx, qy, rgb(255, 220, 245), std::max(1.f, R * 0.018f), 220);
+                    tmp.line(px, py, qx, qy, pk.st.lane[0], std::max(3.f, R * 0.16f), 40);
+                    tmp.line(px, py, qx, qy, pk.st.lane[1], std::max(1.5f, R * 0.07f), 110);
+                    tmp.line(px, py, qx, qy, pk.st.lane[2], std::max(1.f, R * 0.018f), 220);
                     px = qx;
                     py = qy;
                 }
@@ -727,6 +797,7 @@ int64_t flowKeyOf(const Built& b, const Sky& s, uint32_t now) {
         return int64_t(std::floor(sp * t)) * 7919 + int64_t(std::floor(sp * 0.6f * t));
     }
     if (s.motion == Turn) return int64_t(std::floor(s.speed * 0.25f * t * b.R * 0.9f));  // a pixel at the rim
+    if (s.motion == Static) return int64_t(now / 70u);  // (0.88.0) the grain: a new roll 14 times a second
     const Tex* fl = texRgb(s.flow);
     if (!fl) return 0;
     const float tk = float(fl->w) / (2.4f * b.R);
@@ -782,6 +853,35 @@ void drawFlowOf(Built& b, const Sky& s, uint32_t now, uint32_t* px) {
                 const uint32_t sum = (d & 0xFEFEFEu) + (add & 0xFEFEFEu);
                 const uint32_t over = (sum >> 8) & 0x010101u;
                 px[row + size_t(x)] = (sum | (over * 0xFEu)) & 0xFEFEFEu;
+            }
+        }
+        return;
+    }
+    if (s.motion == Static) {
+        // (0.88.0, Cosmic Hatred) a cloud of TV static: the mask (grey, centred like the sky) says where; the grain is rolled
+        // again every step, the rows flicker in pairs like a bad picture, and a band of brighter noise rolls up the cloud
+        const Grey* m = texGrey(s.flow);
+        if (!m) return;
+        const float tk = float(m->w) * 0.5f / b.R;
+        const uint32_t step = now / 70u;
+        const int roll = int((now / 30u) % uint32_t(std::max(1, b.H + 40))) - 20;
+        const int vr = int((s.veil >> 16) & 255), vg = int((s.veil >> 8) & 255), vb = int(s.veil & 255);
+        for (int y = 0; y < b.H; ++y) {
+            const float dy = float(y) + 0.5f - b.cy;
+            const int fv = int((dy * tk + float(m->h) * 0.5f - 0.5f) * 256.f);
+            const size_t row = size_t(y) * size_t(b.W);
+            const int band = std::abs(b.H - 1 - y - roll) < 6 ? 70 : 0;
+            const int rowDim = ((uint32_t(y) >> 1) + step) & 1 ? 0 : 26;
+            uint32_t hs = hash32(step * 2654435761u + uint32_t(y) * 40503u);
+            for (int x = 0; x < b.W; ++x) {
+                if (!b.mask[row + size_t(x)]) continue;
+                const float dx = float(x) + 0.5f - b.cx;
+                const int a = sampleGreyClamp(*m, int((dx * tk + float(m->w) * 0.5f - 0.5f) * 256.f), fv);
+                if (a < 8) continue;
+                hs = hs * 1664525u + 1013904223u;
+                const int g = std::max(0, std::min(255, int(hs >> 24) - rowDim + band));
+                const uint32_t q = rgb(std::min(255, g * (200 + vr / 4) >> 8), std::min(255, g * (180 + vg / 4) >> 8), std::min(255, g * (180 + vb / 4) >> 8));
+                px[row + size_t(x)] = mix(px[row + size_t(x)], q, a * 215 >> 8);
             }
         }
         return;
@@ -849,6 +949,16 @@ void drawFlow(Built& b, uint32_t now, uint32_t* px) {
             const float w = sn > 0.f ? sn * sn * sn * sn * sn * sn : 0.f;
             shape[k] = int((0.16f + 0.84f * w) * 256.f);
         }
+        if (s.pulseDir == 0) {  // (0.88.0) a heartbeat: the whole mask at once - lub, dub, rest
+            const float ph = std::fmod(t / s.pulsePeriod, 1.f);
+            auto bump = [](float x, float at, float w) { const float d = (x - at) / w; return d * d < 9.f ? float(std::exp(double(-d * d))) : 0.f; };
+            const int k = int(std::min(1.f, 0.12f + bump(ph, 0.08f, 0.045f) + 0.65f * bump(ph, 0.26f, 0.05f)) * 256.f);
+            for (const Built::PulsePx& q : b.pulse) {
+                const int a = (int(q.m) * k) >> 8;
+                px[q.i] = addRGB(px[q.i], cr * a >> 8, cg * a >> 8, cb * a >> 8);
+            }
+            return;
+        }
         for (const Built::PulsePx& q : b.pulse) {
             const float ph = base - waves * float(q.rr);
             const int k = int(ph / (2.f * kPi) * 256.f) & 255;
@@ -859,12 +969,14 @@ void drawFlow(Built& b, uint32_t now, uint32_t* px) {
 }
 
 void drawShimmer(Built& b, uint32_t now, Canvas& f) {
+    if (pack().st.look == 1 || pack().st.latticeK <= 0) return;  // (0.88.1) no lattice (Cosmic Hatred)
     // a pink light sweeping across the lattice every few seconds
     const uint32_t per = 7000u + uint32_t(b.W % 7) * 450u;
     const float ph = float((now + uint32_t(b.H) * 37u) % per) / float(per);
     const float span = 2.6f * b.R;
     const float pos = -1.3f * b.R + ph * span * 1.6f;  // part of the time it is off the tile
     const float wdt = b.R * 0.28f;
+    const uint32_t shimmer = pack().st.shimmer;
     uint32_t* px = f.pixels();
     for (int y = 0; y < b.H; ++y) {
         const float dy = float(y) + 0.5f - b.cy;
@@ -880,12 +992,44 @@ void drawShimmer(Built& b, uint32_t now, Canvas& f) {
             const float pj = kS3 * dx + base;
             const float k = 1.f - std::fabs(pj - pos) / wdt;
             if (k <= 0.f) continue;
-            px[row + size_t(x)] = addCol(px[row + size_t(x)], kShimmer, int(k * k * float(l) * 0.75f));
+            px[row + size_t(x)] = addCol(px[row + size_t(x)], shimmer, int(k * k * float(l) * 0.75f));
         }
     }
 }
 
+// (0.88.1, Cosmic Hatred) instead of twinkling stars: now and then an eye opens in the dark, looks about, and closes
+void drawEyes(Built& b, uint32_t now, Canvas& f) {
+    if (b.R < 34.f) return;
+    for (const Star& s : b.stars) {
+        const uint32_t per = s.period * 6u, ph = (now + s.phase * 7u) % per;
+        if (ph > 1700u) continue;
+        const float open = ph < 320u ? float(ph) / 320.f : ph > 1380u ? float(1700u - ph) / 320.f : 1.f;
+        const float w = std::max(2.4f, s.size * 4.2f), h = w * 0.5f * open;
+        if (h < 0.4f) {
+            f.line(s.x - w, s.y, s.x + w, s.y, rgb(120, 20, 18), 0.8f, 150);
+            continue;
+        }
+        float xs[16], ys[16];
+        for (int k = 0; k < 16; ++k) {  // an almond: the upper lid arched more than the lower
+            const float a = float(k) / 16.f * 2.f * kPi, c = std::cos(a), sn = std::sin(a);
+            xs[k] = s.x + c * w;
+            ys[k] = s.y + sn * h * (sn < 0.f ? 1.f : 0.7f) * (1.f - 0.25f * c * c);
+        }
+        f.fillPolygon(xs, ys, 16, rgb(214, 200, 176), 235);
+        const float look = std::sin(float(ph) * 0.004f + float(s.phase)) * w * 0.35f;
+        const float ir = std::min(h * 0.95f, w * 0.42f);
+        f.fillCircle(s.x + look, s.y, ir, rgb(170, 14, 10), 245);
+        f.fillCircle(s.x + look, s.y, ir * 0.55f, rgb(255, 60, 30), 120);
+        f.fillRect(int(s.x + look - std::max(0.5f, ir * 0.18f)), int(s.y - ir * 0.9f), std::max(1, int(ir * 0.36f)), std::max(1, int(ir * 1.8f)), rgb(4, 0, 0), 250);
+        for (int k = 0; k < 16; ++k) f.line(xs[k], ys[k], xs[(k + 1) % 16], ys[(k + 1) % 16], rgb(8, 2, 2), std::max(0.7f, w * 0.12f), 230);
+    }
+}
+
 void drawStars(Built& b, uint32_t now, Canvas& f) {
+    if (pack().st.look == 1) {
+        drawEyes(b, now, f);
+        return;
+    }
     for (const Star& s : b.stars) {
         const float ph = float((now + s.phase) % s.period) / float(s.period);
         float k = 0.5f + 0.5f * std::cos(ph * 2.f * kPi);
@@ -913,6 +1057,8 @@ void drawPlanet(PlanetDraw& pd, uint32_t now, Canvas& f, int W) {
     const int amb = int(r.ambient * 256.f);
     const uint32_t ec = r.emis, rc = r.rim, ac = r.hasAtmo ? r.atmo : rgb(190, 170, 255);
     const int er = int((ec >> 16) & 255), eg = int((ec >> 8) & 255), eb = int(ec & 255);
+    const uint32_t nt = pack().st.night;
+    const int nr = int((nt >> 16) & 255), ng = int((nt >> 8) & 255), nb = int(nt & 255);
     uint32_t* px = f.pixels();
     const float ew = em ? float(em->w) / float(alb->w) : 1.f;
     // repaint only when the surface has turned by a texel, the clouds moved or the glow changed a step
@@ -931,6 +1077,63 @@ void drawPlanet(PlanetDraw& pd, uint32_t now, Canvas& f, int W) {
         }
         return;
     }
+    if (pack().st.look == 1) {  // (0.88.1) Cosmic Hatred: engraved - lines of ink along the parallels, crossed along the meridians in shadow
+        const float spacing = pd.r < 14.f ? 2.4f : 3.f;
+        const float n1 = std::max(5.f, 2.f * pd.r / spacing), n2 = n1 * 2.f;
+        const float iv = 1.f / (float(alb->h) * 256.f), iu = 1.f / (float(alb->w) * 256.f), aa = spacing * 0.5f;
+        const float ambK = r.ambient;
+        const int rr = int((rc >> 16) & 255), rg = int((rc >> 8) & 255), rb = int(rc & 255);
+        for (int y = 0; y < pd.bh; ++y) {
+            const PlanetPix* q = &pd.lut[size_t(y) * size_t(pd.bw)];
+            uint32_t* out = px + size_t(pd.by + y) * size_t(W) + size_t(pd.bx);
+            uint32_t* keep = &pd.img[size_t(y) * size_t(pd.bw)];
+            for (int x = 0; x < pd.bw; ++x, ++q) {
+                if (!q->cov) continue;
+                const uint32_t a = samplePlanet(*alb, q->u + turn, q->v);
+                const int ar = int((a >> 16) & 255), ag = int((a >> 8) & 255), ab = int(a & 255);
+                const float lum = float(ar * 3 + ag * 6 + ab) / 2550.f;
+                const float lit = ambK + (1.f - ambK) * float(q->lam) / 255.f;
+                // the light's shade (not the surface's): where it falls off, the burin starts - lines along the parallels, crossed
+                // along the meridians in the deep shadow; the lit side shows the world itself, tinted, as a coloured engraving
+                const float shadeK = 1.f - lit;
+                const float c = std::max(0.f, std::min(1.f, shadeK * 1.15f + (1.f - lum) * 0.25f - 0.12f));
+                float ink;
+                if (pd.r < 6.f) ink = smoothstep(0.5f, 0.7f, c);
+                else {
+                    const float h1 = float(q->v) * iv * n1;
+                    const float f1 = std::fabs(h1 - std::floor(h1) - 0.5f) * 2.f;
+                    ink = std::max(0.f, std::min(1.f, (std::min(1.f, c * 1.1f) - f1) * aa + 0.5f));
+                    if (c > 0.55f) {
+                        float u = float(q->u + turn) * iu;
+                        u -= std::floor(u);
+                        const float h2 = u * n2, f2 = std::fabs(h2 - std::floor(h2) - 0.5f) * 2.f;
+                        ink = std::max(ink, std::max(0.f, std::min(1.f, ((c - 0.55f) * 2.f - f2) * aa + 0.5f)));
+                    }
+                    if (c > 0.92f) ink = std::max(ink, (c - 0.92f) * 12.f);
+                }
+                const float paper = 0.55f + 0.6f * float(q->lam) / 255.f;
+                int R = std::min(255, int(float(ar) * paper)), G = std::min(255, int(float(ag) * paper)), B = std::min(255, int(float(ab) * paper));
+                const int k = int(ink * 240.f);
+                R += (10 - R) * k >> 8, G += (5 - G) * k >> 8, B += (5 - B) * k >> 8;
+                if (em) {  // what burns or bleeds shows through the ink
+                    const int e = greyNearest(*em, int(float(q->u + turn) * ew), int(float(q->v) * ew));
+                    if (e > 8) {
+                        const int kk = int(float(e) * pulse);
+                        R += er * kk >> 8, G += eg * kk >> 8, B += eb * kk >> 8;
+                    }
+                }
+                R += rr * q->rim >> 9, G += rg * q->rim >> 9, B += rb * q->rim >> 9;  // a thin blood rim on the dark side
+                uint32_t col = rgb(R > 255 ? 255 : R, G > 255 ? 255 : G, B > 255 ? 255 : B);
+                if (pd.dim) {  // exhausted: faded ink
+                    const int l = (R * 3 + G * 6 + B) / 10;
+                    col = scaleRGB(mix(rgb(l, l, l), col, 70), 150);
+                }
+                keep[x] = col;
+                out[x] = q->cov >= 255 ? col : mix(out[x], col, q->cov);
+            }
+        }
+        return;
+    }
     for (int y = 0; y < pd.bh; ++y) {
         const PlanetPix* q = &pd.lut[size_t(y) * size_t(pd.bw)];
         uint32_t* out = px + size_t(pd.by + y) * size_t(W) + size_t(pd.bx);
@@ -943,8 +1146,9 @@ void drawPlanet(PlanetDraw& pd, uint32_t now, Canvas& f, int W) {
             const int lit = amb + ((256 - amb) * lam >> 8);
             int R = int((a >> 16) & 255) * lit >> 8, G = int((a >> 8) & 255) * lit >> 8, B = int(a & 255) * lit >> 8;
             R = R * 268 >> 8;  // warm key
-            B += (255 - lam) * 18 >> 8;  // violet night
-            R += (255 - lam) * 6 >> 8;
+            R += (255 - lam) * nr >> 8;  // the night's tint (Voidfall: violet)
+            G += (255 - lam) * ng >> 8;
+            B += (255 - lam) * nb >> 8;
             if (cl) {  // clouds, turning a little faster
                 const int cu = int(float(q->u) * float(cl->w) / float(alb->w)) + turnC;
                 const int cv = int(float(q->v) * float(cl->h) / float(alb->h));
@@ -994,8 +1198,10 @@ void drawStation(const PlanetDraw& pd, uint32_t now, Canvas& f, const Built& b) 
     const int x0 = std::max(0, int(pd.x - r * 1.05f)), x1 = std::min(b.W, int(pd.x + r * 1.05f) + 1);
     const int y0 = std::max(0, int(pd.y - r * 1.02f)), y1 = std::min(b.H, int(pd.y + r * 0.5f) + 1);
     const float aa = 1.f / r;  // one pixel in station units
-    const uint32_t steelHi = pd.dim ? rgb(130, 128, 146) : rgb(226, 230, 248), steelLo = pd.dim ? rgb(34, 28, 48) : rgb(44, 32, 74);
-    const uint32_t lamp = pd.dim ? rgb(150, 110, 70) : rgb(255, 196, 110), win = pd.dim ? rgb(80, 110, 130) : rgb(140, 230, 255);
+    const bool etched = pack().st.look == 1;  // (0.88.1) Cosmic Hatred: bone and soot, red lamps, no magenta
+    const uint32_t steelHi = pd.dim ? rgb(130, 128, 146) : etched ? rgb(222, 210, 190) : rgb(226, 230, 248);
+    const uint32_t steelLo = pd.dim ? rgb(34, 28, 48) : etched ? rgb(16, 10, 10) : rgb(44, 32, 74);
+    const uint32_t lamp = pd.dim ? rgb(150, 110, 70) : etched ? rgb(230, 40, 24) : rgb(255, 196, 110), win = pd.dim ? rgb(80, 110, 130) : etched ? rgb(200, 30, 20) : rgb(140, 230, 255);
     const bool blink = !pd.dim && (now % 1600u) < 380u;
     uint32_t* px = f.pixels();
     float sx[4], sy[4];
@@ -1043,7 +1249,7 @@ void drawStation(const PlanetDraw& pd, uint32_t now, Canvas& f, const Built& b) 
                 float wa = (fastAtan2(hv, hu) + spin) * 8.f / (2.f * kPi);
                 wa -= std::floor(wa);
                 if (std::fabs(hv) < 0.15f && wa < 0.5f && nz > 0.3f) c = mix(c, win, 200);
-                c = addCol(c, rgb(255, 120, 200), int(std::max(0.f, 1.f - nz * 3.f) * 70.f));  // the magenta rim
+                c = addCol(c, etched ? rgb(150, 10, 6) : rgb(255, 120, 200), int(std::max(0.f, 1.f - nz * 3.f) * 70.f));  // the magenta rim
                 col = mix(col, c, int(hubC * 255.f));
             }
             const float sf = spokeC(true);
@@ -1058,10 +1264,31 @@ void drawStation(const PlanetDraw& pd, uint32_t now, Canvas& f, const Built& b) 
 }
 
 void drawPlanetRing(const PlanetDraw& pd, uint32_t now, Canvas& f) {
-    // the Voidfall sector tiles' sighting ring: a thin circle, four ticks turning slowly
     if (pd.r < 9.f) return;
+    if (pack().st.look == 1) {  // (0.88.1) Cosmic Hatred: a crown of thorns round the planet, scratched, turning slowly
+        const float rr = pd.r * 1.22f, a0 = float(now % 90000u) / 90000.f * 2.f * kPi + float(pd.id);
+        const uint32_t col = pd.dim ? rgb(90, 80, 74) : pack().st.ring;
+        const int n = 9;
+        for (int k = 0; k < n; ++k) {
+            const float a = a0 + float(k) * 2.f * kPi / float(n), b2 = a + 2.f * kPi / float(n) * 0.62f;
+            float lx = pd.x + std::cos(a) * rr, ly = pd.y + std::sin(a) * rr;
+            for (int s2 = 1; s2 <= 4; ++s2) {
+                const float u = a + (b2 - a) * float(s2) / 4.f, wob = rr * (1.f + 0.04f * std::sin(u * 7.f + float(pd.id)));
+                const float qx = pd.x + std::cos(u) * wob, qy = pd.y + std::sin(u) * wob;
+                f.line(lx, ly, qx, qy, col, 1.f, 120);
+                lx = qx, ly = qy;
+            }
+            const float ta = a + (b2 - a) * 0.5f, tx = pd.x + std::cos(ta) * rr, ty = pd.y + std::sin(ta) * rr;
+            const float in = std::max(2.f, pd.r * 0.12f);  // a thorn pointing in
+            float xs[3] = {tx - std::sin(ta) * 1.4f, tx + std::sin(ta) * 1.4f, tx - std::cos(ta) * in};
+            float ys[3] = {ty + std::cos(ta) * 1.4f, ty - std::cos(ta) * 1.4f, ty - std::sin(ta) * in};
+            f.fillPolygon(xs, ys, 3, col, 150);
+        }
+        return;
+    }
+    // the Voidfall sector tiles' sighting ring: a thin circle, four ticks turning slowly
     const float rr = pd.r * 1.24f;
-    const uint32_t col = pd.dim ? rgb(150, 140, 180) : rgb(214, 196, 255);
+    const uint32_t col = pd.dim ? mix(pack().st.ring, rgb(140, 140, 140), 160) : pack().st.ring;
     f.ring(pd.x, pd.y, rr, 1.f, col, 70);
     const float a0 = float(now % 60000u) / 60000.f * 2.f * kPi + float(pd.id);
     for (int k = 0; k < 4; ++k) {
@@ -1079,6 +1306,57 @@ void drawWormhole(Built& b, float wx, float wy, float rv, int kind, uint32_t now
                                         {rgb(110, 8, 20), rgb(245, 60, 70), rgb(255, 210, 200)}};      // epsilon (Thunder's Edge)
     const uint32_t* cc = cols[std::max(0, std::min(4, kind))];
     const float t = float(now % 1000000u) / 1000.f;
+    if (pack().st.look == 1) {  // (0.88.1) Cosmic Hatred: the wormhole is an eye - an almond lid, an iris engraved in its colour
+        // (turning slowly), a black pupil under its letter; an ion storm's eye is ringed with crackling red
+        const float reach2 = rv * 1.3f;
+        const int x0 = std::max(0, int(wx - reach2)), x1 = std::min(b.W, int(wx + reach2) + 1);
+        const int y0 = std::max(0, int(wy - reach2)), y1 = std::min(b.H, int(wy + reach2) + 1);
+        uint32_t* px = f.pixels();
+        const float aa = 1.f / std::max(1.f, rv);
+        const float turnA = t * (storm ? 0.9f : 0.25f);
+        for (int y = y0; y < y1; ++y)
+            for (int x = x0; x < x1; ++x) {
+                const size_t i = size_t(y) * size_t(b.W) + size_t(x);
+                if (!b.mask[i]) continue;
+                const float u = (float(x) + 0.5f - wx) / rv, v = (float(y) + 0.5f - wy) / rv;
+                const float lidH = 0.78f * std::max(0.f, 1.f - (u / 1.22f) * (u / 1.22f));  // the almond
+                const float lidD = std::fabs(v) - lidH;                                      // < 0 inside
+                uint32_t p = px[i];
+                if (lidD < 3.f * aa) p = mix(p, rgb(6, 2, 2), int(std::min(1.f, (3.f * aa - lidD) / (2.f * aa)) * 210.f));  // the shadow round it
+                if (lidD < 0.f) {
+                    const float d = std::sqrt(u * u + v * v);
+                    p = mix(rgb(220, 206, 184), rgb(120, 104, 92), int(std::min(1.f, d / 1.2f) * 255.f));  // the white, shaded
+                    if (d < 0.66f) {  // the iris: engraved rays in the wormhole's colour, turning
+                        const float ang = fastAtan2(v, u) + turnA;
+                        float ph = ang * 22.f / (2.f * kPi);
+                        ph -= std::floor(ph);
+                        const float ray = 1.f - std::fabs(ph - 0.5f) * 2.f;
+                        p = mix(cc[0], cc[1], int(std::min(1.f, ray * 1.4f) * 255.f));
+                        p = mix(p, cc[2], int(smoothstep(0.5f, 0.66f, d) * smoothstep(0.66f, 0.6f, d) * 200.f));
+                        if (d > 0.62f) p = mix(p, rgb(10, 4, 4), int(std::min(1.f, (d - 0.62f) / 0.04f) * 255.f));
+                    }
+                    if (d < 0.3f) p = mix(p, rgb(2, 0, 0), int(std::min(1.f, (0.3f - d) / (1.5f * aa)) * 255.f));  // the pupil
+                }
+                const float edge = 1.f - std::fabs(lidD) / (1.6f * aa);
+                if (edge > 0.f) p = mix(p, rgb(12, 4, 4), int(edge * 240.f));  // the lid's line
+                px[i] = p;
+            }
+        if (storm) {  // the ion storm crackles round its eye, in red
+            const uint32_t slot = now / 260u;
+            for (int k = 0; k < 2; ++k) {
+                const uint32_t h = hash32(slot * 5u + uint32_t(k) + uint32_t(kind) * 13u);
+                float a2 = rnd01(h) * 2.f * kPi;
+                float px0 = wx + std::cos(a2) * rv * 0.9f, py0 = wy + std::sin(a2) * rv * 0.6f;
+                for (int s2 = 0; s2 < 4; ++s2) {
+                    a2 += (rnd01(h + uint32_t(s2) * 7u) - 0.5f) * 1.6f;
+                    const float qx = px0 + std::cos(a2) * rv * 0.3f, qy = py0 + std::sin(a2) * rv * 0.3f;
+                    f.line(px0, py0, qx, qy, s2 & 1 ? rgb(255, 80, 40) : rgb(230, 214, 190), 1.2f, 210);
+                    px0 = qx, py0 = qy;
+                }
+            }
+        }
+        return;
+    }
     const float reach = rv * 1.6f;
     // (0.33.1) on a supernova's glare the wormhole needs a dark backing to be seen (Alpha Beta Nova)
     const bool glare = b.sky && (b.sky->name == "43" || b.sky->name == "80" || b.sky->name == "81");
@@ -1177,10 +1455,12 @@ void drawTentacle(Canvas& f, const PlanetDraw& p, int k, float t) {
             }
         }
     };
-    tube(std::max(1.f, ws[0] * 0.18f), rgb(24, 6, 18), 110, 0.f);
-    tube(0.f, rgb(118, 118, 160), 175, 0.f);
-    tube(-0.4f * ws[0], rgb(178, 180, 222), 130, 0.25f);
-    tube(-0.75f * ws[0], rgb(236, 236, 255), 90, 0.4f);
+    const bool hate = pack().st.look == 1;  // (0.88.0) Cosmic Hatred: black-red flesh, not pale
+    const bool wire = pack().st.look == 2;  // (0.88.0) Artificial: strands of corrupted signal, magenta
+    tube(std::max(1.f, ws[0] * 0.18f), hate ? rgb(6, 0, 0) : wire ? rgb(30, 0, 30) : rgb(24, 6, 18), 110, 0.f);
+    tube(0.f, hate ? rgb(52, 8, 10) : wire ? rgb(120, 10, 100) : rgb(118, 118, 160), 175, 0.f);
+    tube(-0.4f * ws[0], hate ? rgb(96, 20, 18) : wire ? rgb(220, 50, 190) : rgb(178, 180, 222), 130, 0.25f);
+    tube(-0.75f * ws[0], hate ? rgb(150, 50, 40) : wire ? rgb(255, 170, 240) : rgb(236, 236, 255), 90, 0.4f);
     // rings of muscle and the suckers along the underside
     for (int s = 2; s < segs - 1; s += 2) {
         const float w = ws[size_t(s)];
@@ -1227,7 +1507,7 @@ void drawSpecial(Built& b, const retro::Tile& t, uint32_t now, Canvas& f) {
     if (!b.sky) return;
     const std::string& n = b.sky->name;
     const float tt = float(now % 1000000u) / 1000.f;
-    if (n == "43" || n == "80" || n == "81") {  // the star breathes
+    if ((n == "43" || n == "80" || n == "81") && pack().st.sunBreath) {  // the star breathes
         const float k = 0.5f + 0.5f * std::sin(tt * 1.3f);
         f.fillCircle(b.cx, b.cy, b.R * (0.22f + 0.05f * k), rgb(255, 210, 140), int(40.f + 50.f * k));
         f.fillCircle(b.cx, b.cy, b.R * 0.1f, rgb(255, 250, 230), 200);
@@ -1245,10 +1525,82 @@ void drawSpecial(Built& b, const retro::Tile& t, uint32_t now, Canvas& f) {
                     if ((a + c2) % 2) u = 1.f - u;
                     const float w0 = (1 - u) * (1 - u), w1 = 2 * (1 - u) * u, w2 = u * u;
                     const float qx = w0 * x0 + w1 * b.cx + w2 * x1, qy = w0 * y0 + w1 * b.cy + w2 * y1;
-                    f.fillCircle(qx, qy, std::max(2.f, b.R * 0.07f), rgb(255, 120, 210), 70);
+                    f.fillCircle(qx, qy, std::max(2.f, b.R * 0.07f), pack().st.laneDot, 70);
                     f.fillCircle(qx, qy, std::max(1.f, b.R * 0.028f), rgb(255, 240, 250), 230);
                 }
             }
+    }
+}
+
+// (0.88.0, Cosmic Hatred) reality tearing: now and then a few bands of the tile slip sideways for a moment, the colours
+// pulled apart at the tear
+void drawGlitch(Built& b, uint32_t now, Canvas& f) {
+    const int perMin = pack().st.glitch;
+    if (perMin <= 0 || b.W < 24) return;
+    const uint32_t per = 60000u / uint32_t(perMin);
+    const uint32_t seed = hash32(uint32_t(b.W) * 7919u + uint32_t(b.H) * 104729u + uint32_t(b.cx * 13.f));
+    const uint32_t slot = (now + seed % per) / per;
+    const uint32_t h = hash32(slot * 2246822519u + seed);
+    const uint32_t at = h % (per > 400u ? per - 400u : 1u), len = 90u + (h >> 12) % 160u;
+    const uint32_t ph = (now + seed % per) % per;
+    if (ph < at || ph > at + len) return;
+    uint32_t* px = f.pixels();
+    const int bands = 1 + int((h >> 20) % 3u);
+    std::vector<uint32_t> tmp(size_t(b.W));
+    for (int k = 0; k < bands; ++k) {
+        const uint32_t hk = hash32(h + uint32_t(k) * 7u + (ph / 45u));
+        const int y0 = int(hk % uint32_t(b.H)), hh = 1 + int((hk >> 8) % uint32_t(std::max(2, b.H / 12)));
+        const int sh = int((hk >> 16) % uint32_t(std::max(2, b.W / 6))) - b.W / 12;
+        for (int y = y0; y < std::min(b.H, y0 + hh); ++y) {
+            uint32_t* row = px + size_t(y) * size_t(b.W);
+            std::memcpy(tmp.data(), row, size_t(b.W) * 4);
+            for (int x = 0; x < b.W; ++x) {
+                if (!b.mask[size_t(y) * size_t(b.W) + size_t(x)]) continue;
+                const int xr = std::max(0, std::min(b.W - 1, x - sh - 2)), xb = std::max(0, std::min(b.W - 1, x - sh + 2));
+                const int xg = std::max(0, std::min(b.W - 1, x - sh));
+                row[x] = (tmp[size_t(xr)] & 0xFF0000u) | (tmp[size_t(xg)] & 0x00FF00u) | (tmp[size_t(xb)] & 0x0000FFu);
+            }
+        }
+    }
+}
+
+// (0.88.0, Artificial) a sensor sweep: now and then a line of light crosses the tile from one side to the other, the lattice lighting
+// up behind it and fading
+void drawScan(Built& b, uint32_t now, Canvas& f) {
+    const int perMin = pack().st.scan;
+    if (perMin <= 0 || b.W < 24) return;
+    const uint32_t per = 60000u / uint32_t(perMin), len = 1300u;
+    const uint32_t seed = hash32(uint32_t(b.W) * 7919u + uint32_t(b.H) * 104729u + uint32_t(b.cx * 13.f) + 0x5CA4u);
+    const uint32_t slot = (now + seed % per) / per;
+    const uint32_t h = hash32(slot * 2246822519u + seed);
+    const uint32_t at = h % (per > len ? per - len : 1u);
+    const uint32_t ph = (now + seed % per) % per;
+    if (ph < at || ph > at + len) return;
+    const float u = float(ph - at) / float(len);  // 0..1 across
+    const bool down = (h >> 9) & 1u;               // left to right, or top to bottom
+    const float span = down ? float(b.H) : float(b.W);
+    const float pos = -0.1f * span + u * 1.2f * span, trail = std::max(6.f, span * 0.22f);
+    const uint32_t lc = pack().st.shimmer;
+    const int lr = int((lc >> 16) & 255), lg = int((lc >> 8) & 255), lb = int(lc & 255);
+    uint32_t* px = f.pixels();
+    const int a0 = std::max(0, int(pos - trail)), a1 = std::min(down ? b.H : b.W, int(pos) + 2);
+    for (int y = 0; y < b.H; ++y) {
+        if (down && (y < a0 || y >= a1)) continue;
+        uint32_t* row = px + size_t(y) * size_t(b.W);
+        const int x0 = down ? 0 : a0, x1 = down ? b.W : a1;
+        for (int x = x0; x < x1; ++x) {
+            const size_t i = size_t(y) * size_t(b.W) + size_t(x);
+            if (!b.mask[i]) continue;
+            const float d = pos - float(down ? y : x);
+            if (d < -1.5f || d > trail) continue;
+            float k = d < 0.f ? 1.f + d / 1.5f : d < 1.5f ? 1.f : (1.f - d / trail) * (1.f - d / trail) * 0.35f;
+            k *= d < 1.5f ? 0.85f : 0.4f + 0.6f * float(b.latt[i]) / 255.f;
+            k *= float(b.mask[i]) / 255.f;
+            const uint32_t q = row[x];
+            const int r = std::min(255, int((q >> 16) & 255) + int(float(lr) * k)), g = std::min(255, int((q >> 8) & 255) + int(float(lg) * k));
+            const int bb = std::min(255, int(q & 255) + int(float(lb) * k));
+            row[x] = (q & 0xFF000000u) | uint32_t(r) << 16 | uint32_t(g) << 8 | uint32_t(bb);
+        }
     }
 }
 
@@ -1281,6 +1633,8 @@ void animate(Built& b, const retro::Tile& t, uint32_t now) {
     }
     for (const PlanetDraw& pd : b.planets) drawPlanetRing(pd, now, f);
     drawSpecial(b, t, now, f);
+    drawGlitch(b, now, f);
+    drawScan(b, now, f);
 }
 
 void blit(Canvas& c, const Built& b, int x0, int y0, int alpha) {
@@ -1346,11 +1700,14 @@ void blitScaled(Canvas& c, const Built& b, float pcx, float pcy, float R, int al
 }  // namespace
 
 bool available() { return pack().ok; }
+bool available(int look) { return packOf(look).ok; }
+int look() { return pack().ok ? pack().st.look : 0; }
 
 // 0.43.0 (owner: "tiles with nebulas are difficult to detect in Voidfall"): orange tendrils reaching in from the
 // tile's six edges and curling towards the middle, swaying - drawn over the nebula's sky
 static void nebulaTendrils(Canvas& c, float cx, float cy, float r, uint32_t now, uint32_t seed, int alpha) {
     const float t = float(now % 3600000u) / 1000.f;
+    const uint32_t* tc = pack().st.tendril;
     const bool few = r < 40.f;
     const int perEdge = few ? 1 : 2, steps = few ? 6 : 10;
     for (int e = 0; e < 6; ++e)
@@ -1372,9 +1729,9 @@ static void nebulaTendrils(Canvas& c, float cx, float cy, float r, uint32_t now,
                 px += std::cos(a) * len / float(steps);
                 py += std::sin(a) * len / float(steps);
                 const float wd = std::max(0.7f, w0 * (1.f - 0.8f * u));
-                const uint32_t col = mix(rgb(150, 50, 10), rgb(255, 170, 60), int(u * 255.f));
+                const uint32_t col = mix(tc[0], tc[1], int(u * 255.f));
                 const int al = alpha * (230 - int(110.f * u)) / 255;
-                c.line(lx, ly, px, py, rgb(255, 120, 30), wd * 2.6f, al / 5);  // the glow
+                c.line(lx, ly, px, py, tc[2], wd * 2.6f, al / 5);  // the glow
                 c.line(lx, ly, px, py, col, wd, al);
                 lx = px;
                 ly = py;
@@ -1387,12 +1744,26 @@ static void nebulaTendrils(Canvas& c, float cx, float cy, float r, uint32_t now,
 static void drawCore(Canvas& c, const retro::Tile& t, float cx, float cy, float size, uint32_t now, int alpha);
 void draw(Canvas& c, const retro::Tile& t, float cx, float cy, float size, uint32_t now, int alpha) {
     drawCore(c, t, cx, cy, size, now, alpha);
-    if (t.def >= 0 && t.def < ti::kSystemCount && (ti::kSystems[t.def].anomalies & ti::kNebula) && size >= 10.f)
+    if (t.def >= 0 && t.def < ti::kSystemCount && (ti::kSystems[t.def].anomalies & ti::kNebula) && size >= 10.f && pack().st.nebTendrils)
         nebulaTendrils(c, cx, cy, size, now, uint32_t(t.def) * 977u + t.seed, alpha);
 }
 static void drawCore(Canvas& c, const retro::Tile& t, float cx, float cy, float size, uint32_t now, int alpha) {
+    static int lastLook = -1;
+    const int look = curLook();
     Pack& pk = pack();
     if (!pk.ok || size < 2.f) return;
+    if (look != lastLook) {  // (0.88.0) another painted tileset: its own pictures; the others' let go (memory on the Miyoo)
+        if (lastLook >= 0) {
+            cache().clear();
+            for (int k = 0; k < 3; ++k)
+                if (k != look) {
+                    Pack& o = packOf(k);
+                    o.rgb.clear();
+                    o.grey.clear();
+                }
+        }
+        lastLook = look;
+    }
     const float R = c.fx(size);
     const float pcx = c.fX(cx), pcy = c.fY(cy);
     const int rq = int(R * 4.f + 0.5f);
@@ -1584,8 +1955,119 @@ uint32_t ramp3(float v, uint32_t a, uint32_t b, uint32_t c) {  // v 0..1 through
 }
 }  // namespace
 
+// (0.88.0, Artificial) instead of the void's tendrils: signal traces coming in from the same edges - a circuit's lines, bending at
+// 45 degrees, a node at each bend, a via at the end, and a packet of light running down each one
+void traces(Canvas& c, Rect area, uint32_t now, uint32_t seed, int count, float reach, int alpha) {
+    const float t = float(now % 3600000u) / 1000.f;
+    const float H = float(area.h), W = float(area.w);
+    const Style& st = pack().st;
+    const uint32_t body = st.tendril[1], hot = st.tendril[2];
+    for (int b = 0; b < count + 2; ++b) {
+        const uint32_t h = hash32(seed * 2654435761u + uint32_t(b) * 40503u + 7u);
+        auto fr = [&](int k) { return float((h >> (k * 5)) & 31u) / 31.f; };
+        float x, y;
+        if (fr(0) < 0.62f) x = float(area.x) + W * (0.4f + 0.62f * fr(1)), y = float(area.y) - 2.f;
+        else x = float(area.x) + W + 2.f, y = float(area.y) + H * (0.5f * fr(2));
+        float pts[16][2];
+        int n = 0;
+        pts[n][0] = x, pts[n][1] = y, ++n;
+        const float total = H * reach * (0.55f + 0.5f * fr(4));
+        const int segs = 3 + int(fr(5) * 3.f);
+        for (int s = 0; s < segs && n < 15; ++s) {
+            const float L = total / float(segs) * (0.6f + 0.8f * fr((s + 6) % 7));
+            const int kind = int(hash32(h + uint32_t(s) * 977u) % 3u);  // left, diagonal down-left, down
+            if (kind == 0) x -= L;
+            else if (kind == 1) x -= L * 0.7071f, y += L * 0.7071f;
+            else y += L * 0.8f;
+            pts[n][0] = x, pts[n][1] = y, ++n;
+        }
+        float lenAll = 0.f;
+        for (int i = 1; i < n; ++i) lenAll += std::hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+        const bool small = c.scale() < 1.5f;
+        for (int i = 1; i < n; ++i) {
+            c.line(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1], body, small ? 2.6f : 3.4f, alpha / 7);
+            c.line(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1], body, 1.f, alpha * 3 / 4);
+            if (i < n - 1) c.fillRect(int(pts[i][0]) - 1, int(pts[i][1]) - 1, 3, 3, hot, alpha);
+        }
+        c.ring(pts[n - 1][0], pts[n - 1][1], 3.f, 1.f, hot, alpha);
+        // the packet: down the trace and round again
+        const float spd = 0.18f + 0.22f * fr(3);
+        float want = (t * spd + fr(6)) - std::floor(t * spd + fr(6));
+        want *= lenAll;
+        for (int i = 1; i < n; ++i) {
+            const float sl = std::hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+            if (want <= sl) {
+                const float u = sl > 0.f ? want / sl : 0.f;
+                const float qx = pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * u, qy = pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * u;
+                c.fillCircle(qx, qy, 4.5f, hot, alpha / 4);
+                c.fillCircle(qx, qy, 1.8f, rgb(255, 255, 255), alpha);
+                break;
+            }
+            want -= sl;
+        }
+    }
+}
+
+// (0.88.1, Cosmic Hatred) instead of the void's tendrils: black briars creeping in from the same edges - a thorned stem
+// bending as it grows, side shoots, a scratch of bone light along one side; they sway a little, as if breathing
+void briars(Canvas& c, Rect area, uint32_t now, uint32_t seed, int count, float reach, int alpha) {
+    const float t = float(now % 3600000u) / 1000.f;
+    const float H = float(area.h), W = float(area.w);
+    const uint32_t ink = rgb(6, 2, 2), bone = rgb(200, 186, 166), blood = rgb(150, 14, 10);
+    const bool small = c.scale() < 1.5f;
+    for (int b = 0; b < count + 1; ++b) {
+        const uint32_t h = hash32(seed * 2654435761u + uint32_t(b) * 40503u + 7u);
+        auto fr = [&](int k) { return float((h >> (k * 5)) & 31u) / 31.f; };
+        float x, y;
+        if (fr(0) < 0.62f) x = float(area.x) + W * (0.42f + 0.6f * fr(1)), y = float(area.y) - 3.f;
+        else x = float(area.x) + W + 3.f, y = float(area.y) + H * (0.5f * fr(2));
+        float ang = (205.f + 45.f * fr(3)) * kPi / 180.f;
+        const float len = H * reach * (0.55f + 0.5f * fr(4)), curl = (fr(5) - 0.5f) * 1.8f;
+        const float w0 = H * (0.012f + 0.01f * fr(6));
+        const int steps = small ? 12 : 20;
+        const float sway = 0.06f * std::sin(t * (0.3f + 0.2f * fr(1)) + fr(2) * 6.f);
+        float lx = x, ly = y;
+        for (int k = 1; k <= steps; ++k) {
+            const float u = float(k) / float(steps);
+            const float a = ang + curl * u * u + sway * u;
+            const float seg = len / float(steps);
+            const float qx = lx + std::cos(a) * seg, qy = ly - std::sin(a) * seg;
+            const float wd = std::max(0.8f, w0 * (1.f - 0.75f * u));
+            c.line(lx, ly, qx, qy, ink, wd * 1.8f, alpha);
+            c.line(lx - std::sin(a) * wd * 0.6f, ly - std::cos(a) * wd * 0.6f, qx - std::sin(a) * wd * 0.6f, qy - std::cos(a) * wd * 0.6f, bone,
+                   std::max(0.5f, wd * 0.25f), alpha * 2 / 5);
+            if (k % 2 == 0 && k < steps) {  // thorns, alternating sides, hooked back
+                const float sd = (k / 2) % 2 ? 1.f : -1.f, tl = std::max(2.5f, wd * 2.6f);
+                const float nx = -std::sin(a) * sd, ny = -std::cos(a) * sd;
+                float xs[3] = {qx - std::cos(a) * wd, qx + std::cos(a) * wd * 0.5f, qx + nx * tl - std::cos(a) * tl * 0.6f};
+                float ys[3] = {qy + std::sin(a) * wd, qy - std::sin(a) * wd * 0.5f, qy + ny * tl + std::sin(a) * tl * 0.6f};
+                c.fillPolygon(xs, ys, 3, ink, alpha);
+                if ((k / 2 + b) % 3 == 0) c.fillCircle(xs[2], ys[2], std::max(0.6f, wd * 0.3f), blood, alpha * 3 / 4);
+            }
+            if (k == steps / 2 && !small) {  // a side shoot
+                const float sa = a + (fr(6) < 0.5f ? 0.7f : -0.7f);
+                float sx = qx, sy2 = qy;
+                for (int j = 1; j <= 6; ++j) {
+                    const float ex = sx + std::cos(sa + 0.12f * float(j)) * seg * 0.7f, ey = sy2 - std::sin(sa + 0.12f * float(j)) * seg * 0.7f;
+                    c.line(sx, sy2, ex, ey, ink, std::max(0.7f, wd * (1.f - float(j) / 7.f)), alpha);
+                    sx = ex, sy2 = ey;
+                }
+            }
+            lx = qx, ly = qy;
+        }
+    }
+}
+
 void tendrils(Canvas& c, Rect area, uint32_t now, uint32_t seed, int count, float reach, int alpha) {
     if (alpha <= 0 || count <= 0) return;
+    if (look() == 1) {
+        briars(c, area, now, seed, count, reach, alpha);
+        return;
+    }
+    if (look() == 2) {
+        traces(c, area, now, seed, count, reach, alpha);
+        return;
+    }
     const float t = float(now % 3600000u) / 1000.f;
     const float H = float(area.h), W = float(area.w);
     for (int b = 0; b < count; ++b) {
@@ -1606,9 +2088,12 @@ void tendrils(Canvas& c, Rect area, uint32_t now, uint32_t seed, int count, floa
         const float w0 = H * (0.02f + 0.026f * fr(6));
         const float tone = fr(0) * 0.6f + fr(3) * 0.4f;
         const float sway = 0.12f + 0.1f * fr(2), spd = 0.25f + 0.25f * fr(4), ph = fr(1) * 6.28f;
-        const uint32_t root = mix(rgb(120, 14, 40), rgb(150, 30, 120), int(tone * 255.f));
-        const uint32_t body = mix(rgb(230, 50, 70), rgb(255, 80, 170), int(tone * 255.f));
-        const uint32_t tip = rgb(255, 175, 90);
+        // (0.88.0) Cosmic Hatred: black-red sinew, crimson, an ember at the tip
+        const bool hate = look() == 1;
+        const uint32_t root = hate ? mix(rgb(20, 2, 4), rgb(60, 6, 8), int(tone * 255.f)) : mix(rgb(120, 14, 40), rgb(150, 30, 120), int(tone * 255.f));
+        const uint32_t body = hate ? mix(rgb(150, 12, 14), rgb(210, 30, 20), int(tone * 255.f)) : mix(rgb(230, 50, 70), rgb(255, 80, 170), int(tone * 255.f));
+        const uint32_t tip = hate ? rgb(255, 120, 60) : rgb(255, 175, 90);
+        const uint32_t glowC = hate ? rgb(255, 30, 20) : rgb(255, 60, 150);
         const bool small = c.scale() < 1.5f;  // the Miyoo: fewer, coarser strands (the same look at its size)
         const int strands = small ? 2 : 3;
         for (int s = 0; s < strands; ++s) {
@@ -1626,7 +2111,7 @@ void tendrils(Canvas& c, Rect area, uint32_t now, uint32_t seed, int count, floa
                     const float wd = std::max(0.6f, w0 * sp * float(std::pow(double(1.f - u), 1.2)));  // (double pow: powf is a newer symbol on the Miyoo)
                     const uint32_t col = ramp3(u, root, body, tip);
                     const int al = alpha * (180 + int(60.f * (1.f - u))) / 255;
-                    c.line(lx, ly, qx, qy, rgb(255, 60, 150), wd * 3.f, al / 6);  // the glow
+                    c.line(lx, ly, qx, qy, glowC, wd * 3.f, al / 6);  // the glow
                     c.line(lx, ly, qx, qy, col, wd, al);
                     if (wd > 2.f) c.line(lx, ly, qx, qy, mix(col, rgb(255, 255, 255), 115), wd * 0.3f, al / 2);  // a lit core
                 }
@@ -1645,11 +2130,27 @@ void tendrils(Canvas& c, Rect area, uint32_t now, uint32_t seed, int count, floa
 
 void grade(Canvas& c, Rect area) {
     static uint8_t lr[256], lg[256], lb[256];
-    static bool made = false;
-    if (!made) {  // violet in the shadows, a little warmth in the lights
-        made = true;
+    static int made = -1;
+    const int lk = look();
+    if (made != lk) {  // Voidfall: violet in the shadows, a little warmth in the lights; (0.88.0) Cosmic Hatred: blood in the
+        made = lk;     // shadows, the colour drained out of the rest
         for (int v = 0; v < 256; ++v) {
             const float f = float(v) / 255.f, sh = (1.f - f) * (1.f - f), hi = f * f;
+            if (lk == 1) {  // (0.88.1) an engraving's contrast: the darks crushed towards a warm black, the lights to bone
+                const float cv = f < 0.5f ? 2.f * f * f : 1.f - 2.f * (1.f - f) * (1.f - f);
+                const float m = f * 0.35f + cv * 0.65f;
+                lr[v] = uint8_t(std::min(255.f, m * 255.f * 1.02f + sh * 6.f));
+                lg[v] = uint8_t(std::max(0.f, m * 255.f * 0.94f));
+                lb[v] = uint8_t(std::max(0.f, m * 255.f * 0.88f));
+                continue;
+            }
+            if (lk == 2) {  // (0.88.0) Artificial: a vector screen's phosphor - deep blue in the shadows, a cyan lift, clean lights
+                const float mid = f * (1.f - f) * 4.f;
+                lr[v] = uint8_t(std::max(0.f, float(v) * 0.9f - sh * 2.f));
+                lg[v] = uint8_t(std::min(255.f, float(v) * 0.98f + sh * 6.f + mid * 8.f));
+                lb[v] = uint8_t(std::min(255.f, float(v) + sh * 30.f + mid * 12.f));
+                continue;
+            }
             lr[v] = uint8_t(std::min(255.f, float(v) + sh * 16.f + hi * 8.f));
             lg[v] = uint8_t(std::min(255.f, float(v) * 0.95f + sh * 4.f));
             lb[v] = uint8_t(std::max(0.f, std::min(255.f, float(v) + sh * 26.f - hi * 10.f)));
@@ -1661,19 +2162,31 @@ void grade(Canvas& c, Rect area) {
     // the print lines: a dark diagonal every few pixels (the box art's period on a 640 x 480 screen)
     const int period = std::max(4, int(c.scale() * 3.2f + 0.5f));
     uint32_t* px = c.pixels();
+    const bool scan = lk == 2;  // Artificial: faint scan lines instead of the print lines
+    const uint32_t dim = 246u;
+    static uint32_t grainFrame = 0;  // (0.88.1) Cosmic Hatred: no lines - a film grain, new every frame
+    ++grainFrame;
     for (int y = y0; y < y1; ++y) {
         uint32_t* row = px + size_t(y) * size_t(c.pw());
-        int ph = (x0 + y) % period;
+        int ph = scan ? (y % period == 0 ? 0 : 1) : lk == 1 ? 1 : (x0 + y) % period;
+        uint32_t gs = hash32(uint32_t(y) * 2654435761u + grainFrame * 40503u);
         for (int x = x0; x < x1; ++x) {
             const uint32_t q = row[x];
             uint32_t r = lr[(q >> 16) & 255], g = lg[(q >> 8) & 255], b = lb[q & 255];
+            if (lk == 1) {
+                gs ^= gs << 13, gs ^= gs >> 17, gs ^= gs << 5;
+                const int gn = int(gs & 15u) - 8;
+                r = uint32_t(std::max(0, std::min(255, int(r) + gn))), g = uint32_t(std::max(0, std::min(255, int(g) + gn))), b = uint32_t(std::max(0, std::min(255, int(b) + gn)));
+                row[x] = (q & 0xFF000000u) | (r << 16) | (g << 8) | b;
+                continue;
+            }
             if (ph == 0) {
-                r = r * 236 >> 8;
-                g = g * 236 >> 8;
-                b = b * 236 >> 8;
+                r = r * dim >> 8;
+                g = g * dim >> 8;
+                b = b * dim >> 8;
             }
             row[x] = (q & 0xFF000000u) | (r << 16) | (g << 8) | b;
-            if (++ph == period) ph = 0;
+            if (!scan && ++ph == period) ph = 0;
         }
     }
 }

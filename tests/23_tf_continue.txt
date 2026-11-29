@@ -1,0 +1,57 @@
+# (0.89.91, owner: "a separate continue for Twilight's Fall ... saved games for casual games, leagues, and campaigns") a Twilight's
+# Fall game saves into its own slot (twilights-fall.ti4): Save and quit goes back to the Campaigns screen, which offers it (A: continue,
+# X: new game); the title screen has no Continue (no casual game is saved); Campaigns > Twilight's Fall > A picks it up.
+wait 5
+press UP
+wait 2
+press UP
+wait 3
+press A
+wait 5
+press DOWN
+wait 2
+press DOWN
+wait 2
+press DOWN
+wait 20
+press A
+wait 5
+press START
+wait 20
+press A
+wait 30
+shot tf_started
+press MENU
+wait 3
+press UP
+wait 3
+press A
+wait 60
+shot tf_saved_campaigns
+press B
+wait 20
+shot tf_title_no_casual
+press A
+wait 5
+press DOWN
+wait 2
+press DOWN
+wait 2
+press DOWN
+wait 20
+shot tf_campaign_continue
+press A
+wait 60
+shot tf_continued
+press MENU
+wait 3
+press UP
+wait 3
+press A
+wait 30
+press X
+wait 10
+shot tf_newgame_replaces
+press B
+wait 5
+quit

@@ -1,4 +1,5 @@
 #include "engine/deal.h"
+#include "engine/tf.h"
 
 #include <algorithm>
 #include <cstring>
@@ -279,7 +280,7 @@ bool blackMarketPair(const Game& g, int a, int b) {
 }
 
 bool actionCardsTradeable(const Game& g, int a, int b) {
-    return isFaction(g, a, "hacan") || isFaction(g, b, "hacan");  // Arbiters
+    return facAb(g, a, "hacan", tfa::GuildShips) || facAb(g, b, "hacan", tfa::GuildShips);  // Arbiters (0.89.0: Guild Ships' card)
 }
 
 bool transactionAllowed(const Game& g, int a, int b) {
@@ -299,7 +300,7 @@ bool transactionAllowed(const Game& g, int a, int b) {
     if (stationsOf(g, a) > 0 && stationsOf(g, b) > 0) return true;  // Thunder's Edge: space stations trade with each other
     // Guild Ships (Hacan) / Trade Convoys (Hacan note in the play area): anyone
     for (int p : {a, b}) {
-        if (isFaction(g, p, "hacan")) return true;
+        if (facAb(g, p, "hacan", tfa::GuildShips)) return true;
         for (int16_t n : g.players[p].notesInPlay)
             if (noteType(n) == kNoteFaction && isFaction(g, noteOwner(n), "hacan")) return true;
     }
@@ -393,7 +394,9 @@ bool agentLendable(const Game& g, int p) {
     static const char* const kLend28[] = {"nekro", "hacan", "xxcha", "arborec", "l1z1x", "muaat", "ralnel",
                                           "deepwrought", "crimson", "kolume", "bentor", "edyn", "axis",
                                           "kjalengard",   // (the Kjalengard review: Merkismathr Asvand at any combat)
-                                          "pharadn"};     // (0.85.0, owner 2026-11-24: Nokash "sellable" - it picks a player)
+                                          "pharadn",      // (0.85.0, owner 2026-11-24: Nokash "sellable" - it picks a player)
+                                          "qhet",         // (0.87.0) Zhroth Khuvad: "allow the active player to gain ..."
+                                          "uydai"};       // (0.88.0) Garstil: "allow that player to place that card on the bottom ..."
     if (g.fixes >= 28)
         for (const char* k : kLend28)
             if (isFaction(g, p, k)) return agentReady(g, p) || leaderIndex(g, p, kAgent) >= 0;

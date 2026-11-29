@@ -586,6 +586,11 @@ void factionQuirk(Style& st, const Game& g, int p) {
         st.card[2] += 1.f;  // Politics
         st.techPref[0] = "executiveorder";
     }
+    // (0.87.0) Black Ops (Qhet): 3 of a player's control tokens on their sheet buy a reward after a win against them as the attacker
+    // (knob qhbo: the weight; 0 off)
+    if (brQhet(g, p) && aiTune("qhbo", 1.f) > 0.f)
+        for (int q = 0; q < g.numPlayers && q < 8; ++q)
+            if (q != p && qhetTokensOf(g, p, q) >= 3) st.vs[q] *= 1.f + 0.25f * aiTune("qhbo", 1.f);
     // (the Ral Nel review, checkpoint 2 - switch rnmech, test: 0.07 mechs a game - Alarum 0.23)
     if (isFaction(g, p, "ralnel") && aiTune("rnmech", 0.f) > 0.f)
         st.unit[int(UnitType::Mech)] = std::max(st.unit[int(UnitType::Mech)], aiTune("rnmech", 0.f));
@@ -946,6 +951,19 @@ void factionQuirk(Style& st, const Game& g, int p) {
     } else if (is("pharadn", 1)) {  // (0.85.0) Endless Legion (Immortal: their fallen infantry are captured again)
         st.unit[int(UnitType::Infantry)] = std::max(st.unit[int(UnitType::Infantry)], 1.4f);
         st.aggression *= 1.05f;
+    } else if (is("qhet", 0)) {  // (0.87.0) Shock Doctrine (Black Ops, Ghaist Asmora: winning combats pays)
+        st.aggression *= 1.1f;
+        st.unit[int(UnitType::Cruiser)] = std::max(st.unit[int(UnitType::Cruiser)], 1.3f);
+    } else if (is("qhet", 1)) {  // (0.87.0) Commando Raids (Commandos: no space cannon against them; Tempest Squads)
+        st.unit[int(UnitType::Infantry)] = std::max(st.unit[int(UnitType::Infantry)], 1.4f);
+        st.expansion *= 1.1f;
+    } else if (is("uydai", 0)) {  // (0.88.0) Foretold Path (Prescience: a strategic action planned; tokens for the Starlit Path)
+        st.card[0] += 0.4f;
+        st.card[6] += 0.3f;
+    } else if (is("uydai", 1)) {  // (0.88.0) Desert Legion (Messiah Protocols, Narrow Way, Death Commandos)
+        st.unit[int(UnitType::Infantry)] = std::max(st.unit[int(UnitType::Infantry)], 1.4f);
+        st.unit[int(UnitType::Mech)] = std::max(st.unit[int(UnitType::Mech)], 1.2f);
+        st.expansion *= 1.05f;
     }
     // test switch dmnflag (the Dih-Mohn review, checkpoint 2: off) - the guide: "Get Maximus out early; it produces wherever your
     // fleet goes" (the flagship was built in 43% of games): the flagship a favourite unit (built first once affordable). 1.8

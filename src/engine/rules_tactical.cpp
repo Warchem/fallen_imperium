@@ -35,6 +35,17 @@ bool anyShipCanReach(const Game& g, int p, int sys) {
         const Force& f = g.systems[s].space[p];
         for (int t : kShipIdx)
             if (f.n[t] && shipReach(g, p, int(s), sys, UnitType(t), moveBonusMax(g, p)).ok) return true;
+        // (fixes 49, the tester: "When activating a system where you dont have enough movement and afterwards adding movement to 1
+        // ship so it moves 3, the timing for actually moving ships seems to have gone by") Captain Mendosa / Captain's Genome: one
+        // ship moves as fast as the fastest ship on the board - checkMovePlan allowed it, but this check said nothing could reach
+        if (g.fixes >= 49 && g.fx.mendosa && p == g.activePlayer) {
+            const int top = maxShipMove(g);
+            for (int t : kShipIdx) {
+                if (!f.n[t] || UnitType(t) == UnitType::Fighter) continue;
+                const int mv = moveValue(g, p, int(s), UnitType(t));
+                if (mv > 0 && mv < top && shipReach(g, p, int(s), sys, UnitType(t), top - mv + moveBonusMax(g, p)).ok) return true;
+            }
+        }
         // Floating factories move like ships
         if (f.count(UnitType::SpaceDock) && movesAsShip(g, p, UnitType::SpaceDock) &&
             shipReach(g, p, int(s), sys, UnitType::SpaceDock, moveBonusMax(g, p)).ok)
@@ -74,10 +85,25 @@ void Rules::tacticalAction(int p) {
 
     // Warn before a pointless activation (nothing can move in, produce or land).
     if (!anyShipCanReach(G, p, sys) && !hasProductionIn(G, p, sys) && G.systems[sys].space[p].groundForces() == 0) {
+        // (0.89.96, the tester) the words only: when the player's own Captain Mendosa (Twilight's Fall: Captain's Genome) could still
+        // get a ship there after the activation, say so
+        bool mendosa = false;
+        if (G.fixes >= 49 && canUseAgent(p, "saar")) {
+            const int top = maxShipMove(G);
+            for (size_t s = 0; s < G.systems.size() && !mendosa; ++s) {
+                if (int(s) == sys || G.systems[s].hasToken(p)) continue;
+                for (int t : kShipIdx) {
+                    if (!G.systems[s].space[p].n[t] || UnitType(t) == UnitType::Fighter) continue;
+                    const int mv = moveValue(G, p, int(s), UnitType(t));
+                    if (mv > 0 && mv < top && shipReach(G, p, int(s), sys, UnitType(t), top - mv + moveBonusMax(G, p)).ok) mendosa = true;
+                }
+            }
+        }
         int c = pick(p, Tag::ActivateConfirm, "None of your ships can reach " + sysName(sys) + ", and you can't produce there",
                      {{0, "Back", "Choose another system or action."},
                       {1, "Activate it anyway", "Spends a tactic token. The system stays activated until the status phase."}},
-                     "Activating it would do nothing this turn.");
+                     mendosa ? "Only with Captain Mendosa: after the activation, 1 ship can move as fast as the fastest ship on the board."
+                             : "Activating it would do nothing this turn.");
         if (c == 0) return;
     }
 
@@ -110,6 +136,7 @@ void Rules::tacticalAction(int p) {
     lastActiveSystem_ = sys;
     awakened_.clear();
     G.fx = TacticalEffects();
+    if (monumentsOn() && tfOn()) tfmTacticalStart(p, sys);  // (0.89.88) Caracas, The Starlit Redoubt
     // Betray a Friend: whose promissory notes were held at the start of this tactical action
     notesHeld_ = 0;
     // (fixes 31, the secret objectives' pass) "whose promissory note you had in your play area" - the notes face up there, not
@@ -171,7 +198,10 @@ void Rules::tacticalAction(int p) {
     }
     eyeOfVogul(p, sys);      // Uncharted Space relic (0.33.0)
     if (brOn()) brActivated(p, sys);  // (0.84.0) Razalka Gris (Belkosea agent)
+    if (brOn()) brCaledWindow(sys);  // (0.88.0, fixes 45) Caled (Belkosea superweapon) after the activation
     if (brOn()) pharActivated(p, sys);  // (0.85.0) Reality-Field Impactor (Pharad'n)
+    if (brOn()) qhetActivated(p, sys);  // (0.87.0) Zhroth Khuvad (Qhet agent)
+    if (brOn()) uydaiActivated(p, sys);  // (0.88.0) Navigation Relays, Londor II (Uydai)
     btActivated(p, sys);     // Imperator (Winnu breakthrough)
     if (monumentsOn()) monActivated(p, sys);  // (0.82.0) Revenance Circuit (Creuss): "After a player activates this system"
     if (G.modules & kModDiscordant) dsActivated(p, sys);  // Discordant Stars: Brood Pod, Minuteman, Titus Flavius, ...
@@ -181,6 +211,8 @@ void Rules::tacticalAction(int p) {
         incursion(p, sys);         // Crimson Rebellion: flip the breach
         nanoLink(p, sys);          // Nano-Link Permit
         myruVos(p, sys);           // Firmament agent: no space cannon against the moving ships
+    } else if (tfOn() && G.fixes >= 46) {
+        myruVos(p, sys);  // (0.89.88) Twilight's Fall's Mirror Genome (Myru Vos's words) without the Thunder's Edge module
     }
     tempestaWindow(p, sys);  // Thunder's Edge: Ionian Fuel Refinery (0.34.0)
     if (G.fixes >= 9) eresSiphons(p, sys);  // (0.44.5: before Minister of Peace)
@@ -308,8 +340,9 @@ void Rules::endTactical() {
     }
     if (G.modules & kModDiscordant) dsEndTactical(G.activePlayer, G.activeSystem);  // Memory of Dusk, George Nobin
     if (brOn()) brEndTactical(G.activePlayer, G.activeSystem);                      // (0.83.0) Kapoko Vui's ships back to space
+    if (brOn()) qhetEndTactical();  // (0.87.0) Zhroth Khuvad: the technology goes back
     if (coexistOn()) coexistCleanup();  // coexisting units left alone take the planet
-    bool adj = G.fx.lostStarChart || G.fx.starA >= 0;
+    bool adj = G.fx.lostStarChart || G.fx.starA >= 0 || G.fx.tfEntangle;
     G.fx = TacticalEffects();
     if (adj) computeAdjacency(G);
     G.activeSystem = -1;
@@ -402,6 +435,10 @@ void Rules::movement(int p, int sys) {
     auto hold = std::make_unique<Hold>(fleetHold_);
     Force moved;
     std::vector<int16_t> origins;
+    int nightbloomFrom = -1;  // (0.89.1) Nightbloom (Il Sai Lakoe's flagship): where it started
+    if (tfOn() && tfKingIs(G, p, "greentf"))
+        for (size_t s0 = 0; s0 < G.systems.size(); ++s0)
+            if (int(s0) != sys && G.systems[s0].space[size_t(p)].count(UnitType::Flagship)) nightbloomFrom = int(s0);
     // Ships that must roll for gravity rifts: (unit type, count, dice per ship).
     struct RiftShip {
         int type, count, rolls;
@@ -598,6 +635,8 @@ void Rules::movement(int p, int sys) {
     if (absolViaWormhole_) absolMovedThrough(p);  // (0.81.0) Wormhole Reconstruction (Absol): a commodity for its token holders
     absolViaWormhole_ = false;
     afterMoveFactions(p, sys);  // Stymie, Foresight
+    if (nightbloomFrom >= 0 && moved.count(UnitType::Flagship) > 0 && G.systems[size_t(nightbloomFrom)].space[size_t(p)].count(UnitType::Flagship) == 0)
+        tfNightbloom(p, nightbloomFrom, sys);
     afterMove3(p, sys, wormholeCarriers, moved.count(UnitType::WarSun) > 0);  // Sai Seravus, Ba'al, Acamar, Xuange, Voidwatch
     if ((G.modules & kModDiscordant) && !moved.empty()) dsAfterMovement(p, sys, moved.count(UnitType::Destroyer) > 0, &moved);  // Cataclysm, Daedalon
     if ((G.modules & kModDiscordant) && !moved.empty() && G.fixes < 2) ds3AfterMovement(p, sys, moved.count(UnitType::Flagship) > 0);  // Maximus
@@ -606,6 +645,7 @@ void Rules::movement(int p, int sys) {
     if ((G.modules & kModDiscordant) && !moved.empty()) ds7AfterMovement(p, sys, moved.count(UnitType::Infantry));  // the Ghoti home moves, Assault Machina
     if (monumentsOn()) monAfterMovement(p, sys);  // (0.82.4) Shades' Den (Kollecc monument)
     if (brOn()) brAfterMovement(p, sys);         // (0.83.0) Modular Designs (Atokera)
+    if (brOn()) brCaledWindow(sys);              // (0.88.0, fixes 45) Caled after movement, before space cannon and combat
     capturedBlockade();  // LRR 17.2c
 }
 
@@ -692,9 +732,28 @@ CannonGuns Rules::cannonGuns(int q, int p, int sys) const {
             for (int16_t pl : s.planets) collect(G.planets[pl].units[q], false);
         }
         std::vector<int16_t> near(s.adj.begin(), s.adj.end());
-        if (G.fixes >= 24 && qeWormholes(G, sys) && q < G.numPlayers && isFaction(G, q, "ghost"))  // Quantum Entanglement
+        // (0.89.0) Trine (Twilight's Fall): their units up to 2 systems away fire (all their space cannon, not only deep space cannon)
+        if (q < G.numPlayers && ((tfTrine_ >> q) & 1)) {
+            std::vector<int16_t> far;
+            for (int16_t a : s.adj)
+                for (int16_t b : G.systems[size_t(a)].adj)
+                    if (b != sys && std::find(s.adj.begin(), s.adj.end(), b) == s.adj.end() && std::find(far.begin(), far.end(), b) == far.end())
+                        far.push_back(b);
+            for (int16_t a : std::vector<int16_t>(s.adj.begin(), s.adj.end()))
+                far.push_back(a);
+            for (int16_t a : far) {
+                if ((scarAt(G, a) && !ignoresScars(G, q)) || quietusAt(G, q, a)) continue;
+                collectSpace(G.systems[size_t(a)].space[size_t(q)], false);
+                for (int16_t pl : G.systems[size_t(a)].planets) collect(G.planets[size_t(pl)].units[size_t(q)], false);
+            }
+            near.clear();
+        }
+        if (G.fixes >= 24 && qeWormholes(G, sys) && q < G.numPlayers && facAb(G, q, "ghost", tfa::QuantumEntanglement))  // Quantum Entanglement
             for (size_t a = 0; a < G.systems.size(); ++a)
                 if (qeLinked(G, q, sys, int(a)) && std::find(near.begin(), near.end(), int16_t(a)) == near.end()) near.push_back(int16_t(a));
+        if (brOn() && G.fx.londor == q && q == G.activePlayer && sys == G.activeSystem)  // (0.88.0) Londor II: every system with their units
+            for (size_t a = 0; a < G.systems.size(); ++a)
+                if (int(a) != sys && hasUnits(G, q, int(a)) && std::find(near.begin(), near.end(), int16_t(a)) == near.end()) near.push_back(int16_t(a));
         if (G.fixes >= 24 && G.fx.taivra && sys == G.activeSystem)  // Emissary Taivra: every system with a wormhole is adjacent
             for (size_t a = 0; a < G.systems.size(); ++a)
                 if (int(a) != sys && wormholesOf(G, int(a)) && std::find(near.begin(), near.end(), int16_t(a)) == near.end()) near.push_back(int16_t(a));
@@ -728,6 +787,11 @@ CannonGuns Rules::cannonGuns(int q, int p, int sys) const {
 void Rules::spaceCannonOffense(int p, int sys) {
     const SystemState& s = G.systems[sys];
     if (scarAt(G, sys) && G.fixes < 8) return;  // Thunder's Edge: no space cannon against ships inside an entropic scar
+    if (tfOn()) tfCannonStep(p, sys);  // (0.89.0) Trine
+    struct TrineReset {
+        uint8_t& t;
+        ~TrineReset() { t = 0; }
+    } trineReset{tfTrine_};
     for (int q : clockwiseFrom(G, p)) {
         if (G.fixes >= 26 && q < G.numPlayers) tetherCannonAllow(q, p, sys);  // (the Empyrean review) "... unless you allow it"
         CannonGuns cg = cannonGuns(q, p, sys);
@@ -755,7 +819,10 @@ void Rules::spaceCannonOffense(int p, int sys) {
         if (!yesNo(q, Tag::SpaceCannonFire, "Fire space cannon at " + pn(target) + "'s ships in " + sysName(sys) + "?",
                    "Space cannon offense."))
             continue;
-        const bool gls = askGraviton(q, target, sys);
+        bool gls = askGraviton(q, target, sys);
+        if (!gls && tfOn()) gls = tfConverge(q, target, sys, false);  // (0.89.0) Converge: as Graviton Laser System
+        // (0.89.0) Justicer Rail: "Hits produced by this unit must be assigned to non-fighter ships if able."
+        if (!gls && tfOn() && q < G.numPlayers && tfHasUp(G, q, tfu::JusticerRail) && guns.n[int(UnitType::PDS)] > 0) gls = true;
         if (dsOn) wraegRoll29(q, target, sys, guns, RollKind::Cannon, &galvDice);  // (fixes 29: Suldhan Wraeg, Nivyn agent)
         int mod = owns(target, "amd") ? -1 : 0;
         mod += classifiedWeapons(q, sys, guns.total());  // Uncharted Space (0.33.0)
@@ -951,7 +1018,10 @@ void Rules::bombardment(int p, int sys) {
             if (!anyGf && (!shield || warSun)) targets.push_back(pl);
         }
     }
-    if (targets.empty()) return;
+    if (targets.empty()) {
+        if (tfOn()) tfDragonFreed(p, sys, -1);  // (0.89.1) The Dragon, Freed: the planets next door, even with nothing to bombard here
+        return;
+    }
     if (annihilators && G.fixes >= 26) say(p, pn(p) + "'s mechs on planets here join the bombardment (Annihilator).", sys);
     Decision d;
     d.player = p;
@@ -1065,10 +1135,17 @@ void Rules::bombardment(int p, int sys) {
         auto gfNow = [&]() { return v31 && q < G.numPlayers ? groundForcesOn(G, q, pl) : G.planets[pl].units[q].groundForces(); };
         const bool mewPrinted = v31 && !codexOn(G);
         int gfBefore = gfNow();
-        int mask = (1 << int(UnitType::Infantry)) | (1 << int(UnitType::Mech)) | (fac(q, "titans") ? (1 << int(UnitType::PDS)) : 0);
+        int mask = (1 << int(UnitType::Infantry)) | (1 << int(UnitType::Mech)) | (helTitans(G, q) ? (1 << int(UnitType::PDS)) : 0);
+        const int bk = brOn() ? std::min(r.hits, qhetUncancellable(p, r, RollKind::Bombard)) : 0;  // (0.87.0) the Khage (Qhet flagship)
         r.hits = proximaCancel(q, sys, pl, r.hits);  // Proxima Targeting VI: 1 hit less per galvanized unit there
+        if (bk) r.hits = std::max(bk, r.hits);  // (... "cannot be canceled")
         if (eventOn(G, kEvConventions) && r.hits > 0) r.hits *= 3;  // Conventions of War Abandoned: 3 units per hit
-        assignHits(q, sys, pl, r.hits, mask, "bombardment", p);
+        if (bk) {  // (0.87.0) the Khage's hits first, without SUSTAIN DAMAGE
+            hitsNoSustain_ = true;
+            assignHits(q, sys, pl, bk, mask, "bombardment - cannot be canceled", p);
+            hitsNoSustain_ = false;
+        }
+        assignHits(q, sys, pl, r.hits - bk, mask, "bombardment", p);
         if (mewPrinted && gfBefore > 0 && gfNow() == 0) actionSecret(p, "mew");
         // (fixes 31, the Uncharted Space card pass) Contagion: "After you destroy 1 or more of another player's infantry on a planet" -
         // the bombardment's too (it was only offered in ground combat)
@@ -1092,6 +1169,12 @@ void Rules::bombardment(int p, int sys) {
             yesNo(p, Tag::UseTech, "Use X-89 Bacterial Weapon?", "Destroy all of their infantry on " + planetName(pl) + "."))
             destroyUnits(q, UnitType::Infantry, infAfter, sys, pl, p, "X-89");
         if (!mewPrinted && gfBefore > 0 && gfNow() == 0) actionSecret(p, "mew");
+    }
+    if (tfOn()) {  // (0.89.1) The Dragon, Freed: if it bombarded, every other planet in and next to its system too
+        int firedAt = -2;
+        for (size_t i = 0; i < a.data.size(); i += 3)
+            if (a.data[i + 1] == int(UnitType::WarSun) && a.data[i + 2] > 0) firedAt = a.data[i];
+        if (firedAt != -2) tfDragonFreed(p, sys, firedAt);
     }
 }
 
@@ -1155,7 +1238,7 @@ void Rules::invasion(int p, int sys) {
     // --- custodians token on Mecatol Rex (LRR 27.2)
     int mustLand = -1;
     const int custodiansCost = fac(p, "winnu") ? 0 : 6;  // Blood Ties (Winnu)
-    if (s.custodians && !G.custodiansRemoved && s.space[p].groundForces() > 0 && spendable(G, p, true) >= custodiansCost) {
+    if (s.custodians && !G.custodiansRemoved && s.space[p].groundForces() + avatarCount(G, p, s.space[p]) > 0 && spendable(G, p, true) >= custodiansCost) {
         if (yesNo(p, Tag::Custodians,
                   custodiansCost ? "Spend 6 influence to remove the custodians token?" : "Remove the custodians token (Blood Ties: no influence needed)?",
                   "You gain 1 victory point and must then land at least 1 ground force on Mecatol Rex. "
@@ -1188,7 +1271,8 @@ void Rules::invasion(int p, int sys) {
     // (fixes 27, the Naalu review) the Matriarch's fighters may be committed without ground forces
     // ((0.83.0) Kapoko Vui: the Atokera's ships, as if they were ground forces)
     const bool kapoko = kapokoShips(p, sys) && s.space[p].ships() > 0;
-    if (s.space[p].groundForces() == 0 && !(G.fixes >= 27 && fightersLand(p, sys) && s.space[p].count(UnitType::Fighter) > 0) && !kapoko) {
+    const bool avatar = avatarCount(G, p, s.space[p]) > 0;  // (0.89.88) Avatar of Mirrors: a mech - it may be committed
+    if (s.space[p].groundForces() == 0 && !(G.fixes >= 27 && fightersLand(p, sys) && s.space[p].count(UnitType::Fighter) > 0) && !kapoko && !avatar) {
         engageCoexisting(p, sys, {});  // (0.44.2: the ground forces already on a planet can end a coexistence)
         coexistStructures();           // (fixes 25: LRR 63.4 / 79.4 after those fights)
         blitz_ = disabled_ = false;
@@ -1211,12 +1295,19 @@ void Rules::invasion(int p, int sys) {
         spec.typeMask = kGroundMaskT | (1 << int(UnitType::Fighter));
         d.hitMask = spec.typeMask;
         d.context += wyvernsLand(p, sys) ? " Wyverns: your fighters may land too (they return to space after the combat)."
-                                         : " Matriarch: your fighters may land too (they return to space after the combat).";
+                     : tfOn() && tfHasUp(G, p, tfu::Morphwing)
+                         ? " Morphwing: your fighters may land too (after the combat each goes back to space or becomes 1 infantry)."
+                         : " Matriarch: your fighters may land too (they return to space after the combat).";
     }
     if (kapoko) {  // (0.83.0) Kapoko Vui (Atokera hero): ships commit as ground forces, back to space at the end of the action
         spec.typeMask = (spec.typeMask ? spec.typeMask : kGroundMaskT) | kShipMaskAll;
         d.hitMask = spec.typeMask;
         d.context += " Kapoko Vui: your ships may commit too (they return to space at the end of this tactical action).";
+    }
+    if (avatar) {
+        spec.typeMask = (spec.typeMask ? spec.typeMask : kGroundMaskT) | (1 << int(UnitType::Monument));
+        d.hitMask = spec.typeMask;
+        d.context += " Avatar of Mirrors: your monument is a mech - it may be committed too.";
     }
     for (int16_t x : s.planets)  // Omniopiares (Keleres mech): landing there costs influence
         if (const int toll = omniopiaresToll(p, x))
@@ -1345,17 +1436,29 @@ void Rules::invasion(int p, int sys) {
         w.b = owner;
         w.sys = sys;
         w.planet = pl;
-        if (cardHas(window(w), "parley")) {
+        const std::vector<Played> resp = window(w);
+        const bool pax = cardHas(resp, "tf-pax");  // (0.89.0) Pax (Twilight's Fall): Parley, then 1 of them is destroyed
+        if (cardHas(resp, "parley") || pax) {
             Force& f = G.planets[pl].units[p];
-            for (UnitType t : {UnitType::Infantry, UnitType::Mech, UnitType::Fighter}) {  // + Matriarch fighters
+            std::vector<Option> back;
+            for (UnitType t : {UnitType::Infantry, UnitType::Mech, UnitType::Fighter, UnitType::Monument}) {  // + Matriarch fighters
+                if (t == UnitType::Monument && !avatarMech(G, p)) continue;  // (0.89.88: the Avatar of Mirrors - a mech)
                 int k = f.count(t);
                 int dk = f.dmg[int(t)];
                 f.remove(t, k, false);
                 s.space[p].add(t, k);
                 s.space[p].dmg[int(t)] = uint8_t(s.space[p].dmg[int(t)] + dk);
+                if (k > 0) back.push_back({int(t), unitTypeName(t), std::to_string(k) + " returned"});
             }
             landed.erase(std::find(landed.begin(), landed.end(), pl));
-            say(owner, pn(p) + "'s ground forces return to space (Parley).", sys);
+            say(owner, pn(p) + "'s ground forces return to space (" + (pax ? "Pax" : "Parley") + ").", sys);
+            if (pax && !back.empty()) {
+                const int prev = curCard_;
+                curCard_ = findActionCard("tf-pax");
+                const int t = back.size() == 1 ? back[0].id : pick(owner, Tag::CardTarget, "Pax: destroy which of the returned units?", back);
+                curCard_ = prev;
+                destroyUnits(p, UnitType(t), 1, sys, -1, owner, "Pax");
+            }
         }
     }
 
@@ -1423,7 +1526,8 @@ void Rules::invasion(int p, int sys) {
     // (fixes 27, the Naalu review) the Matriarch's fighters committed alone fight too (no control: they return to space)
     auto committed = [&](int pl) {
         return G.planets[pl].units[p].groundForces() > 0 || (G.fixes >= 27 && matriarch && G.planets[pl].units[p].count(UnitType::Fighter) > 0) ||
-               (kapoko && G.planets[pl].units[p].ships() > 0);  // (0.83.0) Kapoko Vui
+               (kapoko && G.planets[pl].units[p].ships() > 0) ||  // (0.83.0) Kapoko Vui
+               (avatar && avatarCount(G, p, G.planets[pl].units[p]) > 0);  // (0.89.88) the Avatar of Mirrors
     };
     for (int pl : landed) {
         // (fixes 27, the Saar review - a game ended with the Saar and Sol sharing Tar'mann: the Saar declined to end their
@@ -1501,7 +1605,8 @@ void Rules::invasion(int p, int sys) {
         }
         if (committed(pl) && neutralGroundOn(G, pl) > 0 && !(G.fixes >= 25 && ((G.planets[pl].coexist >> p) & 1)))
             groundCombat(p, kNeutral, pl);  // Thunder's Edge (fixes 25: not while coexisting with them - Viper EX-23)
-        if ((G.planets[pl].units[p].groundForces() > 0 || (kapoko && G.planets[pl].units[p].ships() > 0)) && !((G.planets[pl].coexist >> p) & 1)) {
+        if ((G.planets[pl].units[p].groundForces() + avatarCount(G, p, G.planets[pl].units[p]) > 0 || (kapoko && G.planets[pl].units[p].ships() > 0)) &&
+            !((G.planets[pl].coexist >> p) & 1)) {  // (0.89.88: the Avatar of Mirrors takes a planet as a mech does)
             bool contested = neutralGroundOn(G, pl) > 0;
             for (int q = 0; q < G.numPlayers; ++q)
                 if (q != p && (groundForcesOn(G, q, pl) > 0 || sleepingWorldOn(G, q, pl)) && !((G.planets[pl].coexist >> q) & 1)) contested = true;
@@ -1725,7 +1830,10 @@ void Rules::productionCore(int p, int sys, int capacityLimit, bool viaWarfare, b
                 out += std::string(out.empty() ? "" : ", ") + unitTypeName(UnitType(t), true);
         if (!out.empty()) d.context += " None left: " + out + " - you may take yours off the board to place them here (Living Rules 23.4a).";
     }
-    d.validate = [gp, p, sys, capacityLimit, discount, shipsOnly, typeMask, costCap, must](const Answer& a) -> std::string {
+    // (0.89.88) The Flesh Cathedral: "You may spend captured infantry as if they were resources when producing units on this planet."
+    const int cathedral = monumentsOn() && tfOn() ? cathedralInfantry(G, p, sys) : 0;
+    if (cathedral > 0) d.context += " The Flesh Cathedral: your " + std::to_string(cathedral) + " captured infantry can pay as resources.";
+    d.validate = [gp, p, sys, capacityLimit, discount, shipsOnly, typeMask, costCap, must, cathedral](const Answer& a) -> std::string {
         std::string e = checkProducePlan(*gp, p, sys, a.data, capacityLimit, typeMask, false, gp->fixes >= 32);
         if (!e.empty()) return e;
         int counts[kUnitTypes];
@@ -1738,7 +1846,7 @@ void Rules::productionCore(int p, int sys, int capacityLimit, bool viaWarfare, b
         if (must && total == 0) return "Contractual Obligations: you must produce 1 ship.";
         if (costCap > 0 && unitsCostValue(*gp, p, counts) > costCap) return "Their combined cost can't be more than " + std::to_string(costCap) + ".";
         int cost = std::max(0, productionCost(*gp, p, counts) - discount - amalgamationSavings(*gp, p, counts)) + terrafactoryExtra(*gp, p, sys, counts);
-        if (cost > spendable(*gp, p, false)) return "You can't afford that (" + std::to_string(cost) + " resources).";
+        if (cost > spendable(*gp, p, false) + cathedral) return "You can't afford that (" + std::to_string(cost) + " resources).";
         return "";
     };
     Answer a = E.ask(std::move(d));
@@ -1754,6 +1862,7 @@ void Rules::productionCore(int p, int sys, int capacityLimit, bool viaWarfare, b
     }
     const int saved = discount >= 1000 ? 0 : amalgamation(p, sys, counts);  // Vuil'raith: captured units pay
     int cost = std::max(0, productionCost(G, p, counts) - discount - saved) + terrafactoryExtra(G, p, sys, counts);
+    if (cathedral > 0 && cost > 0) cost -= tfmCathedralSpend(p, sys, cost);  // (0.89.88) The Flesh Cathedral
     // Privateer (Florzen mech, Discordant Stars): the mechs' part may be paid with influence
     const int infl = (G.modules & kModDiscordant) && cost > 0 && counts[int(UnitType::Mech)] ? dsPrivateer(p, counts, cost) : 0;
     if (!pay(p, cost - infl, false, "production", false, infl)) {
@@ -1779,6 +1888,7 @@ void Rules::productionCore(int p, int sys, int capacityLimit, bool viaWarfare, b
     afterProduction3(p, sys, made);  // Rowl Sarrig; Hegemonic Trade Policy ends
     afterProduction4(p, sys, made, gfPlanet);  // Tungstantus, Trilossa Aun Mirik
     btProduced(p, sys, counts);                 // Auto-Factories (Thunder's Edge)
+    if (tfOn()) tfProduced(p, sys, counts, gfPlanet);  // (0.89.0) Production Biomes, Lakoe's Roots
     if (monumentsOn()) monProduced(p, sys, made);  // (0.82.2) Anvil of Atlas (Axis monument)
     if (G.modules & kModDiscordant) dsAfterProduction(p, sys);  // Rond Bri'ay
     if (G.modules & kModDiscordant) ds4Produced(p, sys, made);  // Cloaked Fleets, Walik
@@ -1921,13 +2031,29 @@ void Rules::integratedEconomy(int p, int planet) {
             addUnits(p, UnitType(t), counts[t], sys, isGroundForce(UnitType(t)) ? planet : -1);
         }
     event(EventKind::Produce, p, pn(p) + " produces " + unitList(made, &G, p) + " on " + planetName(planet) + " (Integrated Economy).", sys);
-    if ((G.modules & kModThundersEdge) && G.fixes >= 24) phantomProduced(p, sys, counts);  // Homesick Phantom
+    // (fixes 49) Lakoe's Roots: "When this unit is produced" / The Sharpened Edge: "When your flagship is placed"
+    if (tfOn() && G.fixes >= 49 && (counts[int(UnitType::Mech)] > 0 || counts[int(UnitType::Flagship)] > 0)) {
+        const bool prev = notProductionAbility_;
+        notProductionAbility_ = true;  // (not a unit's PRODUCTION: no Production Biomes)
+        tfProduced(p, sys, counts, planet);
+        notProductionAbility_ = prev;
+    }
+    if (((G.modules & kModThundersEdge) || (tfOn() && G.fixes >= 46)) && G.fixes >= 24) phantomProduced(p, sys, counts);  // Homesick Phantom
     enforceFleetLimit(p);
     removeExcessCapacity(p, sys);
 }
 
 // Space cannon defense against the ground forces p committed to planet pl (LRR 49.3) - the invasion's step 3, also for Contagion (fixes 28)
 void Rules::cannonDefense(int p, int sys, int pl, bool matriarch) {
+    // (0.87.0) Commando I / II (Qhet): "Units cannot use SPACE CANNON against this unit." - nothing else landing: nobody fires
+    int targets = (1 << int(UnitType::Infantry)) | (1 << int(UnitType::Mech)) | (matriarch ? 1 << int(UnitType::Fighter) : 0);
+    if (brOn() && qhetCommando(G, p)) {
+        targets &= ~(1 << int(UnitType::Infantry));
+        bool any = false;
+        for (int t = 0; t < kUnitTypes; ++t)
+            if (((targets >> t) & 1) && G.planets[size_t(pl)].units[size_t(p)].n[t]) any = true;
+        if (!any) return;
+    }
     for (int q = 0; q < G.numPlayers; ++q) {
         if (q == p || (scarAt(G, sys) && !ignoresScars(G, q))) continue;  // (0.44.4: the Nivyn ignore the scar)
         Force guns;
@@ -1951,6 +2077,7 @@ void Rules::cannonDefense(int p, int sys, int pl, bool matriarch) {
         if (!yesNo(q, Tag::SpaceCannonFire, "Fire space cannon at the forces landing on " + planetName(pl) + "?",
                    "Space cannon defense."))
             continue;
+        const bool converge = tfOn() && tfConverge(q, p, sys, true);  // (0.89.0) Converge: hits on mechs first
         int mod = owns(p, "amd") ? -1 : 0;
         mod += classifiedWeapons(q, sys, guns.total());  // Uncharted Space (0.33.0)
         mod += assail(q, p);                              // Assail (Thunder's Edge)
@@ -1973,8 +2100,13 @@ void Rules::cannonDefense(int p, int sys, int pl, bool matriarch) {
             w.value = r.hits;
             if (cardHas(window(w), "mjets")) r.hits = eventOn(G, kEvWild) ? 0 : r.hits - 1;  // (Wild, Wild Galaxy: all)
         }
-        int mask = (1 << int(UnitType::Infantry)) | (1 << int(UnitType::Mech));
-        if (matriarch) mask |= 1 << int(UnitType::Fighter);
+        const int mask = targets;
+        if (converge && r.hits && G.planets[size_t(pl)].units[size_t(p)].count(UnitType::Mech)) {
+            const int mechs = 1 << int(UnitType::Mech);
+            const int first = std::min(r.hits, maxAbsorbableHits(G, p, sys, pl, mechs));
+            if (first > 0) assignHits(p, sys, pl, first, mechs, "space cannon defense", q);
+            r.hits -= first;
+        }
         if (r.hits) assignHits(p, sys, pl, r.hits, mask, "space cannon defense", q);
     }
     // Thunder's Edge (0.34.0): neutral PDS on the planet always fire
@@ -1995,8 +2127,7 @@ void Rules::cannonDefense(int p, int sys, int pl, bool matriarch) {
             w.value = r.hits;
             if (cardHas(window(w), "mjets")) r.hits = eventOn(G, kEvWild) ? 0 : r.hits - 1;  // (Wild, Wild Galaxy: all)
         }
-        int mask = (1 << int(UnitType::Infantry)) | (1 << int(UnitType::Mech));
-        if (matriarch) mask |= 1 << int(UnitType::Fighter);
+        const int mask = targets;
         if (r.hits > 0) assignHits(p, sys, pl, r.hits, mask, "space cannon defense", kNeutral);
     }
 }

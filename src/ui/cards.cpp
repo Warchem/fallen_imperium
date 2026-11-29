@@ -45,6 +45,7 @@ const Image* bake(const Canvas& target, const std::string& key0, int w, int h, c
     }
     w = std::max(1, w);
     h = std::max(1, h);
+    TextHalo noHalo(0);  // (0.89.95: drawn once and kept - never with the halo of the screen that asked first)
     Canvas blk(w, h, target.scale()), wht(w, h, target.scale());
     blk.clear(0);
     wht.clear(rgb(255, 255, 255));
@@ -460,8 +461,114 @@ void tech(Canvas& c, int t, Rect r, int alpha) {
 // ------------------------------------------------------------------ strategy cards
 int strategyHeight(int w) { return std::max(1, w * 62 / 100); }
 
+// (0.89.0, owner 2026-11-26 22:59: "I like the now over the draft. We can keep its unique shape and color for the original, but for
+// the twilights fall strategy cards, let's have them be in the same shape but the drafts color scheme") the Twilight's Fall cards:
+// the same two panels, as the big cards look - the paper tinted with the card's colour, black bands with white words, neon streaks
+uint32_t strategyTfColour(int card) {
+    static const uint32_t k[8] = {rgb(232, 36, 40),  rgb(246, 126, 18), rgb(250, 206, 24), rgb(40, 188, 64),
+                                  rgb(36, 170, 148), rgb(34, 150, 230), rgb(128, 60, 200), rgb(232, 40, 168)};
+    return k[card & 7];
+}
+namespace {
+void strategyTf(Canvas& c, int card, int x, int y, int w, int alpha) {
+    const int h = strategyHeight(w);
+    const uint32_t col = strategyTfColour(card), black = rgb(18, 17, 22);
+    const float t = std::max(0.9f, w / 170.f);
+    const std::string key = "tfstratS" + std::to_string(card) + "_" + std::to_string(w);
+    const float rcx = w * .30f, rcy = h * .37f, rr = w * .135f;
+    auto paper = [&](Canvas& k, bool rightToo) {  // the tinted paper in both panels, deeper toward the foot
+        const float H = float(h), W = float(w);
+        for (int yy = int(H * .02f) + 1; yy < int(H * .98f); ++yy) {
+            const float fy = float(yy);
+            const uint32_t pc = mix(rgb(255, 255, 255), col, 85 + 90 * yy / std::max(1, h));
+            // the panels' edges at this row (the left one slants in toward the foot; the right one has its corner cut, then slants)
+            const float lx0 = W * .01f + W * .19f * (fy - H * .02f) / (H * .96f);
+            const float rx1 = fy < H * .12f ? std::min(W * .99f, W * .93f + W * .06f * (fy - H * .02f) / (H * .10f))
+                                            : W * .99f - W * .17f * (fy - H * .12f) / (H * .86f);
+            k.fillRect(int(lx0) + 2, yy, int(W * (rightToo ? .49f : .52f) - lx0) - 2, 1, pc);
+            if (rightToo) k.fillRect(int(W * .51f) + 1, yy, int(rx1 - W * .51f) - 2, 1, pc);
+        }
+    };
+    if (w < 70) {  // a mini card: the shape, the colour and a big number
+        const Image* mini = bake(c, key, w, h, [&](Canvas& k) {
+            std::vector<float> left = {w * .01f, h * .02f, w * .52f, h * .02f, w * .52f, h * .98f, w * .20f, h * .98f};
+            std::vector<float> right = {w * .56f, h * .02f, w * .93f, h * .02f, w * .99f, h * .14f, w * .84f, h * .98f, w * .56f, h * .98f};
+            fillPoly(k, left, black, 255);
+            paper(k, false);
+            fillPoly(k, right, black, 255);
+            glow(k, w * .60f, h * .30f, w * .88f, h * .30f, col, 0.7f, 230);
+            glow(k, w * .60f, h * .56f, w * .88f, h * .56f, col, 0.6f, 200);
+            glowPath(k, left, shade(col, 0.6f), 0.7f, 255, true);
+            glowPath(k, right, col, 0.7f, 255, true);
+        });
+        c.blit(*mini, x, y, alpha);
+        const FontData& f = h >= 26 ? FONT_MDB : FONT_SMB;
+        const int tx = x + int(w * .06f), ty = y + h / 2 - f.lineHeight / 2;
+        for (int d = 0; d < 4; ++d)  // a dark edge so the white number reads on the paper
+            drawTextAligned(c, f, tx + (d == 0 ? -1 : d == 1 ? 1 : 0), ty + (d == 2 ? -1 : d == 3 ? 1 : 0), int(w * .44f), Align::Center,
+                            std::to_string(card + 1), black, alpha);
+        drawTextAligned(c, f, tx, ty, int(w * .44f), Align::Center, std::to_string(card + 1), rgb(255, 255, 255), alpha);
+        return;
+    }
+    const Image* face = bake(c, key, w, h, [&](Canvas& k) {
+        std::vector<float> left = {w * .01f, h * .02f, w * .49f, h * .02f, w * .49f, h * .98f, w * .20f, h * .98f};
+        std::vector<float> right = {w * .51f, h * .02f, w * .93f, h * .02f, w * .99f, h * .12f, w * .82f, h * .98f, w * .51f, h * .98f};
+        fillPoly(k, left, black, 255);
+        fillPoly(k, right, black, 255);
+        paper(k, true);
+        // a white haze, as on the big cards
+        for (int i = 5; i >= 1; --i) k.fillCircle(w * .74f, h * .40f, w * .035f * float(i), rgb(255, 255, 255), 36);
+        // the left panel: the black band with the name at its foot, the number in a black disc
+        const float by0 = h * .62f, by1 = h * .84f;
+        fillPoly(k, {w * .01f + (w * .19f) * by0 / h + 1.f, by0, w * .49f, by0, w * .49f, by1, w * .01f + (w * .19f) * by1 / h + 1.f, by1}, black, 255);
+        stars(k, Rect{int(w * .1f), int(by0), int(w * .38f), int(by1 - by0)}, w / 12, hashKey(key));
+        glow(k, w * .06f, by0 - h * .04f, w * .46f, by0 - h * .04f, col, t * 0.9f, 240);  // the neon streaks over the band
+        k.line(w * .12f, by0 - h * .075f, w * .40f, by0 - h * .075f, lighter(col, 0.5f), 1.f, 200);
+        k.fillCircle(rcx, rcy, rr * 1.12f, black);
+        glowRing(k, rcx, rcy, rr, col, t * 1.2f);
+        k.ring(rcx, rcy, rr * 1.35f, 1.f, shade(col, 0.6f), 160);
+        // the right panel: the PRIMARY band at the top, the SECONDARY band under the dividing streak
+        fillPoly(k, {w * .51f, h * .02f, w * .93f, h * .02f, w * .955f, h * .065f, w * .955f, h * .2f, w * .51f, h * .2f}, black, 255);
+        stars(k, Rect{int(w * .53f), int(h * .03f), int(w * .38f), int(h * .16f)}, w / 14, hashKey(key) ^ 5u);
+        glow(k, w * .53f, h * .23f, w * .90f, h * .23f, col, t * 0.8f, 230);
+        fillPoly(k, {w * .51f, h * .56f, w * .88f, h * .56f, w * .865f, h * .70f, w * .51f, h * .70f}, black, 255);
+        glow(k, w * .53f, h * .53f, w * .87f, h * .53f, col, t * 0.8f, 230);
+        glowPath(k, left, shade(col, 0.55f), t * 0.6f, 255, true);
+        glowPath(k, right, shade(col, 0.55f), t * 0.6f, 255, true);
+    });
+    c.blit(*face, x, y, alpha);
+    const FontData& numF = numberFont(int(rr * 1.4f));
+    drawTextAligned(c, numF, x + int(rcx) - 40, y + int(rcy) - numF.lineHeight / 2, 80, Align::Center, std::to_string(card + 1),
+                    rgb(255, 255, 255), alpha);
+    const FontData& nameF = w >= 260 ? FONT_MDB : w >= 150 ? FONT_SMB : FONT_XS;
+    std::string name = strategyName(card);
+    for (char& ch : name) ch = char(std::toupper(static_cast<unsigned char>(ch)));
+    drawTextAligned(c, nameF, x + int(w * .08f), y + int(h * .73f) - nameF.lineHeight / 2, int(w * .40f), Align::Center,
+                    fitText(nameF, name, int(w * .40f)), rgb(255, 255, 255), alpha);
+    if (w >= 150) {
+        drawText(c, FONT_XS, x + int(w * .56f), y + int(h * .11f) - FONT_XS.lineHeight / 2, "PRIMARY", rgb(255, 255, 255), alpha);
+        drawText(c, FONT_XS, x + int(w * .56f), y + int(h * .63f) - FONT_XS.lineHeight / 2, "SECONDARY", rgb(255, 255, 255), alpha);
+    }
+    if (w < 380) return;
+    Rect prim{x + w * 56 / 100, y + h * 26 / 100, w * 36 / 100, h * 26 / 100};
+    Rect sec{x + w * 56 / 100, y + h * 73 / 100, w * 28 / 100, h * 24 / 100};
+    for (const auto& pr : {std::make_pair(prim, strategyPrimary(card)), std::make_pair(sec, strategySecondary(card))}) {
+        int yy = pr.first.y;
+        for (const std::string& l : wrapText(FONT_XS, pr.second, pr.first.w)) {
+            if (yy + FONT_XS.lineHeight > pr.first.y + pr.first.h) break;
+            drawText(c, FONT_XS, pr.first.x, yy, l, rgb(28, 26, 30), alpha);
+            yy += FONT_XS.lineHeight;
+        }
+    }
+}
+}  // namespace
+
 void strategy(Canvas& c, int card, int x, int y, int w, int alpha) {
     if (card < 0 || card >= kStrategyCards || w < 20) return;
+    if (twilightStrategy()) {
+        strategyTf(c, card, x, y, w, alpha);
+        return;
+    }
     const int h = strategyHeight(w);
     const uint32_t col = strategyColour(card);
     const float t = std::max(0.9f, w / 170.f);

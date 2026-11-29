@@ -16,6 +16,15 @@ import sys
 ROOT = sys.argv[1] if len(sys.argv) > 1 else os.path.expanduser(
     "~/ext/async/src/main/resources")
 OUT = "src/engine/gen/gamedata.inc"
+# (0.89.0) Twilight's Fall's cards come from a newer AsyncTI4 checkout than the rest: TF_ROOT (argv[2], default the main checkout).
+# Run as  python3 tools/gen_data.py ~/ext/async-pin/src/main/resources ~/ext/async/src/main/resources  - the pinned commit
+# 60d8137 keeps every older table exactly as shipped; Twilight's Fall is only ever appended.
+TF_ROOT = sys.argv[2] if len(sys.argv) > 2 else os.path.expanduser("~/ext/async/src/main/resources")
+
+
+def load_tf(rel):
+    with open(os.path.join(TF_ROOT, rel)) as f:
+        return json.load(f)
 SOURCES = ("base", "pok")
 
 
@@ -25,7 +34,7 @@ def load(rel):
 
 
 def cstr(s):
-    return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"' if s is not None else "nullptr"
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n") + '"' if s is not None else "nullptr"
 
 
 TRAIT = {"CULTURAL": "Trait::Cultural", "HAZARDOUS": "Trait::Hazardous",
@@ -208,7 +217,8 @@ for sid in BR_IDS:
     name = (d.get("name") or "/".join(planets[i]["name"] for i in pidx)).split(" - ")[0]
     systems.append(dict(id=sid, name=name, back="Back::Home", wh=wh, an="0", planets=pidx, src="blue_reverie", lanes=[0] * 6))
 SRC_ENUM = {"base": "Source::Base", "pok": "Source::PoK", "uncharted_space": "Source::Uncharted",
-            "thunders_edge": "Source::ThundersEdge", "ds": "Source::Discordant", "blue_reverie": "Source::BlueReverie"}
+            "thunders_edge": "Source::ThundersEdge", "ds": "Source::Discordant", "blue_reverie": "Source::BlueReverie",
+            "twilights_fall": "Source::TwilightsFall"}
 system_index = {s["id"]: i for i, s in enumerate(systems)}
 
 emit("// clang-format off")
@@ -335,6 +345,15 @@ for f in load("data/factions/blue_reverie.json"):  # Blue Reverie (0.83.0): afte
             f = dict(f, factionName="Pharad'n Order")
         factions.append(f)
         BR_FACTIONS.append(f["alias"])
+# Twilight's Fall (0.89.0): the eight Mahact kings, after everything else - no home system (a drafted faction's), no starting
+# fleet (another drafted faction's), no abilities / leaders / notes (spliced); their flagship, mech and the TF war sun
+TF_KINGS = ("redtf", "orangetf", "yellowtf", "greentf", "bluetf", "purpletf", "pinktf", "blacktf")
+tf_kings = {f["alias"]: f for f in load_tf("data/factions/twilights_fall.json")}
+for k in TF_KINGS:
+    f = tf_kings[k]
+    factions.append(dict(alias=k, factionName=f["factionName"], homeSystem=None, commodities=f["commodities"], fleet=[],
+                         startingTech=[], factionTech=[], abilities=[], leaders=[], promissoryNotes=[],
+                         units=[f"{k}_flagship", f"{k}_mech", "tf_warsun"], source="twilights_fall"))
 faction_index = {f["alias"]: i for i, f in enumerate(factions)}
 for alias in ("keleresm", "keleresx", "keleresa"):
     faction_index[alias] = faction_index["keleres"]
@@ -380,9 +399,10 @@ for u in load("data/units/ds.json"):
 # out of the faction unit lists (a player gets theirs when the module is on - Rules::giveMonument). Names as printed on the
 # v3.1 cards (docs/owner/monuments/wording_check_2026-11-22.txt); the abilities' texts live in tools/gen_monuments.py.
 MONUMENT_NAME_FIX = {"Spire Of Ixth": "Spire of Ixth", "Scepter Of Ul": "Scepter of Ul", "Vault Of New Phrad": "Vault of New Phrad",
-                     "Valefar Assimilator M": "Valefar Assimilator \"M\"", "Veils Of Lost Creuss": "Veils of Lost Creuss"}
+                     "Valefar Assimilator M": "Valefar Assimilator \"M\"", "Veils Of Lost Creuss": "Veils of Lost Creuss",
+                     "The Crown Of Thorns": "The Crown of Thorns"}  # (0.89.88: as on the card)
 for u in load("data/units/monuments.json"):
-    if u.get("faction") in faction_index and u.get("faction") not in BR_FACTIONS:  # (Blue Reverie's: below, last)
+    if u.get("faction") in faction_index and u.get("faction") not in BR_FACTIONS and u.get("faction") not in TF_KINGS:  # (Blue Reverie's: below, last; the kings': after Twilight's Fall)
         # (a monument placed in a space area - The Panopticon: "isPlanetOnly": false - stands there like a floating factory)
         units.append(dict(u, name=MONUMENT_NAME_FIX.get(u["name"], u["name"]), cost=0, faction=u["faction"],
                           isSpaceOnly=u.get("isPlanetOnly") is False))
@@ -392,6 +412,26 @@ for u in load("data/units/blue_reverie.json"):
         units.append(u)
 for u in load("data/units/monuments.json"):
     if u.get("faction") in BR_FACTIONS:
+        units.append(dict(u, name=MONUMENT_NAME_FIX.get(u["name"], u["name"]), cost=0, faction=u["faction"],
+                          isSpaceOnly=u.get("isPlanetOnly") is False))
+# Twilight's Fall (0.89.0): appended last so no index moves. The kings' flagships / mechs carry their king; the TF war sun and the
+# unit upgrade cards carry faction -3 (a Twilight's Fall card - never a faction's own unit, never the generic one): the cards'
+# origins are in kTfUpgrades.
+tf_units_all = {u["id"]: u for u in load_tf("data/units/twilights_fall.json")}
+# (0.89.2) an obvious misspelling in the source: the card is "The Dragon, Freed" (its id is tf-dragonfreed; New Dawn spells it so too)
+TF_NAME_FIX = {"The Dragon, Fred": "The Dragon, Freed"}
+for _u in tf_units_all.values():
+    _u["name"] = TF_NAME_FIX.get(_u.get("name"), _u.get("name"))
+tf_decks = {d["alias"]: d for d in load_tf("data/decks/twilights_fall.json")}
+TF_UPGRADES = tf_decks["tf_units"]["cardIDs"]
+for k in TF_KINGS:
+    for part in ("flagship", "mech"):
+        units.append(dict(tf_units_all[f"{k}_{part}"], _tf="king"))
+units.append(dict(tf_units_all["tf_warsun"], _tf="card", faction="tf"))
+for uid in TF_UPGRADES:
+    units.append(dict(tf_units_all[uid], _tf="card"))
+for u in load("data/units/monuments.json"):  # Monuments+ has a monument for each king too
+    if u.get("faction") in TF_KINGS:
         units.append(dict(u, name=MONUMENT_NAME_FIX.get(u["name"], u["name"]), cost=0, faction=u["faction"],
                           isSpaceOnly=u.get("isPlanetOnly") is False))
 unit_index = {u["id"]: i for i, u in enumerate(units)}
@@ -410,6 +450,8 @@ emit(f"UnitDef kUnits[{len(units)}] = {{")
 for u in units:
     p, plus = prod(u)
     fac = faction_index.get(u.get("faction"), -1) if u.get("faction") else -1
+    if u.get("_tf") == "card":
+        fac = -3
     tech = tech_index.get(u.get("requiredTechId"), -1) if u.get("requiredTechId") else -1
     upf = unit_index.get(u.get("upgradesFromUnitId"), -1) if u.get("upgradesFromUnitId") else -1
     cost2 = int(round(float(u.get("cost", 0)) * 2))
@@ -578,6 +620,7 @@ emit("};")
 # names here; what they do is written in our own words in faction_text.cpp.
 emit("LeaderDef kLeaders[] = {")
 nleaders = 0
+leader_order = []
 for fi, f in enumerate(factions):
     ls = []
     for x in f.get("leaders", []):
@@ -588,7 +631,14 @@ for fi, f in enumerate(factions):
     ls.sort(key=lambda t: t[2])
     for key, name, t in ls:
         emit(f"  {{{cstr(key)}, {cstr(name)}, {fi}, {t}}},")
+        leader_order.append(key)
         nleaders += 1
+# Twilight's Fall (0.89.0): its 14 own genomes / paradigms, appended last with faction -3 (no faction's leader - kTfGenomes /
+# kTfParadigms say whose origin)
+tf_only_leaders = load_tf("data/leaders/tf_leaders.json")
+for l in tf_only_leaders:
+    emit(f"  {{{cstr(l['id'])}, {cstr(l['name'])}, -3, {LTYPE.get(l['type'], 0)}}},")
+    leader_order.append(l["id"])
 emit("};")
 
 # ---------------------------------------------------------------- objectives
@@ -661,6 +711,26 @@ for a in load("data/action_cards/monuments.json"):
     ac_order.append(a["name"])
     ac_count[a["name"]] = 1
     ac_first[a["name"]] = a
+# Twilight's Fall (0.89.0): its own 50-card deck (40 names), last - names prefixed in the index so "Command" etc. never clash
+tf_ac = {a["alias"]: a for a in load_tf("data/action_cards/twilights_fall.json")}
+for cid in tf_decks["tf_action_deck"]["cardIDs"]:
+    a = dict(tf_ac[cid], source="twilights_fall")
+    nk = "TF:" + a["name"]
+    if nk not in ac_count:
+        ac_order.append(nk)
+        ac_count[nk] = 0
+        ac_first[nk] = a
+    ac_count[nk] += 1
+# (0.89.88) Monuments+'s 2 Twilight's Fall action cards (the owner's v3.1 card files, "TF Dematerialize" / "TF Materialize" - not in
+# AsyncTI4): 1 of each, last so no index moves; only in a Twilight's Fall deck with Monuments+ (rules_tf.cpp)
+TF_MON_AC = [("tfm-dematerialize", "Dematerialize", "Action", "Destroy another player's monument."),
+             ("tfm-materialize", "Materialize", "Action", "Place your monument on the game board, following its printed placement "
+              "requirements. You cannot place your monument on a planet you do not control.")]
+for k, n, w, t in TF_MON_AC:
+    nk = "TF:" + n
+    ac_order.append(nk)
+    ac_count[nk] = 1
+    ac_first[nk] = {"alias": k, "name": n, "source": "twilights_fall"}
 emit("// Action cards: key, name, copies in the deck, source")
 emit(f"const ActionCardDef kActionCards[{len(ac_order)}] = {{")
 for n in ac_order:
@@ -669,8 +739,8 @@ for n in ac_order:
     if ac_count[n] > 1 and key.endswith("1"):
         key = key[:-1]
     src = {"base": "Source::Base", "uncharted_space": "Source::Uncharted", "thunders_edge": "Source::ThundersEdge",
-           "monuments": "Source::Monuments"}.get(a["source"], "Source::PoK")
-    emit(f"  {{{cstr(key)}, {cstr(n)}, {ac_count[n]}, {src}}},")
+           "monuments": "Source::Monuments", "twilights_fall": "Source::TwilightsFall"}.get(a["source"], "Source::PoK")
+    emit(f"  {{{cstr(key)}, {cstr(a['name'] if n.startswith('TF:') else n)}, {ac_count[n]}, {src}}},")
 emit("};")
 
 ag_all = {}
@@ -846,6 +916,111 @@ emit(f"const LayoutDef kLayouts[{len(starts)}] = {{")
 for pc, s, n in starts:
     emit(f"  {{{pc}, {s}, {n}}},")
 emit("};")
+
+# ---------------------------------------------------------------- Twilight's Fall (0.89.0)
+# The cards' own words (owner 2026-11-21: exact card text for new content). Origins and kings are kFactions indices; genomes and
+# paradigms point into kLeaders; unit upgrades into kUnits.
+emit("// Twilight's Fall (0.89.0)")
+prio = {}
+for fn in ("data/factions/base.json", "data/factions/pok.json", "data/factions/te_factions.json"):
+    for f in load_tf(fn):
+        if f.get("priorityNumber"):
+            prio[f["alias"]] = f["priorityNumber"]
+emit(f"const int8_t kFactionPriority[{len(factions)}] = {{{', '.join(str(prio.get(f['alias'], 0)) for f in factions)}}};")
+KING_HEAD = {"redtf": "ruby", "orangetf": "aur", "yellowtf": "avarice", "greentf": "lakoe", "bluetf": "saint", "purpletf": "viroset",
+             "pinktf": "janovet", "blacktf": "lurch"}
+emit(f"const TfKingDef kTfKings[{len(TF_KINGS)}] = {{")
+for k in TF_KINGS:
+    f = tf_kings[k]
+    emit(f"  {{{faction_index[k]}, {cstr(k)}, {cstr(KING_HEAD[k])}, {cstr(f['shortName'])}, {cstr(f['preferredColours'][0])}}},")
+emit("};")
+
+
+def origin(fk):
+    return faction_index.get(fk, -1) if fk else -1
+
+
+TF_COLOR = {"PROPULSION": "TechColor::Blue", "BIOTIC": "TechColor::Green", "WARFARE": "TechColor::Red",
+            "CYBERNETIC": "TechColor::Yellow", "GENERICTF": "TechColor::None"}
+tf_tech = {t["alias"]: t for t in load_tf("data/technologies/twilights_fall.json")}
+TF_ABILITIES = tf_decks["techs_tf"]["cardIDs"]
+emit(f"const TfAbilityDef kTfAbilities[{len(TF_ABILITIES)}] = {{")
+for aid in TF_ABILITIES:
+    t = tf_tech[aid]
+    emit(f"  {{{cstr(aid)}, {cstr(t['name'])}, {TF_COLOR[t['types'][0]]}, {origin(t.get('faction'))}, {cstr(t['text'])}}},")
+emit("};")
+emit(f"const char* const kTfFactionTechText[2] = {{{cstr(tf_tech['wavelength']['text'])}, {cstr(tf_tech['antimatter']['text'])}}};")
+emit(f"const TfUpgradeDef kTfUpgrades[{len(TF_UPGRADES)}] = {{")
+for uid in TF_UPGRADES:
+    u = tf_units_all[uid]
+    emit(f"  {{{cstr(uid)}, {cstr(u['name'].replace(' (TF)', ''))}, UnitType::{UNIT_TYPE[u['baseType']]}, {unit_index[uid]}, "
+         f"{origin(u.get('faction'))}, {cstr(u.get('ability') or '')}}},")
+emit("};")
+all_leaders = {}
+for fn in ("data/leaders/pok.json", "data/leaders/te_leaders.json", "data/leaders/keleres.json", "data/leaders/tf_leaders.json"):
+    try:
+        for l in load_tf(fn):
+            all_leaders.setdefault(l["id"], l)
+    except FileNotFoundError:
+        pass
+leader_pos = {k: i for i, k in enumerate(leader_order)}
+
+
+def leader_card(lid):
+    l = all_leaders[lid]
+    key = lid if lid in leader_pos else lid.replace("-te", "")
+    name = l.get("tfName") or l["name"]
+    title = l.get("tfTitle") or ("" if l.get("tfName") else l.get("title", ""))
+    text = l.get("tfAbilityText") or l.get("abilityText", "")
+    return (f"  {{{cstr(lid)}, {leader_pos.get(key, -1)}, {cstr(name)}, {cstr(title)}, {origin(l.get('faction'))}, "
+            f"{cstr(l.get('abilityWindow', ''))}, {cstr(text)}}},")
+
+
+for tbl, deck in (("kTfGenomes", "tf_genome"), ("kTfParadigms", "tf_paradigm")):
+    ids = tf_decks[deck]["cardIDs"]
+    emit(f"const TfLeaderCard {tbl}[{len(ids)}] = {{")
+    for lid in ids:
+        emit(leader_card(lid))
+    emit("};")
+tf_edicts = {a["alias"]: a for a in load_tf("data/agendas/twilights_fall.json")}
+EIDS = tf_decks["agendas_twilights_fall"]["cardIDs"]
+emit(f"const TfEdictDef kTfEdicts[{len(EIDS)}] = {{")
+for eid in EIDS:
+    e = tf_edicts[eid]
+    emit(f"  {{{cstr(eid)}, {cstr(e['name'])}, {'true' if e['type'] == 'Law' else 'false'}, {cstr(e['text1'].strip())}}},")
+emit("};")
+tf_texts = []
+seen = set()
+for cid in tf_decks["tf_action_deck"]["cardIDs"]:
+    a = tf_ac[cid]
+    key = cid[:-1] if cid[-1] in "12" and cid[:-1] + ("2" if cid[-1] == "1" else "1") in tf_ac else cid
+    if key in seen:
+        continue
+    seen.add(key)
+    tf_texts.append((key, a.get("window", ""), a.get("text", "").strip()))
+tf_texts += [(k, w, t) for k, n, w, t in TF_MON_AC]  # (0.89.88) Monuments+
+emit(f"const TfActionText kTfActionTexts[{len(tf_texts)}] = {{")
+for key, w, t in tf_texts:
+    emit(f"  {{{cstr(key)}, {cstr(w)}, {cstr(t)}}},")
+emit("};")
+# the strategy cards as printed (the owner's pictures, 2026-11-26 17:26) - Calamitas' secondary is the printed wording
+tf_sc = load_tf("data/strategy_cards/twilights_fall.json")
+CALAMITAS2 = ("Spend 1 token from your strategy pool and 4 resources to either participate in the unit upgrade splice or use the "
+              "Production abilities of the units in your home system.")
+emit(f"const TfStrategyDef kTfStrategy[{len(tf_sc)}] = {{")
+for sc in tf_sc:
+    pr = sc["primaryTexts"] + [""] * (3 - len(sc["primaryTexts"]))
+    sec = CALAMITAS2 if sc["name"] == "Calamitas" else sc["secondaryTexts"][0]
+    emit(f"  {{{cstr(sc['name'])}, {{{', '.join(cstr(x) for x in pr)}}}, {cstr(sec)}}},")
+emit("};")
+echoes = [x for x in load_tf("data/abilities/other.json") if x["id"] in ("echo_of_sacrifice", "echo_of_divergence")]
+emit(f"const TfEchoDef kTfEchoes[{len(echoes)}] = {{")
+for x in echoes:
+    emit(f"  {{{cstr(x['id'])}, {cstr(x['name'])}, {origin(x['faction'])}, {cstr(x['permanentEffect'])}}},")
+emit("};")
+emit(f"const int kTfAbilityCount = {len(TF_ABILITIES)}, kTfUpgradeCount = {len(TF_UPGRADES)}, kTfGenomeCount = "
+     f"{len(tf_decks['tf_genome']['cardIDs'])}, kTfParadigmCount = {len(tf_decks['tf_paradigm']['cardIDs'])}, kTfEdictCount = "
+     f"{len(EIDS)}, kTfActionTextCount = {len(tf_texts)}, kTfEchoCount = {len(echoes)};")
 
 os.makedirs(os.path.dirname(OUT), exist_ok=True)
 # the planet name the game has always shipped with (was a sed after each run)

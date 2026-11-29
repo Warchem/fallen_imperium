@@ -19,6 +19,8 @@ void setUnlockAll(bool on);
 bool finished(const std::string& league);
 std::vector<std::string> finishedLeagues();  // in the order they were finished
 void markFinished(const std::string& league);
+// (0.88.6) every Blue Reverie faction unlocked (each by its league) - opens the hidden league (LeagueDef::gate "br")
+bool allBrUnlocked();
 bool leagueOpen(const std::string& league);  // open from the start, or the league before it finished (or the switch)
 // the emblems earned (key, the league's colour), in the order they were earned
 std::vector<std::pair<std::string, uint32_t>> earnedEmblems();

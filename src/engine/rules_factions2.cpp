@@ -125,17 +125,15 @@ void Rules::gainTG(int p, int n) {
     // (fixes 26, the Nomad review - owner 2026-11-13: Ssruu has the text of every other agent - the Yssaril may use it as Artuno)
     // (fixes 28 - owner 2026-11-14: "When you gain trade goods from the supply") nor commodities that become trade goods -
     // received from another player (LRR 21.5: the token is flipped) or converted (gainTGNotSupply)
-    if (!artunoPay_ && !(tgFromPlayer_ && G.fixes >= 2) && !convertTG_ && !pl.eliminated && (fac(p, "nomad") || (G.fixes >= 26 && fac(p, "yssaril"))) &&
-        canUseNomadAgent(p, 2)) {
+    if (!artunoPay_ && !(tgFromPlayer_ && G.fixes >= 2) && !convertTG_ && !pl.eliminated && (tfOn() || fac(p, "nomad") || (G.fixes >= 26 && fac(p, "yssaril"))) &&
+        canUseNomadAgent(p, 2)) {  // (0.89.0: Twilight's Fall's Investment Genome)
         curValue_ = n;
         bool use = fyes(p, Ab::NomadArtuno, "Exhaust Artuno the Betrayer to put " + std::to_string(n) + " trade good" + (n > 1 ? "s" : "") +
                                                 " on it too?",
                         leaderText(findLeader("nomadagentartuno")));
         curValue_ = 0;
-        if (use) {
+        if (use && spendNomadAgent(p, 2))  // (0.89.1: Shatter - exhausted without effect)
             pl.agentTG = int8_t(std::min(99, pl.agentTG + n));
-            spendNomadAgent(p, 2);
-        }
     }
     if (dealInProgress_) return;  // checked once the deal is done
     pillageCheck(p);
@@ -146,7 +144,7 @@ void Rules::pillageCheck(int p) {
     if (pl.tradeGoods < 3 || pl.eliminated) return;
     // Pillage (Mentak): after a neighbour gains trade goods (or resolves a transaction) and then has 3 or more
     for (int m = 0; m < G.numPlayers; ++m) {
-        if (m == p || !fac(m, "mentak") || G.players[m].eliminated || !areNeighbours(G, m, p)) continue;
+        if (m == p || !tfab(m, "mentak", tfa::Pillage) || G.players[m].eliminated || !areNeighbours(G, m, p)) continue;
         bool promised = false;  // Promise of Protection in p's play area
         for (int16_t note : pl.notesInPlay)
             if (noteOwner(note) == m && noteType(note) == kNoteFaction) promised = true;
@@ -166,9 +164,10 @@ void Rules::pillageCheck(int p) {
         // Suffi An (Mentak agent): after the Mentak player's Pillage
         if (canUseAgent(m, "mentak") && fyes(m, Ab::MentakAgent, "Exhaust Suffi An: you and " + pn(p) + " each draw 1 action card?",
                                              leaderText(findLeader("mentakagent")))) {
-            spendAgent(m, "mentak");
-            drawActionCards(m, 1, "Suffi An");
-            drawActionCards(p, 1, "Suffi An");
+            if (spendAgent(m, "mentak")) {  // (Shatter)
+                drawActionCards(m, 1, "Suffi An");
+                drawActionCards(p, 1, "Suffi An");
+            }
         }
         // (fixes 27, the Mentak review - owner 2026-11-13) Ssruu has the text of every other player's agent: after the Pillage
         // is used against another player, the Yssaril may use it as Suffi An - they and that player each draw 1 action card
@@ -178,7 +177,7 @@ void Rules::pillageCheck(int p) {
                 if (!fyes(q, Ab::MentakAgent, "Exhaust Ssruu as Suffi An: you and " + pn(p) + " each draw 1 action card?",
                           leaderText(findLeader("mentakagent"))))
                     continue;
-                spendAgent(q, "mentak");
+                if (!spendAgent(q, "mentak")) continue;  // (Shatter)
                 drawActionCards(q, 1, "Suffi An");
                 drawActionCards(p, 1, "Suffi An");
             }
@@ -188,22 +187,25 @@ void Rules::pillageCheck(int p) {
 
 bool Rules::canUseAgent(int who, const char* factionKey) const {
     if (who < 0 || who >= G.numPlayers || G.players[who].eliminated) return false;
+    if (tfOn()) return tfGenomeReady(who, factionKey);  // (0.89.0) Twilight's Fall: the genome with that agent's ability
     if (fac(who, factionKey)) return agentReady(G, who);
     // Ssruu (Yssaril agent): has the text of every other player's agent, even an exhausted one
     return fac(who, "yssaril") && agentReady(G, who) && playerOfFaction(G, factionKey) >= 0;
 }
 
-void Rules::spendAgent(int who, const char* factionKey) {
+bool Rules::spendAgent(int who, const char* factionKey) {
+    if (tfOn()) return tfExhaustGenome(who, factionKey);  // (0.89.0) the genome; (0.89.1) false = cancelled by Shatter
     exhaustAgent(who);
     if (!fac(who, factionKey)) say(who, pn(who) + " uses Ssruu as " + pn(playerOfFaction(G, factionKey)) + "'s agent.");
+    return true;
 }
 
 // ------------------------------------------------------------------ status phase
 void Rules::mitosis() {
     for (int p : initiativeOrder(G)) {
-        if (!fac(p, "arborec")) continue;
+        if (!tfab(p, "arborec", tfa::Mitosis)) continue;  // (0.89.0: Twilight's Fall's Mitosis card)
         const bool inf = unitsAvailable(G, p, UnitType::Infantry) > 0;
-        const bool mech = unitsForPlacement(G, p, UnitType::Mech) > 0 && mechAbilities(G);  // (Letani Behemoth: Deploy)
+        const bool mech = !tfOn() && unitsForPlacement(G, p, UnitType::Mech) > 0 && mechAbilities(G);  // (Letani Behemoth: Deploy)
         std::vector<Option> opts;
         for (int x : controlledPlanets(G, p)) {
             if (isDMZ(G, x) || G.planets[x].destroyed) continue;
@@ -232,6 +234,10 @@ void Rules::mitosis() {
 void Rules::bioplasmosis() {
     for (int p : initiativeOrder(G)) {
         if (!owns(p, "bio")) continue;
+        // (0.89.0) Twilight's Fall's Bioplasmosis: "ground forces" - the mechs move too, after the infantry
+        for (UnitType ut : {UnitType::Infantry, UnitType::Mech}) {
+        if (ut == UnitType::Mech && !tfOn()) break;
+        const char* uname = ut == UnitType::Mech ? "mech" : "infantry";
         std::vector<int> stuck;  // planets whose infantry have nowhere to go
         // (0.44.6, fixes 10: infantry that arrived by Bioplasmosis stay - each moves once, to the same or a next system)
         std::map<int, int> arrived;
@@ -240,14 +246,14 @@ void Rules::bioplasmosis() {
         for (int guard = 0; guard < (v10 ? 40 : 12); ++guard) {
             std::vector<Option> from;
             for (int x : controlledPlanets(G, p)) {
-                int n = G.planets[x].units[p].count(UnitType::Infantry) - (v10 ? arrived[x] : 0);
+                int n = G.planets[x].units[p].count(ut) - (v10 ? arrived[x] : 0);
                 if (n <= 0 || std::find(stuck.begin(), stuck.end(), x) != stuck.end()) continue;
-                from.push_back({x, planetName(x), std::to_string(n) + " infantry"});
+                from.push_back({x, planetName(x), std::to_string(n) + " " + uname});
             }
             if (from.empty()) break;
             from.push_back({-1, moves ? "Done" : "Don't move any", ""});
-            int x = fpick(p, Ab::Bioplasmosis, "Bioplasmosis: move infantry from which planet?", from, techSummary(findTech("bio")), false,
-                          true);
+            int x = fpick(p, Ab::Bioplasmosis, std::string("Bioplasmosis: move ") + uname + " from which planet?", from,
+                          tfOn() ? std::string(kTfAbilities[tfa::Bioplasmosis].text) : techSummary(findTech("bio")), false, true);
             if (x < 0) break;
             const int sys = G.planets[x].system;
             std::vector<Option> to;
@@ -269,18 +275,20 @@ void Rules::bioplasmosis() {
                 stuck.push_back(x);
                 continue;
             }
-            const int have = G.planets[x].units[p].count(UnitType::Infantry) - (v10 ? arrived[x] : 0);
+            const int have = G.planets[x].units[p].count(ut) - (v10 ? arrived[x] : 0);
             int k = 1;
             if (have > 1) {
                 std::vector<Option> ks;
-                for (int i = 1; i <= have; ++i) ks.push_back({i, std::to_string(i) + " infantry", ""});
+                for (int i = 1; i <= have; ++i) ks.push_back({i, std::to_string(i) + " " + uname, ""});
                 k = fpick(p, Ab::Bioplasmosis, "Bioplasmosis: how many?", ks);
             }
-            G.planets[x].units[p].remove(UnitType::Infantry, k, false);
-            G.planets[y].units[p].add(UnitType::Infantry, k);
+            G.planets[x].units[p].remove(ut, k, false);
+            G.planets[y].units[p].add(ut, k);
             arrived[y] += k;
             ++moves;
-            say(p, pn(p) + " moves " + std::to_string(k) + " infantry from " + planetName(x) + " to " + planetName(y) + " (Bioplasmosis).", sys);
+            say(p, pn(p) + " moves " + std::to_string(k) + " " + uname + " from " + planetName(x) + " to " + planetName(y) + " (Bioplasmosis).", sys);
+        }
+        arrived.clear();
         }
     }
 }
@@ -322,7 +330,7 @@ int Rules::extraStatusTokens(int p) {
 // ------------------------------------------------------------------ strategy phase
 void Rules::telepathic() {
     G.naaluToken = -1;
-    const int n = playerOfFaction(G, "naalu");
+    const int n = tfOn() ? tfOwnerOf(tfa::Telepathic) : playerOfFaction(G, "naalu");  // (0.89.0: Telepathic's card)
     if (n < 0) return;
     // Gift of Prescience: its holder takes the "0" token; Naalu can't use Telepathic this round
     for (int q : fromSpeaker(G)) {
@@ -424,7 +432,7 @@ void Rules::afterActivation2(int p, int sys) {
             if (yes) {
                 int where = opts.size() == 1 ? opts[0].id : fpick(p, Ab::L1Z1XAgent, "I48S: replace which infantry with a mech?", opts);
                 if (!pieceFor(p, UnitType::Mech, sys)) return;  // (fixes 33, LRR 23.4a: no mech in the box and none taken back)
-                spendAgent(Lz, "l1z1x");
+                if (!spendAgent(Lz, "l1z1x")) return;  // (Shatter)
                 agentUsedFor(Lz, p);
                 Force& f = where == -2 ? G.systems[sys].space[p] : G.planets[where].units[p];
                 f.remove(UnitType::Infantry, 1, false);
@@ -442,7 +450,7 @@ void Rules::afterActivation2(int p, int sys) {
             fyes(p, Ab::L1Z1XAgent, "Exhaust I48S to swap 1 infantry here for a mech?", leaderText(findLeader("l1z1xagent")))) {
             int where = opts.size() == 1 ? opts[0].id : fpick(p, Ab::L1Z1XAgent, "I48S: swap which infantry?", opts);
             if (!pieceFor(p, UnitType::Mech, sys)) return;  // (fixes 33, LRR 23.4a)
-            spendAgent(p, "l1z1x");
+            if (!spendAgent(p, "l1z1x")) return;  // (Shatter)
             Force& f = where == -2 ? G.systems[sys].space[p] : G.planets[where].units[p];
             f.remove(UnitType::Infantry, 1, false);
             f.add(UnitType::Mech, 1);
@@ -453,6 +461,7 @@ void Rules::afterActivation2(int p, int sys) {
 
 void Rules::afterMoveFactions(int p, int sys) {
     if (!hasShips(G, p, sys)) return;
+    if (tfOn()) tfAfterMove(p, sys);  // (0.89.0) Twilight's Fall: Stymie, Foresight, Overwatch, ... (rules_tf2.cpp)
     // Stymie (Arborec's note, original version): after the Arborec player moves ships into a system with your units
     // (Codex, 0.31.0 - Stymie Omega: after any other player does; it is the mover's command token that goes down)
     const int arb = playerOfFaction(G, "arborec");
@@ -502,7 +511,8 @@ void Rules::afterMoveFactions(int p, int sys) {
         }
     // Foresight (Naalu): their ships slip away from the player who moved in
     for (int q : clockwiseFrom(G, (p + 1) % G.numPlayers)) {
-        if (q == p || !fac(q, "naalu") || !hasShips(G, q, sys) || G.players[q].strategy <= 0) continue;
+        // (0.89.0) Twilight's Fall's Foresight: a command token from the reinforcements, no strategy token
+        if (q == p || !tfab(q, "naalu", tfa::Foresight) || !hasShips(G, q, sys) || (tfOn() ? reinforcementTokens(q) <= 0 : G.players[q].strategy <= 0)) continue;
         if (mawBlocks(G, q, sys)) continue;  // (0.82.3) The Maw (Nivyn monument): they can't move out of it
         std::vector<Option> opts;
         for (int16_t a : G.systems[sys].adj) {
@@ -518,10 +528,11 @@ void Rules::afterMoveFactions(int p, int sys) {
         }
         if (opts.empty()) continue;
         opts.push_back({-1, "Stay and fight", ""});
-        int to = fpick(q, Ab::Foresight, "Foresight: spend 1 strategy token to move your ships out of " + sysName(sys) + "?", opts,
-                       pn(p) + " just moved in.", true);
+        int to = fpick(q, Ab::Foresight, tfOn() ? "Foresight: place a command token and move your ships out of " + sysName(sys) + "?"
+                                                : "Foresight: spend 1 strategy token to move your ships out of " + sysName(sys) + "?",
+                       opts, pn(p) + " just moved in.", true);
         if (to < 0) continue;
-        spendStrategy(q, 1);
+        if (!tfOn()) spendStrategy(q, 1);
         if (!G.systems[to].hasToken(q)) G.systems[to].tokens |= uint16_t(1u << q);
         if (G.fixes >= 27) foresightPickup(q, sys, to);  // (the ground forces it takes along go with the ships below)
         Force& src = G.systems[sys].space[q];
@@ -579,7 +590,8 @@ void Rules::foresightPickup(int q, int from, int to) {
 // system: You may exhaust this card to return that token to that player's reinforcements." The Naalu decide: on their own
 // token they are asked; on another player's a person holding it is asked (zeuQuiet_), a bot only when it promised the agent
 void Rules::zeuTE(int who, int sys) {
-    if (!teNaalu(G) || zeuBusy_ || who < 0 || who >= G.numPlayers || sys < 0 || !G.systems[size_t(sys)].hasToken(who)) return;
+    // (0.89.0) Twilight's Fall's Limit Genome has Thunder's Edge Z'eu's words
+    if (!(teNaalu(G) || tfOn()) || zeuBusy_ || who < 0 || who >= G.numPlayers || sys < 0 || !G.systems[size_t(sys)].hasToken(who)) return;
     const std::string text = leaderText(findLeader("naaluagent"));
     int user = -1;
     for (int o : initiativeOrder(G)) {
@@ -606,7 +618,10 @@ void Rules::zeuTE(int who, int sys) {
     }
     if (user < 0) return;
     zeuBusy_ = true;
-    spendAgent(user, "naalu");
+    if (!spendAgent(user, "naalu")) {  // (Shatter)
+        zeuBusy_ = false;
+        return;
+    }
     if (user != who) agentDone(user, who);
     G.systems[size_t(sys)].tokens = uint16_t(G.systems[size_t(sys)].tokens & ~(1u << who));
     say(who, pn(who) + "'s command token in " + sysName(sys) + " goes back to their reinforcements (Z'eu).", sys);
@@ -633,7 +648,7 @@ void Rules::iconoclastTE(int gainer) {
 }
 
 bool Rules::assimilate(int planet, int p, int old) {
-    if (!fac(p, "l1z1x") || old < 0 || old == p) return false;
+    if (!tfab(p, "l1z1x", tfa::Assimilate) || old < 0 || old == p) return false;
     PlanetState& pl = G.planets[planet];
     // (0.82.0 Monuments+) Assimilate replaces PDS and space docks; a monument there is lost as usual (setControl)
     if (!pl.units[old].count(UnitType::PDS) && !pl.units[old].count(UnitType::SpaceDock)) return false;
@@ -651,10 +666,37 @@ bool Rules::assimilate(int planet, int p, int old) {
 
 bool Rules::fightersLand(int p, int sys) const {
     if (wyvernsLand(p, sys)) return true;  // (0.84.0) Wyvern I / II (Belkosea fighters)
+    // (0.89.1) Morphwing (Twilight's Fall fighter upgrade): "This unit can be committed during an invasion"
+    if (tfOn() && tfHasUp(G, p, tfu::Morphwing) && sys == G.activeSystem && p == G.activePlayer) return true;
     return flagshipAbility(G, p, "naalu") && flagshipIn(G, p, sys) && sys == G.activeSystem && p == G.activePlayer;
 }
 
 void Rules::returnLandedFighters(int p, int sys) {
+    // (0.89.1) Morphwing: "either return it to the space area or replace it with 1 infantry at the end of combat"
+    if (tfOn() && tfHasUp(G, p, tfu::Morphwing) && !wyvernsLand(p, sys))
+        for (int16_t x : G.systems[size_t(sys)].planets) {
+            Force& f = G.planets[x].units[p];
+            const int k = f.count(UnitType::Fighter);
+            if (!k) continue;
+            const int room = std::min(k, unitsForPlacement(G, p, UnitType::Infantry));
+            int swap = 0;
+            if (room > 0) {
+                std::vector<Option> o;
+                for (int i = room; i >= 0; --i)
+                    o.push_back({i, i ? "Replace " + std::to_string(i) + " with infantry" : std::string("Return them all to space"),
+                                 i < k ? std::to_string(k - i) + " back to the space area" : std::string("")});
+                swap = tfAsk(p, Ab::TfChoice, kTfAskMorphwing, "Morphwing: your " + std::to_string(k) + " fighter" + (k > 1 ? "s" : "") + " on " +
+                                                     planetName(x) + " - replace any with infantry?",
+                             o, "At the end of combat each Morphwing returns to the space area or is replaced with 1 infantry.");
+            }
+            if (swap > 0) {
+                removing_ = true;
+                f.remove(UnitType::Fighter, swap, false);
+                removing_ = false;
+                addUnits(p, UnitType::Infantry, swap, sys, x);
+                say(p, pn(p) + ": " + std::to_string(swap) + " Morphwing" + (swap > 1 ? "s" : "") + " on " + planetName(x) + " become infantry.", sys);
+            }
+        }
     int n = 0;
     for (int16_t x : G.systems[sys].planets) {
         Force& f = G.planets[x].units[p];
@@ -667,7 +709,10 @@ void Rules::returnLandedFighters(int p, int sys) {
         sp.dmg[int(UnitType::Fighter)] = uint8_t(sp.dmg[int(UnitType::Fighter)] + dk);
         n += k;
     }
-    if (n) say(p, pn(p) + ": " + std::to_string(n) + " fighter(s) return to space (" + (wyvernsLand(p, sys) ? "Wyvern" : "Matriarch") + ").", sys);
+    if (n)
+        say(p, pn(p) + ": " + std::to_string(n) + " fighter(s) return to space (" +
+                   (wyvernsLand(p, sys) ? "Wyvern" : tfOn() && tfHasUp(G, p, tfu::Morphwing) ? "Morphwing" : "Matriarch") + ").",
+            sys);
 }
 
 void Rules::dannelInvade(int p, const std::vector<int>& picks) {
@@ -722,7 +767,7 @@ void Rules::spaceCombatStart2(int att, int def, int sys) {
         Force& f = G.systems[sys].space[p];
         // Ambush (Mentak): up to 2 cruisers / destroyers roll before the combat
         // (fixes 27: The Alastor's ground forces are ships for these - shipsOrAlastor / alastorMask, the owner 2026-11-14)
-        if (fac(p, "mentak") && f.count(UnitType::Cruiser) + f.count(UnitType::Destroyer) > 0 && shipsOrAlastor(o, sys)) {
+        if (tfab(p, "mentak", tfa::Ambush) && f.count(UnitType::Cruiser) + f.count(UnitType::Destroyer) > 0 && shipsOrAlastor(o, sys)) {
             std::vector<Option> opts;
             for (UnitType t : {UnitType::Cruiser, UnitType::Destroyer})
                 for (int k = 0; k < std::min(2, f.count(t)); ++k)
@@ -759,7 +804,7 @@ void Rules::devotion(int att, int def, int sys) {
     for (int p : {att, def}) {
         if (p >= G.numPlayers) continue;  // (Thunder's Edge: neutral units have no abilities)
         const int o = p == att ? def : att;
-        if (!fac(p, "yin") || !shipsOrAlastor(o, sys)) continue;
+        if (!tfab(p, "yin", tfa::Devotion) || !shipsOrAlastor(o, sys)) continue;
         const Force& f = G.systems[sys].space[p];
         std::vector<Option> opts;
         for (UnitType t : {UnitType::Cruiser, UnitType::Destroyer})
@@ -842,7 +887,7 @@ void Rules::spaceCombatEnded(int att, int def, int sys, int winner) {
         if (t < 0 || !pay(p, unitCost(G, p, UnitType(t)), false, "Salvage Operations", false)) continue;
         addUnits(p, UnitType(t), 1, sys, -1);
         say(p, pn(p) + " produces a " + unitTypeName(UnitType(t)) + " (Salvage Operations).", sys);
-        if (G.modules & kModThundersEdge) phantomProducedOne(p, sys, UnitType(t), 1);  // Homesick Phantom (fixes 24)
+        if ((G.modules & kModThundersEdge) || (tfOn() && G.fixes >= 46)) phantomProducedOne(p, sys, UnitType(t), 1);  // Homesick Phantom (fixes 24)
         removeExcessCapacity(p, sys);
     }
     // S'ula Mentarion (Mentak commander): the loser gives the winner a promissory note
@@ -874,7 +919,7 @@ void Rules::groundCombatStart2(int att, int def, int planet) {
         // can be used (it needed a free infantry)
         const bool moyin = unitsForPlacement(G, p, UnitType::Mech) > 0 && spendable(G, p, true) >= 3 && mechAbilities(G);
         const bool infFree = unitsAvailable(G, p, UnitType::Infantry) > 0;
-        if (fac(p, "yin") && ps.units[o].count(UnitType::Infantry) > 0 && spendable(G, p, true) >= 2 && (infFree || (G.fixes >= 26 && moyin))) {
+        if (tfab(p, "yin", tfa::Indoctrination) && ps.units[o].count(UnitType::Infantry) > 0 && spendable(G, p, true) >= 2 && (infFree || (G.fixes >= 26 && moyin && !tfOn()))) {
             std::vector<Option> opts;
             if (infFree || G.fixes < 26) opts.push_back({0, "Swap for 1 infantry", "2 influence"});
             if (unitsForPlacement(G, p, UnitType::Mech) > 0 && spendable(G, p, true) >= 3 && mechAbilities(G))
@@ -913,7 +958,7 @@ void Rules::harrow(int att, int def, int planet) {
     for (int p : {att, def}) {
         if (p >= G.numPlayers) continue;  // (Thunder's Edge: neutral units have no abilities)
         const int o = p == att ? def : att;
-        if (!fac(p, "l1z1x") || G.planets[planet].units[o].groundForces() == 0) continue;
+        if (!tfab(p, "l1z1x", tfa::Harrow) || G.planets[planet].units[o].groundForces() == 0) continue;
         if (conventionsOfWar(G) && hasTraitOf(G, planet, Trait::Cultural)) continue;  // Conventions of War
         Force guns;
         bool ignoreShield = commanderUsable(G, p, "l1z1x");  // 2RAM
@@ -1036,6 +1081,32 @@ void Rules::unitDestroyedFactions(int p, UnitType t, int k, int sys, int planet)
                 if (G.systems[sys].space[q].n[u]) destroyUnits(q, UnitType(u), G.systems[sys].space[q].n[u], sys, -1, p, "Van Hauge");
         }
     }
+    // (0.89.88, fixes 46) Twilight's Fall's Splitting Genome: "After a player's unit is destroyed during combat: You may exhaust this
+    // card, if you do, that player may place up to 2 fighters from their reinforcements in that unit's system." - any unit, space or
+    // ground combat; fighters in that system's space area (it ran Brother Milor's Omega or original card before)
+    if (tfOn() && G.fixes >= 46) {
+        const bool combat = (inSpaceCombat_ && planet < 0 && sys >= 0 && sys == combatSys_) ||
+                            (inGroundCombat_ && planet >= 0 && planet == G.groundCombatPlanet);
+        if (!combat || sys < 0 || p < 0 || p >= G.numPlayers || unitsAvailable(G, p, UnitType::Fighter) <= 0) return;
+        for (int y = 0; y < G.numPlayers; ++y) {
+            if (!canUseAgent(y, "yin") || (y != p && !G.players[size_t(y)].human && G.agentFor[y] != p)) continue;
+            const bool myFight = planet < 0 ? G.systems[size_t(sys)].space[size_t(y)].ships() > 0 : groundForcesOn(G, y, planet) > 0;
+            if (y != p && myFight && G.agentFor[y] != p) continue;  // (not for the opponent in that combat, unless promised)
+            if (!fyes(y, Ab::YinAgent,
+                      y == p ? "Exhaust the Splitting Genome: YOU get up to 2 fighters in " + sysName(sys) + "?"
+                             : "Exhaust the Splitting Genome for " + pn(p) + " (not you): THEY get up to 2 fighters in " + sysName(sys) + "?",
+                      std::string(y == p ? "Your " : pn(p) + "'s ") + unitTypeName(t) + " was destroyed."))
+                continue;
+            if (!spendAgent(y, "yin")) break;  // (Shatter)
+            if (y != p) agentDone(y, p);
+            const int n = std::min(2, unitsAvailable(G, p, UnitType::Fighter));
+            addUnits(p, UnitType::Fighter, n, sys, -1);
+            removeExcessCapacity(p, sys);
+            say(p, pn(p) + " puts " + std::to_string(n) + " fighter" + (n > 1 ? "s" : "") + " in " + sysName(sys) + " (Splitting Genome).", sys);
+            break;
+        }
+        return;
+    }
     // Brother Milor Omega (Yin agent, Codex 0.31.0): after any unit is destroyed in a combat, the Yin agent can give
     // its owner 2 fighters in that system (a ship) or 2 infantry on that planet (a ground force)
     if (codexOn(G)) {
@@ -1061,7 +1132,7 @@ void Rules::unitDestroyedFactions(int p, UnitType t, int k, int sys, int planet)
                     if (G.fixes >= 26) continue;  // (fixes 26, the Yin review: the next one who could use it - Ssruu - is asked)
                     break;
                 }
-                spendAgent(y, "yin");
+                if (!spendAgent(y, "yin")) break;  // (Shatter)
                 if (y != p && G.fixes >= 2) agentDone(y, p);
                 const int n = std::min(2, unitsForPlacement(G, p, give));
                 addUnits(p, give, n, sys, ship ? -1 : planet);
@@ -1086,7 +1157,7 @@ void Rules::unitDestroyedFactions(int p, UnitType t, int k, int sys, int planet)
                              : "Exhaust Brother Milor for " + pn(p) + " (not you): THEY get 2 fighters in " + sysName(sys) + "?",
                       std::string(y == p ? "Your " : pn(p) + "'s ") + unitTypeName(t) + " was destroyed."))
                 continue;
-            spendAgent(y, "yin");
+            if (!spendAgent(y, "yin")) break;  // (Shatter)
             if (y != p) agentDone(y, p);
             const int n = std::min(2, unitsAvailable(G, p, UnitType::Fighter));
             addUnits(p, UnitType::Fighter, n, sys, -1);
@@ -1101,9 +1172,10 @@ void Rules::unitDestroyedFactions(int p, UnitType t, int k, int sys, int planet)
         unitsAvailable(G, p, UnitType::Fighter) > 0 &&
         fyes(p, Ab::YinAgent, "Exhaust Brother Milor to put 2 fighters in " + sysName(sys) + "?",
              std::string("Your ") + unitTypeName(t) + " was destroyed.")) {
-        spendAgent(p, "yin");
-        addUnits(p, UnitType::Fighter, 2, sys, -1);
-        say(p, pn(p) + " puts 2 fighters in " + sysName(sys) + " (Brother Milor).", sys);
+        if (spendAgent(p, "yin")) {  // (Shatter)
+            addUnits(p, UnitType::Fighter, 2, sys, -1);
+            say(p, pn(p) + " puts 2 fighters in " + sysName(sys) + " (Brother Milor).", sys);
+        }
     }
 }
 
@@ -1175,7 +1247,7 @@ std::vector<Option> Rules::factionActionOptions2(int p) {
             add(Ab::TradeConvoys, "Play Trade Convoys",
                 "Place it face up: you can make deals with players who aren't your neighbours. It goes back to the Hacan "
                 "if you activate a system with their units.");
-    if (fac(p, "yssaril") && !pl.actionCards.empty()) add(Ab::StallTactics, "Stall Tactics", "Discard 1 action card (uses your action).");
+    if (tfab(p, "yssaril", tfa::StallTactics) && !pl.actionCards.empty()) add(Ab::StallTactics, "Stall Tactics", "Discard 1 action card (uses your action).");
     if (techReady(p, "mi") && othersHaveCards(G, p)) add(Ab::MageonImplants, "Mageon Implants", "Look at another player's action cards and take 1.");
     if (heroUnlocked(G, p)) {
         if (fac(p, "arborec")) {
@@ -1208,7 +1280,7 @@ bool Rules::factionAction2(int p, Ab ab) {
                 const int c = fpick(p, Ab::ArborecAgent, "Letani Ospha: which player's ship?", ships, leaderText(findLeader("arborecagent")));
                 if (c < 0) return false;
                 const int t = c % 16, s = (c / 16) % 256, q = c / 4096;
-                spendAgent(p, "arborec");
+                if (!spendAgent(p, "arborec")) return true;  // (Shatter)
                 agentUsedFor(p, q);
                 if (q != p) say(p, pn(p) + " offers " + pn(q) + " Letani Ospha for their " + unitTypeName(UnitType(t)) + " in " + sysName(s) + ".", s);
                 std::vector<Option> to;
@@ -1234,7 +1306,7 @@ bool Rules::factionAction2(int p, Ab ab) {
             int c = fpick(p, Ab::ArborecAgent, "Letani Ospha: upgrade which ship?", opts, leaderText(findLeader("arborecagent")));
             if (c < 0) return false;
             const int s = c / 256, t = (c / 16) % 16, u = c % 16;
-            spendAgent(p, "arborec");
+            if (!spendAgent(p, "arborec")) return true;  // (Shatter)
             G.systems[s].space[p].remove(UnitType(t), 1, false);
             addUnits(p, UnitType(u), 1, s, -1);
             say(p, pn(p) + " swaps a " + unitTypeName(UnitType(t)) + " for a " + unitTypeName(UnitType(u)) + " (Letani Ospha).", s);
@@ -1268,8 +1340,16 @@ bool Rules::factionAction2(int p, Ab ab) {
         }
         case Ab::L1Z1XHero: {
             std::vector<Option> opts;
+            // (fixes 47, found by a Twilight's Fall sim - the paradigm on a person's seat: a system that already holds every flagship
+            // and dreadnought gathered nothing, the action went back to the list and was picked again forever) only systems some of
+            // them would come to
+            int big = 0;
+            for (size_t x = 0; x < G.systems.size(); ++x)
+                big += G.systems[x].space[p].count(UnitType::Flagship) + G.systems[x].space[p].count(UnitType::Dreadnought);
             for (size_t s = 0; s < G.systems.size(); ++s)
-                if (!G.systems[s].isHyperlane() && !otherShipsIn(G, p, int(s)) && !(G.systems[s].d().anomalies & kSupernova))
+                if (!G.systems[s].isHyperlane() && !otherShipsIn(G, p, int(s)) && !(G.systems[s].d().anomalies & kSupernova) &&
+                    (G.fixes < 47 ||
+                     G.systems[s].space[p].count(UnitType::Flagship) + G.systems[s].space[p].count(UnitType::Dreadnought) < big))
                     opts.push_back({int(s), sysName(int(s)), ""});
             opts.push_back({-1, "Cancel", ""});
             int s = fpick(p, Ab::L1Z1XHero, "The Helmsman: gather your flagship and dreadnoughts in which system?", opts,

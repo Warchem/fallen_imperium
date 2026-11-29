@@ -22,6 +22,7 @@
 #include "engine/deal.h"
 #include "engine/engine.h"
 #include "engine/query.h"
+#include "engine/rules.h"
 #include "engine/state.h"
 
 namespace ti {
@@ -4648,6 +4649,39 @@ int monumentTests(const std::string& outDir) {
         };
         cases.push_back(c);
     }
+    // ---- (fixes 45, the Blue Reverie debug pass) a person holding Magruda may help another player's vote ("not again this round")
+    {
+        MonCase c;
+        c.name = "Atokera: a person's Magruda for another player";
+        c.faction = "atokera";
+        c.modules = kBR;
+        c.agenda = true;
+        c.untilRound = 2;
+        c.setUp = [](Game& g, int seat) {
+            g.players[size_t(seat)].human = true;  // (answered by the case and the bot)
+            return true;
+        };
+        c.drive = [](const Game&, const Decision& d, int seat, Answer& a) {
+            if (d.tag == Tag::VotePlanets) {
+                a = Answer{};
+                a.picks = d.planets;
+                return true;
+            }
+            if (d.tag == Tag::Faction && d.ability == int(Ab::BrMagruda) && d.player == seat && d.targetPlayer != seat)
+                for (const Option& o : d.options)
+                    if (o.enabled && o.id >= 0) return a = one(o.id), true;
+            if (d.tag == Tag::Faction && d.ability == int(Ab::BrMagruda) && d.player == seat) return a = one(-1), true;
+            return false;
+        };
+        c.check = [](const MonRun& r, std::string& why) {
+            if (!steps(r, [&](const Step& s) { return s.tag == Tag::Faction && s.ability == int(Ab::BrMagruda) && s.player == r.seat &&
+                                                       std::count(s.offered.begin(), s.offered.end(), -2); }))
+                return why = "no question (Magruda for another player)", false;
+            if (!logHas(r, "counts its resources and influence and is readied (Magruda)")) return why = "not used", false;
+            return true;
+        };
+        cases.push_back(c);
+    }
     // ---- Modular Designs: chosen after movement, before the space cannon offense
     {
         MonCase c;
@@ -4814,6 +4848,76 @@ int monumentTests(const std::string& outDir) {
                 }
                 if (!g.systems[size_t(mid)].planets.empty() && caledLine(g, from, to)) return why = "Caled's line crosses a nebula", false;
             }
+            return true;
+        };
+        cases.push_back(c);
+    }
+    // ---- (0.88.0, fixes 45 - the owner's answer "Any active system") Caled outside a combat: right after the activation, before anything
+    // moves - the enemy destroyer two systems away is destroyed though no ship of theirs can reach it
+    {
+        MonCase c;
+        c.name = "Belkosea: Caled fires once a system is active (no combat)";
+        c.faction = "belkosea";
+        c.second = "sol";
+        c.modules = kBR;
+        c.untilRound = 3;
+        auto at = std::make_shared<int>(-1);
+        c.setUp = [at](Game& g, int seat) {
+            const int q = otherSeat(g, seat), home = g.players[size_t(seat)].homeSystem;
+            int x = -1;
+            for (int16_t y : g.systems[size_t(home)].planets)
+                if (!isStation(g, y)) x = y;
+            if (x < 0) return false;
+            *at = -1;
+            for (size_t t = 0; t < g.systems.size() && *at < 0; ++t)
+                if (!homeSys(g, int(t)) && hexDistance(g.systems[size_t(home)].pos, g.systems[t].pos) >= 2 && caledLine(g, home, int(t))) *at = int(t);
+            if (*at < 0) return false;
+            for (int u = 0; u < kSides; ++u) g.systems[size_t(*at)].space[size_t(u)] = Force();
+            g.systems[size_t(*at)].space[size_t(q)].add(UnitType::Destroyer, 1);
+            g.planets[size_t(x)].superweapon = kSwCaled;
+            Player& pl = g.players[size_t(seat)];
+            pl.swCards = uint8_t(pl.swCards | (1u << kSwCaled));
+            pl.swExhausted = uint8_t(pl.swExhausted & ~(1u << kSwCaled));
+            return true;
+        };
+        c.drive = [at](const Game& g, const Decision& d, int seat, Answer& a) {
+            if (d.player != seat) return false;
+            if (d.tag == Tag::Activate && offers(d, *at) && g.systems[size_t(*at)].space[size_t(otherSeat(g, seat))].ships() > 0) return a = one(*at), true;
+            if (d.tag == Tag::Faction && d.ability == int(Ab::BrCaledFire) && offers(d, 1000 + otherSeat(g, seat))) return a = one(1000 + otherSeat(g, seat)), true;
+            return false;
+        };
+        c.check = [](const MonRun& r, std::string& why) {
+            if (!steps(r, [&](const Step& s) { return s.player == r.seat && s.tag == Tag::Faction && s.ability == int(Ab::BrCaledFire); }))
+                return why = "no question (Caled outside a combat)", false;
+            if (!logHas(r, "'s Caled fires from")) return why = "Caled didn't fire", false;
+            return true;
+        };
+        cases.push_back(c);
+    }
+    // ---- (fixes 45, the Blue Reverie debug pass) a person holding Razalka Gris may use it on another player's activation
+    {
+        MonCase c;
+        c.name = "Belkosea: a person's Razalka Gris for another player";
+        c.faction = "belkosea";
+        c.modules = kBR;
+        c.untilRound = 3;
+        c.setUp = [](Game& g, int seat) {
+            g.players[size_t(seat)].human = true;
+            for (LeaderState& l : g.players[size_t(seat)].leaders)
+                if (l.leader >= 0 && kLeaders[l.leader].type == kAgent) l.status = kReady;
+            return true;
+        };
+        c.drive = [](const Game&, const Decision& d, int seat, Answer& a) {
+            if (d.tag == Tag::Faction && d.ability == int(Ab::BrRazalka) && d.player == seat && d.targetPlayer != seat)
+                for (const Option& o : d.options)
+                    if (o.enabled && o.id >= 0) return a = one(o.id), true;
+            return false;
+        };
+        c.check = [](const MonRun& r, std::string& why) {
+            if (!steps(r, [&](const Step& s) { return s.tag == Tag::Faction && s.ability == int(Ab::BrRazalka) && s.player == r.seat &&
+                                                       s.active != r.seat; }))
+                return why = "no question (Razalka Gris on another player's activation)", false;
+            if (!logHas(r, "this movement (Razalka Gris)")) return why = "not used", false;
             return true;
         };
         cases.push_back(c);
@@ -5317,8 +5421,11 @@ int monumentTests(const std::string& outDir) {
             g.systems[size_t(qh)].space[size_t(q)].add(UnitType::Dreadnought, 2);
             return true;
         };
-        c.drive = [](const Game&, const Decision& d, int seat, Answer& a) {
+        c.drive = [at](const Game& g, const Decision& d, int seat, Answer& a) {
             if (d.player == seat && d.tag == Tag::Faction && d.ability == int(Ab::PharHero) && offers(d, 1)) return a = one(1), true;
+            // (0.88.0) the Sardakk attack it (left to the bot, a changed shuffle sent them elsewhere in every seed)
+            if (*at >= 0 && d.player == otherSeat(g, seat) && d.tag == Tag::Activate && offers(d, g.planets[size_t(*at)].system))
+                return a = one(g.planets[size_t(*at)].system), true;
             return false;
         };
         c.check = [](const MonRun& r, std::string& why) {
@@ -5452,6 +5559,771 @@ int monumentTests(const std::string& outDir) {
                 asked = asked || (st.player == r.seat && st.ability == int(Ab::PharPyramid) && !st.answer.empty() && st.answer[0] >= 0);
             if (!asked) return why = "no question (no DEPLOY)", false;
             if (!logHas(r, "raises their monument, Black Pyramid")) return why = "the Pyramid wasn't placed", false;
+            return true;
+        };
+        cases.push_back(c);
+    }
+
+    // ================================================================ Blue Reverie (0.87.0): the Qhet Republic
+    // ---- the rules helpers: Tempest Squads, Battlecruiser II, Commandos, Duranium Outfitting
+    {
+        MonCase c;
+        c.name = "Qhet: Tempest Squads, Battlecruiser II, Commandos, Duranium";
+        c.faction = "qhet";
+        c.second = "sol";
+        c.modules = kBR;
+        c.untilRound = 2;
+        c.setUp = [](Game&, int) { return true; };
+        c.drive = [](const Game&, const Decision&, int, Answer&) { return false; };
+        c.check = [](const MonRun& r, std::string& why) {
+            Game g = r.before;
+            const int seat = r.seat, sol = otherSeat(g, seat);
+            const int home = g.players[size_t(seat)].homeSystem;
+            if (!qhetCommando(g, seat) || qhetCommando(g, sol)) return why = "Commandos wrong", false;
+            // Tempest Squads: a carrier (capacity 4) with 6 infantry in the active system while they're active: 2 don't count
+            Force f;
+            f.add(UnitType::Carrier, 1);
+            f.add(UnitType::Infantry, 6);
+            g.phase = Phase::Action;
+            g.activePlayer = int8_t(seat);
+            g.activeSystem = int16_t(home);
+            if (tempestSquadsFree(g, seat, home, 6) != 2) return why = "not 2 free infantry", false;
+            if (overflowOf(g, seat, home, f) != 0) return why = "6 infantry on a carrier overflow in the active system", false;
+            f.add(UnitType::Infantry, 1);
+            if (overflowOf(g, seat, home, f) != 1) return why = "7 infantry don't overflow by 1", false;
+            g.activePlayer = int8_t(sol);
+            if (tempestSquadsFree(g, seat, home, 6) != 0) return why = "Tempest Squads while not active", false;
+            // Battlecruiser II: passes the ships of players with no units in the active system
+            g.activePlayer = int8_t(seat);
+            g.players[size_t(seat)].unit[int(UnitType::Cruiser)] = int16_t(findUnit("qhet_cruiser2"));
+            if (battlecruiserPass(g, seat, home, UnitType::Cruiser) != -1) return why = "a pass with nobody in the active system", false;
+            int other = -1;
+            for (size_t s2 = 0; s2 < g.systems.size() && other < 0; ++s2)
+                if (!g.systems[s2].offBoard && !homeSys(g, int(s2)) && int(s2) != home) other = int(s2);
+            g.activeSystem = int16_t(other);
+            g.systems[size_t(other)].space[size_t(sol)].add(UnitType::Destroyer, 1);
+            const int m = battlecruiserPass(g, seat, other, UnitType::Cruiser);
+            if (m < 0 || !((m >> sol) & 1)) return why = "the pass doesn't stop at the active system's player", false;
+            if (battlecruiserPass(g, seat, other, UnitType::Destroyer) != -1) return why = "a destroyer passes", false;
+            // Duranium Outfitting: 1 infantry sustains once, on the chosen planet
+            int x = -1;
+            for (int16_t y : g.systems[size_t(home)].planets) x = y;
+            g.planets[size_t(x)].units[size_t(seat)] = Force();
+            g.planets[size_t(x)].units[size_t(seat)].add(UnitType::Infantry, 2);
+            g.qhetDurPlanet = int16_t(x);
+            g.qhetDurPlayer = int8_t(seat);
+            g.qhetDurDmg0 = 0;
+            if (duraniumSustainLeft(g, seat, UnitType::Infantry, x) != 1) return why = "no SUSTAIN DAMAGE", false;
+            if (maxAbsorbableHits(g, seat, home, x, 1 << int(UnitType::Infantry)) != 3) return why = "2 infantry + 1 sustain don't absorb 3", false;
+            if (maxAbsorbableHits(g, seat, home, x, 1 << int(UnitType::Infantry), true) != 2) return why = "the sustain counts against hits that can't be canceled", false;
+            g.planets[size_t(x)].units[size_t(seat)].dmg[int(UnitType::Infantry)] = 1;
+            if (duraniumSustainLeft(g, seat, UnitType::Infantry, x) != 0) return why = "a second SUSTAIN DAMAGE", false;
+            return true;
+        };
+        cases.push_back(c);
+    }
+    // ---- Data Recovery: their infantry destroyed in another player's invasion - 1 of the invader's tokens on their sheet
+    {
+        MonCase c;
+        c.name = "Qhet: Data Recovery";
+        c.faction = "qhet";
+        c.second = "sardakk";
+        c.modules = kBR;
+        c.untilRound = 4;
+        c.setUp = [](Game& g, int seat) {
+            const int q = otherSeat(g, seat);
+            const int qh = g.players[size_t(q)].homeSystem;
+            int at = -1;
+            for (int16_t a : g.systems[size_t(qh)].adj) {
+                for (int16_t px : g.systems[size_t(a)].planets)
+                    if (!isStation(g, px) && !homeSys(g, a) && g.systems[size_t(a)].planets.size() == 1) at = px;
+                if (at >= 0) break;
+            }
+            if (at < 0) return false;
+            clearPlanet(g, at);
+            g.planets[size_t(at)].owner = int8_t(seat);
+            g.planets[size_t(at)].units[size_t(seat)].add(UnitType::Infantry, 1);
+            g.systems[size_t(qh)].space[size_t(q)].add(UnitType::Carrier, 1);
+            g.systems[size_t(qh)].space[size_t(q)].add(UnitType::Infantry, 4);
+            g.systems[size_t(qh)].space[size_t(q)].add(UnitType::Dreadnought, 2);
+            return true;
+        };
+        c.drive = [](const Game&, const Decision&, int, Answer&) { return false; };
+        c.check = [](const MonRun& r, std::string& why) {
+            if (!logHas(r, "(Data Recovery)")) return why = "no question (Data Recovery)", false;
+            if (qhetTokensTotal(r.after, r.seat) <= 0) return why = "no token on the sheet", false;
+            return true;
+        };
+        cases.push_back(c);
+    }
+    // ---- Black Ops + Ghaist Asmora: they win a space combat as the attacker holding 3 of the defender's tokens
+    {
+        MonCase c;
+        c.name = "Qhet: Black Ops, Ghaist Asmora";
+        c.faction = "qhet";
+        c.second = "sol";
+        c.modules = kBR;
+        c.untilRound = 3;
+        auto at = std::make_shared<int>(-1);
+        c.setUp = [at](Game& g, int seat) {
+            const int q = otherSeat(g, seat), home = g.players[size_t(seat)].homeSystem;
+            for (int16_t a : g.systems[size_t(home)].adj)
+                if (!homeSys(g, a) && !g.systems[size_t(a)].offBoard && !g.systems[size_t(a)].d().anomalies && !g.systems[size_t(a)].isHyperlane()) {
+                    *at = a;
+                    break;
+                }
+            if (*at < 0) return false;
+            // (0.88.0: a destroyer, not a lone fighter - with no capacity there it could be removed before the Qhet came; the
+            // fleet pool large enough for the 3 dreadnoughts)
+            g.systems[size_t(*at)].space[size_t(q)].add(UnitType::Destroyer, 1);
+            g.systems[size_t(home)].space[size_t(seat)].add(UnitType::Dreadnought, 3);
+            Player& pl = g.players[size_t(seat)];
+            pl.fleet = std::max<int8_t>(pl.fleet, 5);
+            pl.qhetTokens[q] = 3;
+            for (LeaderState& l : pl.leaders)
+                if (l.leader >= 0 && kLeaders[l.leader].type == kCommander) l.status = kReady;
+            return true;
+        };
+        c.drive = [at](const Game&, const Decision& d, int seat, Answer& a) {
+            if (d.player != seat) return false;
+            if (d.tag == Tag::Activate && offers(d, *at)) return a = one(*at), true;
+            if (d.tag == Tag::Faction && d.ability == int(Ab::QhetBlackOps) && offers(d, 2)) return a = one(2), true;
+            if (d.tag == Tag::Faction && d.ability == int(Ab::QhetAsmora)) return a = one(1), true;
+            return false;
+        };
+        c.check = [](const MonRun& r, std::string& why) {
+            if (!logHas(r, "(Black Ops)")) return why = "no question (Black Ops)", false;
+            if (!logHas(r, "gains 2 action cards (Black Ops)")) return why = "no action cards", false;
+            if (!logHas(r, "(Ghaist Asmora)")) return why = "no additional action (Ghaist Asmora)", false;
+            return true;
+        };
+        cases.push_back(c);
+    }
+    // ---- Basilisk: after they take a planet with their mech, up to 2 infantry produced there
+    {
+        MonCase c;
+        c.name = "Qhet: Basilisk";
+        c.faction = "qhet";
+        c.modules = kBR;
+        c.untilRound = 3;
+        auto at = std::make_shared<int>(-1);
+        c.setUp = [at](Game& g, int seat) {
+            const int home = g.players[size_t(seat)].homeSystem;
+            for (int16_t a : g.systems[size_t(home)].adj)
+                if (!homeSys(g, a) && !g.systems[size_t(a)].planets.empty() && !g.systems[size_t(a)].d().anomalies) {
+                    bool free = true;
+                    for (int16_t x : g.systems[size_t(a)].planets) free = free && g.planets[size_t(x)].owner < 0 && !isStation(g, x);
+                    if (!free) continue;
+                    *at = a;
+                    for (int16_t x : g.systems[size_t(a)].planets) clearPlanet(g, x);
+                    break;
+                }
+            if (*at < 0) return false;
+            g.systems[size_t(home)].space[size_t(seat)].add(UnitType::Mech, 1);
+            return true;
+        };
+        c.drive = [at](const Game&, const Decision& d, int seat, Answer& a) {
+            if (d.player != seat) return false;
+            if (d.tag == Tag::Activate && offers(d, *at)) return a = one(*at), true;
+            if (d.tag == Tag::Faction && d.ability == int(Ab::QhetBasilisk) && offers(d, 2)) return a = one(2), true;
+            return false;
+        };
+        c.check = [](const MonRun& r, std::string& why) {
+            if (!logHas(r, "(Basilisk)")) return why = "no question (Basilisk)", false;
+            if (!logHas(r, "produces 2 infantry on")) return why = "not 2 infantry", false;
+            return true;
+        };
+        cases.push_back(c);
+    }
+    // ---- Commando II: destroyed infantry wait on the card, back at the start of their turn on a planet with their space dock
+    {
+        MonCase c;
+        c.name = "Qhet: Commando II returns";
+        c.faction = "qhet";
+        c.modules = kBR;
+        c.untilRound = 3;
+        c.setUp = [](Game& g, int seat) {
+            Player& pl = g.players[size_t(seat)];
+            pl.techs.push_back(int16_t(findTech("dsqhetinf")));
+            pl.unit[int(UnitType::Infantry)] = int16_t(findUnit("qhet_infantry2"));
+            pl.infantryOnCard = 2;
+            return true;
+        };
+        c.drive = [](const Game&, const Decision&, int, Answer&) { return false; };
+        c.check = [](const MonRun& r, std::string& why) {
+            if (!logHas(r, "(Commando II)")) return why = "no question (Commando II)", false;
+            return true;
+        };
+        cases.push_back(c);
+    }
+    // ---- Zhroth Khuvad on themselves: a unit upgrade for one tactical action, back at its end
+    {
+        MonCase c;
+        c.name = "Qhet: Zhroth Khuvad";
+        c.faction = "qhet";
+        c.modules = kBR;
+        c.untilRound = 3;
+        c.setUp = [](Game&, int) { return true; };
+        c.drive = [](const Game&, const Decision& d, int seat, Answer& a) {
+            if (d.player == seat && d.tag == Tag::Faction && d.ability == int(Ab::QhetKhuvad) && d.targetPlayer == seat) return a = one(1), true;
+            return false;
+        };
+        c.check = [](const MonRun& r, std::string& why) {
+            if (!logHas(r, "until the end of this tactical action (Zhroth Khuvad)")) return why = "no question (Zhroth Khuvad)", false;
+            if (!logHas(r, "to their technology deck (Zhroth Khuvad)")) return why = "the technology wasn't returned", false;
+            return true;
+        };
+        cases.push_back(c);
+    }
+    // ---- Tvor Khage: the ACTION, purged at the end of the round
+    {
+        MonCase c;
+        c.name = "Qhet: Tvor Khage";
+        c.faction = "qhet";
+        c.modules = kBR;
+        c.untilRound = 3;
+        c.setUp = [](Game& g, int seat) {
+            for (LeaderState& l : g.players[size_t(seat)].leaders)
+                if (l.leader >= 0 && kLeaders[l.leader].type == kHero) l.status = kReady;
+            return true;
+        };
+        c.drive = [](const Game&, const Decision& d, int seat, Answer& a) {
+            if (d.player == seat && d.tag == Tag::ActionChoice && offers(d, 6000 + int(Ab::QhetHero))) return a = one(6000 + int(Ab::QhetHero)), true;
+            return false;
+        };
+        c.check = [](const MonRun& r, std::string& why) {
+            if (!logHas(r, "Logistical Supremacy - War Unbound")) return why = "no question (the hero's ACTION)", false;
+            if (heroUnlocked(r.after, r.seat)) return why = "the hero wasn't purged at the end of the round", false;
+            return true;
+        };
+        cases.push_back(c);
+    }
+
+    // ---- Sacred Pools (Monuments+): their infantry destroyed in an invasion go to the monument's planet instead
+    {
+        MonCase c;
+        c.name = "Qhet: Sacred Pools";
+        c.faction = "qhet";
+        c.second = "sardakk";
+        c.modules = kBR | kModMonuments;
+        c.untilRound = 3;
+        auto at = std::make_shared<int>(-1);
+        c.setUp = [at](Game& g, int seat) {
+            removeMonuments(g, seat);
+            const int q = otherSeat(g, seat), home = g.players[size_t(seat)].homeSystem;
+            int target = -1;
+            for (int16_t a : g.systems[size_t(home)].adj) {
+                if (homeSys(g, a) || g.systems[size_t(a)].d().anomalies || g.systems[size_t(a)].planets.size() != 1) continue;
+                const int px = g.systems[size_t(a)].planets[0];
+                if (isStation(g, px)) continue;
+                target = px;
+                *at = a;
+                break;
+            }
+            if (target < 0) return false;
+            // the Qhet invade a planet held by 3 Sardakk infantry: some of their infantry fall - to the pools instead
+            clearPlanet(g, target);
+            g.planets[size_t(target)].owner = int8_t(q);
+            g.planets[size_t(target)].units[size_t(q)].add(UnitType::Infantry, 3);
+            const int x = monumentPlanet(g, seat, [&](int y) { return y != target; });
+            if (x < 0) return false;
+            monumentOn(g, seat, x);
+            g.systems[size_t(home)].space[size_t(seat)].add(UnitType::Carrier, 1);
+            g.systems[size_t(home)].space[size_t(seat)].add(UnitType::Infantry, 6);
+            g.systems[size_t(home)].space[size_t(seat)].add(UnitType::Dreadnought, 2);
+            return true;
+        };
+        c.drive = [at](const Game&, const Decision& d, int seat, Answer& a) {
+            if (d.player != seat) return false;
+            if (d.tag == Tag::Activate && offers(d, *at)) return a = one(*at), true;
+            if (d.tag == Tag::MonumentAbility && d.value >= 1 && d.prompt.find("would be destroyed") != std::string::npos) return a = one(1), true;
+            return false;
+        };
+        c.check = [](const MonRun& r, std::string& why) {
+            if (!logHas(r, "instead (Sacred Pools)")) return why = "no question (Sacred Pools)", false;
+            return true;
+        };
+        cases.push_back(c);
+    }
+
+    // ================================================================ Blue Reverie (0.88.0): the Uydai Conclave
+    // ---- Prescience: a plan placed, revealed, followed (the turn's action of that kind) or refused; Harvest when Uikos's holder passes
+    {
+        MonCase c;
+        c.name = "Uydai: Prescience, Harvest";
+        c.faction = "uydai";
+        c.modules = kBR;
+        c.untilRound = 4;
+        c.setUp = [](Game&, int) { return true; };
+        c.drive = [](const Game&, const Decision&, int, Answer&) { return false; };
+        c.check = [](const MonRun& r, std::string& why) {
+            if (!logHas(r, "places a plan card face down")) return why = "no question (no plan placed)", false;
+            if (!logHas(r, "reveals their plan")) return why = "no plan revealed", false;
+            if (!logHas(r, "follows the path") && !logHas(r, "refuses the path")) return why = "the plan was neither accepted nor refused", false;
+            if (!logHas(r, "commodities from Uikos (Harvest)")) return why = "no Harvest", false;
+            // an accepted plan: the next action question of theirs offers only that kind (and the free options)
+            for (size_t i = 0; i < r.steps.size(); ++i) {
+                const Step& s = r.steps[i];
+                if (s.player != r.seat || s.tag != Tag::Faction || s.ability != int(Ab::UydaiAccept) || s.answer.empty() || s.answer[0] != 1) continue;
+                const int plan = s.value;
+                for (size_t j = i + 1; j < r.steps.size(); ++j) {
+                    const Step& t = r.steps[j];
+                    if (t.player != r.seat || t.tag != Tag::ActionChoice) continue;
+                    for (int id : t.offered) {
+                        const bool free = id == 98 || (id >= 600 && id < 1000);
+                        const bool fits = plan == 1 ? id == 0 : plan == 2 ? id >= 1000 : plan == 3 ? (id >= 10 && id < 18) : id == 99;
+                        if (!free && !fits) {
+                            why = std::string("plan ") + uydaiPlanName(plan) + " accepted (round " + std::to_string(s.round) + "), but option " + std::to_string(id) +
+                                  " offered in round " + std::to_string(t.round) + " - " + t.prompt + ":";
+                            for (int k : t.offered) why += " " + std::to_string(k);
+                            return false;
+                        }
+                    }
+                    break;
+                }
+            }
+            return true;
+        };
+        cases.push_back(c);
+    }
+    // ---- The Starlit Path: 8 path tokens - a secondary ability without a strategy token
+    {
+        MonCase c;
+        c.name = "Uydai: The Starlit Path";
+        c.faction = "uydai";
+        c.modules = kBR;
+        c.untilRound = 3;
+        c.setUp = [](Game& g, int seat) {
+            g.players[size_t(seat)].pathTokens = 8;
+            return true;
+        };
+        c.drive = [](const Game&, const Decision& d, int seat, Answer& a) {
+            if (d.player != seat || d.tag != Tag::Faction || d.ability != int(Ab::UydaiStarlit)) return false;
+            for (const Option& o : d.options)
+                if (o.enabled && o.id >= 100) return a = one(o.id), true;
+            return false;
+        };
+        c.check = [](const MonRun& r, std::string& why) {
+            if (!logHas(r, "spends 8 path tokens for the")) return why = "no question (The Starlit Path)", false;
+            return true;
+        };
+        cases.push_back(c);
+    }
+    // ---- Narrow Way on their turn: 1 path token - a command token redistributed, 2 infantry onto a planet they control
+    {
+        MonCase c;
+        c.name = "Uydai: Narrow Way";
+        c.faction = "uydai";
+        c.modules = kBR;
+        c.untilRound = 3;
+        auto done = std::make_shared<bool>(false);
+        c.setUp = [done](Game& g, int seat) {
+            *done = false;
+            g.players[size_t(seat)].pathTokens = 3;
+            const int home = g.players[size_t(seat)].homeSystem;
+            g.systems[size_t(home)].space[size_t(seat)].add(UnitType::Carrier, 1);
+            g.systems[size_t(home)].space[size_t(seat)].add(UnitType::Infantry, 2);
+            return true;
+        };
+        c.drive = [done](const Game&, const Decision& d, int seat, Answer& a) {
+            if (d.player != seat) return false;
+            if (!*done && d.tag == Tag::ActionChoice && offers(d, 680)) return *done = true, a = one(680), true;
+            return false;
+        };
+        c.check = [](const MonRun& r, std::string& why) {
+            if (!logHas(r, "spends a path token (Narrow Way)")) return why = "no question (Narrow Way)", false;
+            if (!logHas(r, "infantry onto")) return why = "no infantry moved", false;
+            return true;
+        };
+        cases.push_back(c);
+    }
+    // ---- Narrow Way when their planet is invaded: before the ground combat
+    {
+        MonCase c;
+        c.name = "Uydai: Narrow Way at an invasion";
+        c.faction = "uydai";
+        c.second = "sardakk";
+        c.modules = kBR;
+        c.untilRound = 4;
+        c.setUp = [](Game& g, int seat) {
+            const int q = otherSeat(g, seat);
+            const int qh = g.players[size_t(q)].homeSystem;
+            int at = -1;
+            for (int16_t a : g.systems[size_t(qh)].adj) {
+                for (int16_t px : g.systems[size_t(a)].planets)
+                    if (!isStation(g, px) && !homeSys(g, a) && g.systems[size_t(a)].planets.size() == 1) at = px;
+                if (at >= 0) break;
+            }
+            if (at < 0) return false;
+            clearPlanet(g, at);
+            g.planets[size_t(at)].owner = int8_t(seat);
+            g.planets[size_t(at)].units[size_t(seat)].add(UnitType::Infantry, 1);
+            g.players[size_t(seat)].pathTokens = 3;
+            g.systems[size_t(qh)].space[size_t(q)].add(UnitType::Carrier, 1);
+            g.systems[size_t(qh)].space[size_t(q)].add(UnitType::Infantry, 4);
+            g.systems[size_t(qh)].space[size_t(q)].add(UnitType::Dreadnought, 2);
+            return true;
+        };
+        c.drive = [](const Game&, const Decision& d, int seat, Answer& a) {
+            if (d.player == seat && d.tag == Tag::Faction && d.ability == int(Ab::UydaiNarrow)) return a = one(1), true;
+            return false;
+        };
+        c.check = [](const MonRun& r, std::string& why) {
+            if (!steps(r, [&](const Step& s) { return s.player == r.seat && s.tag == Tag::Faction && s.ability == int(Ab::UydaiNarrow); }))
+                return why = "no question (Narrow Way at the invasion)", false;
+            if (!logHas(r, "spends a path token (Narrow Way)")) return why = "no path token spent", false;
+            return true;
+        };
+        cases.push_back(c);
+    }
+    // ---- Garstil on their own draw: a card back on the bottom, another drawn
+    {
+        MonCase c;
+        c.name = "Uydai: Garstil (own draw)";
+        c.faction = "uydai";
+        c.modules = kBR;
+        c.untilRound = 3;
+        c.setUp = [](Game& g, int seat) {
+            for (LeaderState& l : g.players[size_t(seat)].leaders)
+                if (l.leader >= 0 && kLeaders[l.leader].type == kAgent) l.status = kReady;
+            return true;
+        };
+        c.drive = [](const Game&, const Decision& d, int seat, Answer& a) {
+            if (d.player != seat || d.tag != Tag::Faction || d.ability != int(Ab::UydaiGarstilSwap)) return false;
+            for (const Option& o : d.options)
+                if (o.enabled && o.id >= 0) return a = one(o.id), true;
+            return false;
+        };
+        c.check = [](const MonRun& r, std::string& why) {
+            if (!logHas(r, "on the bottom and draws another (Garstil)")) return why = "no question (Garstil)", false;
+            return true;
+        };
+        cases.push_back(c);
+    }
+    // ---- Garstil for another player: they gain 1 commodity
+    {
+        MonCase c;
+        c.name = "Uydai: Garstil (another player)";
+        c.faction = "uydai";
+        c.modules = kBR;
+        c.untilRound = 3;
+        c.setUp = [](Game& g, int seat) {
+            for (LeaderState& l : g.players[size_t(seat)].leaders)
+                if (l.leader >= 0 && kLeaders[l.leader].type == kAgent) l.status = kReady;
+            g.players[size_t(seat)].commodities = 0;
+            return true;
+        };
+        c.drive = [](const Game&, const Decision& d, int seat, Answer& a) {
+            if (d.player == seat && d.tag == Tag::Faction && d.ability == int(Ab::UydaiGarstil)) return a = one(1), true;
+            if (d.player != seat && d.tag == Tag::Faction && d.ability == int(Ab::UydaiGarstilSwap))
+                for (const Option& o : d.options)
+                    if (o.enabled && o.id >= 0) return a = one(o.id), true;
+            return false;
+        };
+        c.check = [](const MonRun& r, std::string& why) {
+            if (!logHas(r, "another action card (Garstil)") && !logHas(r, "exploration (Garstil)") && !logHas(r, "secret objective (Garstil)") &&
+                !logHas(r, "relic (Garstil)"))
+                return why = "no question (Garstil for another player)", false;
+            if (!logHas(r, "on the bottom and draws another (Garstil)")) return why = "no card swapped", false;
+            return true;
+        };
+        cases.push_back(c);
+    }
+    // ---- Reides Lupaat: the top card of a deck seen, put on the bottom for 1 trade good
+    {
+        MonCase c;
+        c.name = "Uydai: Reides Lupaat";
+        c.faction = "uydai";
+        c.modules = kBR;
+        c.untilRound = 3;
+        auto done = std::make_shared<bool>(false);
+        c.setUp = [done](Game& g, int seat) {
+            *done = false;
+            Player& pl = g.players[size_t(seat)];
+            for (LeaderState& l : pl.leaders)
+                if (l.leader >= 0 && kLeaders[l.leader].type == kCommander) l.status = kReady;
+            pl.tradeGoods = 3;
+            return true;
+        };
+        c.drive = [done](const Game&, const Decision& d, int seat, Answer& a) {
+            if (d.player != seat) return false;
+            if (!*done && d.tag == Tag::ActionChoice && offers(d, 681)) return *done = true, a = one(681), true;
+            if (d.tag == Tag::Faction && d.ability == int(Ab::UydaiLupaatDeck) && offers(d, 0)) return a = one(0), true;
+            if (d.tag == Tag::Faction && d.ability == int(Ab::UydaiLupaatBottom) && offers(d, 1)) return a = one(1), true;
+            return false;
+        };
+        c.check = [](const MonRun& r, std::string& why) {
+            if (!logHas(r, "looks at the top card of the action card deck (Reides Lupaat)")) return why = "no question (Reides Lupaat)", false;
+            if (!logHas(r, "puts it on the bottom of the deck (Reides Lupaat)")) return why = "the card stayed on top", false;
+            return true;
+        };
+        cases.push_back(c);
+    }
+    // ---- Londor II: purged after activating a non-home system - their units count as adjacent to it
+    {
+        MonCase c;
+        c.name = "Uydai: Londor II";
+        c.faction = "uydai";
+        c.modules = kBR;
+        c.untilRound = 3;
+        auto at = std::make_shared<int>(-1);
+        c.setUp = [at](Game& g, int seat) {
+            const int home = g.players[size_t(seat)].homeSystem;
+            *at = -1;
+            for (int16_t a : g.systems[size_t(home)].adj) {
+                if (g.systems[size_t(a)].isHyperlane()) continue;
+                for (int16_t b : g.systems[size_t(a)].adj) {
+                    if (b == home || homeSys(g, b) || g.systems[size_t(b)].offBoard || g.systems[size_t(b)].d().anomalies || g.systems[size_t(b)].isHyperlane()) continue;
+                    if (std::find(g.systems[size_t(home)].adj.begin(), g.systems[size_t(home)].adj.end(), b) != g.systems[size_t(home)].adj.end()) continue;
+                    *at = b;
+                    break;
+                }
+                if (*at >= 0) break;
+            }
+            if (*at < 0) return false;
+            g.systems[size_t(home)].space[size_t(seat)].add(UnitType::Dreadnought, 2);
+            for (LeaderState& l : g.players[size_t(seat)].leaders)
+                if (l.leader >= 0 && kLeaders[l.leader].type == kHero) l.status = kReady;
+            return true;
+        };
+        c.drive = [at](const Game&, const Decision& d, int seat, Answer& a) {
+            if (d.player != seat) return false;
+            if (d.tag == Tag::Activate && offers(d, *at)) return a = one(*at), true;
+            if (d.tag == Tag::Faction && d.ability == int(Ab::UydaiHero)) return a = one(1), true;
+            return false;
+        };
+        c.check = [](const MonRun& r, std::string& why) {
+            if (!logHas(r, "opens the Obsidian Gate")) return why = "no question (Londor II)", false;
+            if (heroUnlocked(r.after, r.seat)) return why = "the hero wasn't purged", false;
+            return true;
+        };
+        cases.push_back(c);
+    }
+    // ---- Navigation Relays: ships leave a system holding their command token
+    {
+        MonCase c;
+        c.name = "Uydai: Navigation Relays";
+        c.faction = "uydai";
+        c.modules = kBR;
+        c.untilRound = 3;
+        auto at = std::make_shared<int>(-1);
+        c.setUp = [at](Game& g, int seat) {
+            Player& pl = g.players[size_t(seat)];
+            const int home = pl.homeSystem;
+            *at = adjWith(g, home, [&](int a) { return !homeSys(g, a) && !g.systems[size_t(a)].offBoard && !g.systems[size_t(a)].d().anomalies && !g.systems[size_t(a)].isHyperlane(); });
+            if (*at < 0) return false;
+            if (std::find(pl.techs.begin(), pl.techs.end(), int16_t(findTech("dsuydab"))) == pl.techs.end()) pl.techs.push_back(int16_t(findTech("dsuydab")));
+            g.systems[size_t(home)].space[size_t(seat)].add(UnitType::Dreadnought, 2);
+            g.systems[size_t(home)].tokens = uint16_t(g.systems[size_t(home)].tokens | (1u << seat));
+            return true;
+        };
+        c.drive = [at](const Game&, const Decision& d, int seat, Answer& a) {
+            if (d.player != seat) return false;
+            if (d.tag == Tag::Activate && offers(d, *at)) return a = one(*at), true;
+            if (d.tag == Tag::Faction && d.ability == int(Ab::UydaiRelays)) return a = one(1), true;
+            return false;
+        };
+        c.check = [](const MonRun& r, std::string& why) {
+            if (!logHas(r, "(Navigation Relays)")) return why = "no question (Navigation Relays)", false;
+            return true;
+        };
+        cases.push_back(c);
+    }
+    // ---- Desert Sage: a die rerolled in each round of a combat in its system
+    {
+        MonCase c;
+        c.name = "Uydai: Desert Sage";
+        c.faction = "uydai";
+        c.second = "sol";
+        c.modules = kBR;
+        c.untilRound = 3;
+        auto at = std::make_shared<int>(-1);
+        auto done = std::make_shared<bool>(false);
+        c.setUp = [at, done](Game& g, int seat) {
+            *done = false;
+            const int q = otherSeat(g, seat), home = g.players[size_t(seat)].homeSystem;
+            *at = adjWith(g, home, [&](int a) {
+                const SystemState& sy = g.systems[size_t(a)];
+                if (homeSys(g, a) || sy.offBoard || sy.d().anomalies || sy.isHyperlane()) return false;
+                for (int u = 0; u < kSides; ++u)
+                    if (!sy.space[size_t(u)].empty()) return false;
+                for (int16_t x : sy.planets)
+                    if (g.planets[size_t(x)].owner >= 0) return false;
+                return true;
+            });
+            if (*at < 0) return false;
+            g.players[size_t(seat)].fleet = 6;
+            g.players[size_t(seat)].tactic = 3;
+            g.systems[size_t(*at)].space[size_t(q)].add(UnitType::Destroyer, 2);
+            g.systems[size_t(*at)].space[size_t(q)].add(UnitType::Cruiser, 2);
+            // (their fleet already there: the combat comes when they activate it, whatever they move)
+            g.systems[size_t(*at)].space[size_t(seat)].add(UnitType::Flagship, 1);
+            g.systems[size_t(*at)].space[size_t(seat)].add(UnitType::Dreadnought, 3);
+            return true;
+        };
+        c.drive = [at, done](const Game&, const Decision& d, int seat, Answer& a) {
+            if (d.player != seat) return false;
+            if (!*done && d.tag == Tag::Activate && offers(d, *at)) return *done = true, a = one(*at), true;
+            return false;
+        };
+        c.check = [](const MonRun& r, std::string& why) {
+            if (!logHas(r, "(Desert Sage)")) return why = "no question (Desert Sage)", false;
+            return true;
+        };
+        cases.push_back(c);
+    }
+    // ---- Messiah Protocols: influence spent, 1 infantry on that many planets
+    {
+        MonCase c;
+        c.name = "Uydai: Messiah Protocols";
+        c.faction = "uydai";
+        c.modules = kBR;
+        c.untilRound = 3;
+        auto done = std::make_shared<bool>(false);
+        c.setUp = [done](Game& g, int seat) {
+            *done = false;
+            Player& pl = g.players[size_t(seat)];
+            if (std::find(pl.techs.begin(), pl.techs.end(), int16_t(findTech("dsuydag"))) == pl.techs.end()) pl.techs.push_back(int16_t(findTech("dsuydag")));
+            pl.tradeGoods = 3;
+            return true;
+        };
+        c.drive = [done](const Game&, const Decision& d, int seat, Answer& a) {
+            if (d.player != seat) return false;
+            if (!*done && d.tag == Tag::ActionChoice && offers(d, 682)) return *done = true, a = one(682), true;
+            return false;
+        };
+        c.check = [](const MonRun& r, std::string& why) {
+            if (!logHas(r, "infantry on their planets (Messiah Protocols)")) return why = "no question (Messiah Protocols)", false;
+            return true;
+        };
+        cases.push_back(c);
+    }
+    // ---- Eerie Predictions: its holder looks at a deck's top card at the start of the status phase, then the note goes back
+    {
+        MonCase c;
+        c.name = "Uydai: Eerie Predictions";
+        c.faction = "uydai";
+        c.second = "sol";
+        c.modules = kBR;
+        c.untilRound = 3;
+        c.setUp = [](Game& g, int seat) {
+            const int q = otherSeat(g, seat);
+            auto& mine = g.players[size_t(seat)].notes;
+            const int16_t n = makeNote(seat, kNoteFaction);
+            auto it = std::find(mine.begin(), mine.end(), n);
+            if (it == mine.end()) return false;
+            mine.erase(it);
+            g.players[size_t(q)].notes.push_back(n);
+            return true;
+        };
+        c.drive = [](const Game& g, const Decision& d, int seat, Answer& a) {
+            if (d.player != otherSeat(g, seat) || d.tag != Tag::Faction) return false;
+            if (d.ability == int(Ab::UydaiEerie)) {
+                for (const Option& o : d.options)
+                    if (o.enabled && o.id >= 0) return a = one(o.id), true;
+            }
+            if (d.ability == int(Ab::UydaiEerieTop)) return a = one(0), true;
+            return false;
+        };
+        c.check = [](const MonRun& r, std::string& why) {
+            if (!logHas(r, "(Eerie Predictions)")) return why = "no question (Eerie Predictions)", false;
+            if (!logHas(r, "and puts it on the bottom; the note goes back")) return why = "the card wasn't put on the bottom", false;
+            const Step* s = nullptr;
+            for (const Step& t : r.steps)
+                if (t.tag == Tag::Faction && t.ability == int(Ab::UydaiEerie)) {
+                    s = &t;
+                    break;
+                }
+            if (!s || s->phase != Phase::Status) return why = "Eerie Predictions outside the status phase", false;
+            return true;
+        };
+        cases.push_back(c);
+    }
+    // ---- Prescient Warriors: Death Commandos roll when destroyed - 6+ to the card, otherwise they take an infantry with them
+    {
+        MonCase c;
+        c.name = "Uydai: Death Commandos";
+        c.faction = "uydai";
+        c.second = "sardakk";
+        c.modules = kBR | kModThundersEdge;
+        c.untilRound = 4;
+        c.setUp = [](Game& g, int seat) {
+            const int q = otherSeat(g, seat);
+            const int qh = g.players[size_t(q)].homeSystem;
+            int at = -1;
+            for (int16_t a : g.systems[size_t(qh)].adj) {
+                for (int16_t px : g.systems[size_t(a)].planets)
+                    if (!isStation(g, px) && !homeSys(g, a) && g.systems[size_t(a)].planets.size() == 1) at = px;
+                if (at >= 0) break;
+            }
+            if (at < 0) return false;
+            Player& pl = g.players[size_t(seat)];
+            pl.techs.push_back(int16_t(findTech("inf2")));
+            pl.breakthrough = true;
+            pl.unit[int(UnitType::Infantry)] = int16_t(findUnit("death_commandos3"));
+            clearPlanet(g, at);
+            g.planets[size_t(at)].owner = int8_t(seat);
+            g.planets[size_t(at)].units[size_t(seat)].add(UnitType::Infantry, 2);
+            g.systems[size_t(qh)].space[size_t(q)].add(UnitType::Carrier, 1);
+            g.systems[size_t(qh)].space[size_t(q)].add(UnitType::Infantry, 4);
+            g.systems[size_t(qh)].space[size_t(q)].add(UnitType::Dreadnought, 2);
+            return true;
+        };
+        c.drive = [](const Game&, const Decision&, int, Answer&) { return false; };
+        c.check = [](const MonRun& r, std::string& why) {
+            if (!steps(r, [&](const Step& s) { return s.tag == Tag::Faction && s.ability == int(Ab::UydaiDeathKill); }) &&
+                !logHas(r, "Death Commandos return"))
+                return why = "no question (Death Commandos)", false;
+            if (std::strcmp(unitDef(r.after, r.seat, UnitType::Infantry).key, "death_commandos3") != 0) return why = "not Death Commandos any more", false;
+            return true;
+        };
+        cases.push_back(c);
+    }
+    // ---- ... those on the card come back at the end of their turn onto a legendary planet they control (Uikos, their home)
+    {
+        MonCase c;
+        c.name = "Uydai: Death Commandos return";
+        c.faction = "uydai";
+        c.modules = kBR | kModThundersEdge;
+        c.untilRound = 3;
+        c.setUp = [](Game& g, int seat) {
+            Player& pl = g.players[size_t(seat)];
+            pl.techs.push_back(int16_t(findTech("inf2")));
+            pl.breakthrough = true;
+            pl.unit[int(UnitType::Infantry)] = int16_t(findUnit("death_commandos3"));
+            pl.infantryOnCard = 2;
+            return uikosPlanet(g) >= 0 && g.planets[size_t(uikosPlanet(g))].owner == seat;
+        };
+        c.drive = [](const Game&, const Decision&, int, Answer&) { return false; };
+        c.check = [](const MonRun& r, std::string& why) {
+            if (!logHas(r, "2 of ") || !logHas(r, "Death Commandos return to the battle")) return why = "no question (Death Commandos return)", false;
+            if (logHas(r, "(Infantry II)") || logHas(r, "(Commando II)")) return why = "they came back as Infantry II too", false;
+            return true;
+        };
+        cases.push_back(c);
+    }
+    // ---- Hidden Oasis (Monuments+): a command token in its system at the start of their turn - swap the plan card
+    {
+        MonCase c;
+        c.name = "Uydai: Hidden Oasis";
+        c.faction = "uydai";
+        c.modules = kBR | kModMonuments;
+        c.untilRound = 3;
+        c.setUp = [](Game& g, int seat) {
+            const int x = monumentPlanet(g, seat);
+            if (x < 0) return false;
+            monumentOn(g, seat, x);
+            const int s = g.planets[size_t(x)].system;
+            g.systems[size_t(s)].tokens = uint16_t(g.systems[size_t(s)].tokens | (1u << seat));
+            g.players[size_t(seat)].uydaiPlan = 4;  // (a pass - with tactic tokens left: the AI swaps it)
+            return true;
+        };
+        c.drive = [](const Game&, const Decision& d, int seat, Answer& a) {
+            if (d.player == seat && d.tag == Tag::MonumentAbility && d.value == kMonAskUydai) return a = one(1), true;
+            return false;
+        };
+        c.check = [](const MonRun& r, std::string& why) {
+            if (!logHas(r, "swaps their plan card")) return why = "no question (Hidden Oasis)", false;
             return true;
         };
         cases.push_back(c);

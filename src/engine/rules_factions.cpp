@@ -346,6 +346,10 @@ void Rules::checkUnlocks() {
                     ok = pl.swCards != 0;
                 } else if (is("pharadncommander")) {  // (0.85.0) Avhkan: "ACTION: Destroy 2 of your infantry on each of 5 planets." (pharAction)
                     ok = pl.pharUnlock;
+                } else if (is("qhetcommander")) {  // (0.87.0) Ghaist Asmora: "Win 2 combats in 1 turn." (qhetWonCombat)
+                    ok = pl.qhetUnlock;
+                } else if (is("uydaicommander")) {  // (0.88.0) Reides Lupaat: "Lose control of a planet." (setControl)
+                    ok = pl.uydaiUnlock;
                 } else if (is("lizhocommander")) {
                     int n = 0;
                     for (int16_t t : G.dsTrap) n += t >= 0 ? 1 : 0;
@@ -427,6 +431,7 @@ void Rules::exhaustAgent(int p, int nth) {
 }
 
 void Rules::purgeHero(int p) {
+    // (0.89.0) Twilight's Fall: the paradigm in use is the first hero entry (tfHeroFirst) - its card goes with it (tfLeaderSync)
     int i = leaderIndex(G, p, kHero);
     if (i < 0) return;
     if (G.fixes < 8 && (G.modules & kModDiscordant) && breakthroughsOn(G)) dsbtPurged(p);  // Erasure Corps (0.43.0; fixes 8: purged())
@@ -479,7 +484,7 @@ std::vector<Option> Rules::factionActionOptions(int p, bool freeOnly) {
     } else if (canUseAgent(p, "nekro") && (!pl.actionCards.empty() || pl.tactic + pl.fleet + pl.strategy > 0))
         add(Ab::NekroAgent, true, "Agent: Nekro Malleon", "Discard an action card or spend a command token: gain 2 trade goods. Doesn't use your action.");
     if (freeOnly) return o;
-    if (fac(p, "sol") && pl.strategy > 0) {
+    if (tfab(p, "sol", tfa::OrbitalDrop) && pl.strategy > 0) {
         bool planet = false;
         for (int x : controlledPlanets(G, p))
             if (!isDMZ(G, x)) planet = true;
@@ -488,7 +493,7 @@ std::vector<Option> Rules::factionActionOptions(int p, bool freeOnly) {
     if (techReady(p, "pm") && pl.strategy > 0)
         add(Ab::ProductionBiomes, false, "Production Biomes", "Exhaust and spend 1 strategy token: gain 4 trade goods, another player gains 2.");
     // Z'eu Omega (Naalu agent, Codex 0.31.0): a player takes a tactical action without placing a command token
-    if (codexOn(G) && !teNaalu(G) && canUseAgent(p, "naalu"))  // (fixes 27: not with Thunder's Edge's own Z'eu)
+    if (codexOn(G) && !teNaalu(G) && !tfOn() && canUseAgent(p, "naalu"))  // (fixes 27: not with Thunder's Edge's own Z'eu)
         add(Ab::NaaluAgent, false, "Agent: Z'eu", leaderText(findLeader("naaluagent")));
     if (canUseAgent(p, "xxcha")) {
         bool any = false;
@@ -562,7 +567,7 @@ bool Rules::factionAction(int p, int option) {
             opts.push_back({-1, "Cancel", ""});
             int q = fpick(p, Ab::HacanAgent, "Carth of Golden Sands", opts, leaderText(findLeader("hacanagent")));
             if (q < 0) return false;
-            spendAgent(p, "hacan");
+            if (!spendAgent(p, "hacan")) return true;  // (0.89.1 Twilight's Fall: Shatter - exhausted without effect)
             agentUsedFor(p, q);
             if (q == p) {
                 const int before = pl.commodities;
@@ -583,7 +588,7 @@ bool Rules::factionAction(int p, int option) {
             for (int q : clockwiseFrom(G, p))
                 if (!G.players[q].eliminated) opts.push_back({q, q == p ? "Yourself" : pn(q), q == p ? "a tactical action without a token" : ""});
             const int q = fpick(p, Ab::NaaluAgent, "Z'eu: who takes the tactical action?", opts, leaderText(findLeader("naaluagent")));
-            spendAgent(p, "naalu");
+            if (!spendAgent(p, "naalu")) return true;  // (Shatter)
             if (q != p && G.fixes >= 2) agentDone(p, q);  // 0.43.0 (C3): a promised Z'eu
             abilityEvent(E, p, "Z'eu", pn(p) + " exhausts Z'eu: " + (q == p ? std::string("a tactical action") : pn(q) + " takes a tactical action") +
                                            " without a command token.");
@@ -602,7 +607,7 @@ bool Rules::factionAction(int p, int option) {
             opts.push_back({-1, "Cancel", ""});
             int x = fpick(p, Ab::XxchaAgent, "Ggrocuto Rinn: ready which planet?", opts, "", false, true);
             if (x < 0) return false;
-            spendAgent(p, "xxcha");
+            if (!spendAgent(p, "xxcha")) return true;  // (Shatter)
             const bool promisedTo = G.fixes >= 28 && G.planets[x].owner >= 0 && G.agentFor[size_t(p)] == G.planets[x].owner;
             agentUsedFor(p, G.planets[x].owner);
             G.planets[x].exhausted = false;
@@ -801,8 +806,9 @@ void Rules::startOfTurnFactions(int p) {
     Player& pl = G.players[p];
     startOfTurn2(p);  // Spy Net
     startOfTurn3(p);  // Creuss Iff, Chaos Mapping
-    // Infantry II / Spec Ops II: units on the card come back to the home system.
-    if (pl.infantryOnCard > 0) {
+    if (tfOn()) tfStartOfTurn(p);  // (0.89.0) Spec Ops Training, Ahk Syl Fier, the Vortexer, The Scarlet Knife
+    // Infantry II / Spec Ops II: units on the card come back to the home system. (0.87.0) Commando II (Qhet): to their docks
+    if (pl.infantryOnCard > 0 && !(brOn() && (qhetCommandosBack(p) || uydaiDeathWait(p)))) {  // (0.88.0: Death Commandos at the end)
         std::vector<Option> opts;
         // Unholy Abomination II (Cymiae, Discordant Stars): any planet they control
         const bool anywhere = (G.modules & kModDiscordant) && !std::strcmp(unitKey(G, p, UnitType::Infantry), "cymiae_infantry2");
@@ -901,6 +907,7 @@ bool Rules::afterActivation(int p, int sys) {
     }
     afterActivation2(p, sys);  // Neuroglaive, So Ata, Dirzuga Rophal, Duha Menaimon, I48S
     afterActivation3(p, sys);  // Icarus Drive, Taivra, Mendosa, Aetherstream, Aetherpassage
+    if (tfOn()) tfAfterActivate(p, sys);  // (0.89.0) Awaken, Courier Transport, Survival Instinct
     return false;
 }
 
@@ -928,7 +935,7 @@ void Rules::troAgent(int p, int sys) {
                     leaderText(findLeader("sardakkagent")));
     curFor_ = -1;
     if (!use) return;
-    spendAgent(s, "sardakk");
+    if (!spendAgent(s, "sardakk")) return;  // (Shatter)
     agentDone(s, p);
     int x = opts.size() == 1 ? opts[0].id : fpick(p, Ab::SardakkAgent, "T'ro: put 2 infantry on which planet?", opts, "", false, true);
     addUnits(p, UnitType::Infantry, 2, sys, x);
@@ -1025,7 +1032,7 @@ void Rules::ghomSekkus(int p, int sys) {
 
 // ------------------------------------------------------------------ strategy cards
 void Rules::afterDiplomacy(int p) {
-    if (!fac(p, "xxcha")) return;
+    if (!tfab(p, "xxcha", tfa::PeaceAccords)) return;  // (0.89.0: Twilight's Fall's card - after a strategy token is spent)
     // Peace Accords: an empty planet (not Mecatol Rex) next to one of your planets.
     std::vector<int> near;
     for (int y : controlledPlanets(G, p)) {
@@ -1036,7 +1043,8 @@ void Rules::afterDiplomacy(int p) {
     std::vector<Option> opts;
     for (size_t x = 0; x < G.planets.size(); ++x) {
         const PlanetState& ps = G.planets[x];
-        if (ps.owner == p || ps.destroyed || !std::strcmp(kPlanets[ps.def].key, "mr")) continue;
+        // (0.89.0) Twilight's Fall's Peace Accords: "does not contain the custodians token" - Mecatol Rex once they are gone
+        if (ps.owner == p || ps.destroyed || (!std::strcmp(kPlanets[ps.def].key, "mr") && !(tfOn() && G.custodiansRemoved))) continue;
         // (0.57.1, fixes 20 - tester) a space station is taken only by being alone there with ships (TE rulebook),
         // never as an "empty planet"
         if (G.fixes >= 20 && isStation(G, int(x))) continue;
@@ -1052,7 +1060,8 @@ void Rules::afterDiplomacy(int p) {
     }
     if (opts.empty()) return;
     opts.push_back({-1, "No planet", ""});
-    int x = fpick(p, Ab::PeaceAccords, "Peace Accords: take control of which planet?", opts, abilityText(G.players[p].faction, 0),
+    int x = fpick(p, Ab::PeaceAccords, "Peace Accords: take control of which planet?", opts,
+                  tfOn() ? std::string(kTfAbilities[tfa::PeaceAccords].text) : std::string(abilityText(G.players[p].faction, 0)),
                   false, true);
     if (x < 0) return;
     abilityEvent(E, p, "Peace Accords", pn(p) + " takes " + planetName(x) + " by Peace Accords.", G.planets[x].system);
@@ -1246,7 +1255,7 @@ int Rules::sucaban27(int p, int cost) {
         }
     }
     if (user < 0) return cost;
-    spendAgent(user, "jolnar");
+    if (!spendAgent(user, "jolnar")) return cost;  // (Shatter)
     agentDone(user, p);
     std::vector<Option> opts;
     for (int k = 0; k <= std::min(cost, infantryOnBoard(G, p)); ++k)
@@ -1305,7 +1314,7 @@ int Rules::sucaban(int p, int cost) {
                     leaderText(findLeader("jolnaragent")));
     curFor_ = -1;
     if (!use) return cost;
-    spendAgent(j, "jolnar");
+    if (!spendAgent(j, "jolnar")) return cost;  // (Shatter)
     agentDone(j, p);
     std::vector<Option> opts;
     for (int k = 0; k <= std::min(cost, infantryOnBoard(G, p)); ++k)
@@ -1358,6 +1367,11 @@ void Rules::infantryDestroyed(int p, int k) {
                        !std::strcmp(key, "cymiae_infantry2") ? 6  // (Impactor II / Unholy Abomination II, Discordant Stars)
                : !std::strcmp(key, "sol_infantry2")                                                                               ? 5
                                                                                                                                   : 0;
+    // (0.87.0) Commando II (Qhet, Blue Reverie): "After this unit is destroyed, place the unit on this card." - no roll
+    if (k > 0 && !std::strcmp(key, "qhet_infantry2") && brOn()) {
+        G.players[p].infantryOnCard = int8_t(std::min(120, G.players[p].infantryOnCard + k));
+        return;
+    }
     if (need == 0 || k <= 0) return;
     RollResult r;
     for (int i = 0; i < k; ++i) {
@@ -1383,7 +1397,7 @@ RollMods Rules::combatMods(int p, int opp, int sys, int planet, bool space) {
     } else if (space && G.fixes >= 8 && flagshipText(G, p, "jolnar")) {
         m.flagshipBonus = true;  // J.N.S. Hylarim through Valefar Assimilator Z (0.44.4)
     }
-    if (fac(p, "sardakk")) m.all(1);  // Unrelenting
+    if (tfab(p, "sardakk", tfa::Unrelenting)) m.all(1);  // Unrelenting
     if (flagshipAbility(G, p, "sardakk") && space && flagshipIn(G, p, sys))  // C'morran N'orr: +1 to the other ships
         for (int t : kShipIdx)
             if (UnitType(t) != UnitType::Flagship) m.perType[t] += 1;
@@ -1391,6 +1405,7 @@ RollMods Rules::combatMods(int p, int opp, int sys, int planet, bool space) {
     // Iconoclast (Naalu mech): +2 against an opponent with a relic fragment
     if (!space && fac(p, "naalu") && opp >= 0 && fragmentCount(G, opp) > 0 && mechAbilities(G) && !codexOn(G))
         m.perType[int(UnitType::Mech)] += 2;  // (Codex: Iconoclast Omega stops barrages instead - rules_combat)
+    if (tfOn()) tfCombatMods(p, opp, sys, planet, space, m);  // (0.89.0) Planesplitter, Starlancer XI
     combatMods3(p, opp, sys, planet, space, m);  // Rickar Rickani, Salai Sai Corian, Mordred
     combatMods4(p, opp, sys, planet, space, m);  // Arvicon Rex, Visz El Vir, Z-Grav Eidolon
     if ((G.modules & kModThundersEdge) && p >= 0 && p < G.numPlayers && sys >= 0) {  // Thunder's Edge factions (0.35.0)
@@ -1449,7 +1464,7 @@ void Rules::combatRoundStartFactions(int att, int def, int sys, int planet, bool
                     say(p, pn(p) + "'s Eidolon Maximum repairs itself.", sys);
                 }
         }
-    if (!space && planet >= 0 && (G.modules & kModThundersEdge)) proximaTargeting(att, def, planet);  // Last Bastion technology
+    if (!space && planet >= 0 && ((G.modules & kModThundersEdge) || tfOn())) proximaTargeting(att, def, planet);  // Last Bastion technology
     if (space) {
         for (int i = 0; i < 2; ++i) {
             int p = side[i];
@@ -1461,7 +1476,7 @@ void Rules::combatRoundStartFactions(int att, int def, int sys, int planet, bool
                 say(p, pn(p) + "'s Arc Secundus is repaired.", sys);
             }
             // Munitions Reserves
-            if (fac(p, "letnev") && G.players[p].tradeGoods >= 2 &&
+            if (tfab(p, "letnev", tfa::Munitions) && G.players[p].tradeGoods >= 2 &&
                 fyes(p, Ab::Munitions, "Munitions Reserves: pay 2 trade goods to reroll your misses this round?",
                      "You have " + std::to_string(G.players[p].tradeGoods) + " trade goods.")) {
                 G.players[p].tradeGoods = int8_t(G.players[p].tradeGoods - 2);
@@ -1508,8 +1523,7 @@ void Rules::combatRoundStartFactions(int att, int def, int sys, int planet, bool
                                       : "Exhaust Viscount Unlenn for " + pn(LB) + ": which of their ships rolls an extra die?",
                               opts, leaderText(findLeader("letnevagent")));
                 curFor_ = -1;
-                if (c >= 0) {
-                    spendAgent(L, "letnev");
+                if (c >= 0 && spendAgent(L, "letnev")) {  // (Shatter: no die)
                     mods[c / 16].extraDice[c % 16] += 1;
                     agentDone(L, LB);
                 }
@@ -1539,8 +1553,7 @@ void Rules::combatRoundStartFactions(int att, int def, int sys, int planet, bool
                                       : "Exhaust Evelyn DeLouis for " + pn(SB) + ": which of their ground forces rolls an extra die?",
                               opts, leaderText(findLeader("solagent")));
                 curFor_ = -1;
-                if (c >= 0) {
-                    spendAgent(S, "sol");
+                if (c >= 0 && spendAgent(S, "sol")) {  // (Shatter: no die)
                     mods[c / 16].extraDice[c % 16] += 1;
                     agentDone(S, SB);
                 }
@@ -1563,6 +1576,7 @@ void Rules::combatRoundStartFactions(int att, int def, int sys, int planet, bool
         }
     }
     combatRoundStart4(att, def, sys, planet, space, mods);  // Supercharge
+    if (tfOn()) tfCombatRoundStart(att, def, sys, planet, space, mods);  // (0.89.0) Supercharge's card, Starlancer II
     if (G.modules & kModDiscordant) dsCombatRoundStart(att, def, sys, planet, space);  // ATS Armaments, Clan's Favor, Trade Port II
 }
 
@@ -1680,7 +1694,7 @@ void Rules::afterSpaceRound(int att, int def, int sys) {
         int o = p == att ? def : att;
         for (int again = 0;; ++again) {
             Force& f = G.systems[sys].space[p];
-            if (!fac(p, "sardakk") || std::strcmp(unitKey(G, p, UnitType::Dreadnought), "sardakk_dreadnought2") != 0 ||
+            if (!(tfOn() ? tfHasUp(G, p, tfu::Exotrireme) : fac(p, "sardakk") && !std::strcmp(unitKey(G, p, UnitType::Dreadnought), "sardakk_dreadnought2")) ||
                 f.count(UnitType::Dreadnought) == 0 || !hasShips(G, o, sys))
                 break;
             if (again > 0 && G.fixes < 25) break;

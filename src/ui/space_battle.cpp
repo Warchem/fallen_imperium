@@ -1369,7 +1369,8 @@ struct SpaceBattle::Impl {
             const char* sn = voidfall::skyOf(tile);
             if (voidfall::picture(sn, b.pw(), b.ph(), sky)) {
                 b.pxBlit(sky, 0, 0);
-                b.fillRect(0, 0, area.w, area.h, rgb(8, 3, 16), fracNo ? 70 : 95);
+                const int lk = voidfall::look();  // (0.88.1) dimmed towards the look's own black: Cosmic Hatred warm, Artificial blue
+                b.fillRect(0, 0, area.w, area.h, lk == 1 ? rgb(6, 2, 2) : lk == 2 ? rgb(2, 6, 16) : rgb(8, 3, 16), fracNo ? 70 : 95);
                 painted = true;
                 if (fracNo) voidfall::skyPulse(sn, b.pw(), b.ph(), vfPulse);
             }
@@ -1490,13 +1491,19 @@ struct SpaceBattle::Impl {
             }
         } else if (back == Back::Rift) {  // a black hole sitting on the bottom edge
             const float px = X(0), py = Y(0.95f);
-            for (int i = 6; i >= 0; --i) b.fillCircle(px, py, (0.42f + 0.12f * float(i)) * R, rgb(110 + 15 * i, 50, 200), 26);
-            b.fillCircle(px, py, 0.42f * R, rgb(200, 160, 255), 160);
+            const int lk = retro::hd() ? voidfall::look() : 0;  // (0.88.1) in the painted looks' own colours: blood (Cosmic Hatred), cyan (Artificial)
+            for (int i = 6; i >= 0; --i)
+                b.fillCircle(px, py, (0.42f + 0.12f * float(i)) * R, lk == 1 ? rgb(90 + 15 * i, 8, 6) : lk == 2 ? rgb(10, 80 + 15 * i, 180) : rgb(110 + 15 * i, 50, 200), 26);
+            b.fillCircle(px, py, 0.42f * R, lk == 1 ? rgb(230, 206, 176) : lk == 2 ? rgb(150, 240, 255) : rgb(200, 160, 255), 160);
             b.fillCircle(px, py, 0.38f * R, rgb(0, 0, 0));
         } else if (back == Back::Nexus) {  // the giant wormhole of the Nexus below the fight
             const float px = X(0), py = Y(1.05f);
-            for (int i = 8; i >= 0; --i) b.fillCircle(px, py, (0.5f + 0.1f * float(i)) * R, i % 2 ? rgb(170, 60, 220) : rgb(90, 30, 140), 40);
-            b.fillCircle(px, py, 0.5f * R, rgb(20, 4, 30));
+            const int lk = retro::hd() ? voidfall::look() : 0;
+            for (int i = 8; i >= 0; --i)
+                b.fillCircle(px, py, (0.5f + 0.1f * float(i)) * R,
+                             lk == 1 ? (i % 2 ? rgb(160, 20, 12) : rgb(70, 8, 6)) : lk == 2 ? (i % 2 ? rgb(40, 200, 255) : rgb(160, 40, 200))
+                                     : i % 2 ? rgb(170, 60, 220) : rgb(90, 30, 140), 40);
+            b.fillCircle(px, py, 0.5f * R, lk == 1 ? rgb(8, 2, 2) : rgb(20, 4, 30));
         }
         // a faint hex grid (Advance Wars)
         {
@@ -2078,14 +2085,18 @@ struct SpaceBattle::Impl {
             const float pulse = 0.5f + 0.5f * std::sin(t * 2 * kPi * 6.f);
             c.fillCircle(X(0), Y(0.42f + 2.1f), (2.1f + 0.05f + 0.04f * pulse) * R, rgb(255, 120, 40), int(18 + 18 * pulse));
         } else if (back == Back::Rift) {
+            const int lk = retro::hd() ? voidfall::look() : 0;
             for (int i = 0; i < 36; ++i) {
                 const float k = float(i) / 36.f, a = k * 4 * kPi - t * 2 * kPi * 6.f, rr = (0.95f - 0.5f * k) * R;
-                c.fillCircle(X(0) + std::cos(a) * rr, Y(0.95f) + std::sin(a) * rr * 0.35f, 1.5f + 2.f * (1 - k), rgb(210, 180, 255), 200);
+                c.fillCircle(X(0) + std::cos(a) * rr, Y(0.95f) + std::sin(a) * rr * 0.35f, 1.5f + 2.f * (1 - k),
+                             lk == 1 ? rgb(230, 214, 190) : lk == 2 ? rgb(140, 240, 255) : rgb(210, 180, 255), 200);
             }
         } else if (back == Back::Nexus) {
+            const int lk = retro::hd() ? voidfall::look() : 0;
             for (int i = 0; i < 40; ++i) {
                 const float k = float(i) / 40.f, a = k * 6 * kPi + t * 2 * kPi * 4.f, rr = (1.3f - 0.75f * k) * R;
-                c.fillCircle(X(0) + std::cos(a) * rr, Y(1.05f) + std::sin(a) * rr * 0.4f, 1.5f + 1.5f * (1 - k), rgb(240, 140, 255), 190);
+                c.fillCircle(X(0) + std::cos(a) * rr, Y(1.05f) + std::sin(a) * rr * 0.4f, 1.5f + 1.5f * (1 - k),
+                             lk == 1 ? rgb(255, 90, 50) : lk == 2 ? rgb(140, 240, 255) : rgb(240, 140, 255), 190);
             }
         } else if (back == Back::Horizon && !planets.empty() && planets[0].shield) {
             // the shield shimmers

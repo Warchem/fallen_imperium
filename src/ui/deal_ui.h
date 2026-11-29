@@ -31,6 +31,9 @@ struct FactionWeb {
 };
 FactionWeb factionWebLayout(const ti::Game& g, Rect area, int viewer);
 // enabled (optional): players that can be chosen; the others are drawn dimmed.
+// the speaker token and (Twilight's Fall) the tyrant token: (x, top) = the top centre, w = the width
+void drawSpeakerToken(Canvas& c, float x, float top, float w, int alpha, uint32_t now);
+void drawTyrantToken(Canvas& c, float x, float top, float w, int alpha, uint32_t now);
 void drawFactionWeb(Canvas& c, const ti::Game& g, const FactionWeb& w, int viewer, int selected, uint32_t now,
                     const std::vector<bool>* enabled = nullptr);
 void drawWebLegend(Canvas& c, int x, int y);

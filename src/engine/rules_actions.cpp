@@ -50,6 +50,17 @@ const char* winText(Win w) {
         case Win::Elected: return "A player is being elected.";
         case Win::OutcomeResolve: return "The agenda outcome is about to be resolved.";
         case Win::Pass: return "You are passing.";
+        case Win::SpliceStart: return "A splice is beginning.";
+        case Win::SpliceDrawn: return "The cards for a splice were just drawn.";
+        case Win::SpliceEnd: return "A splice is ending.";
+        case Win::UnitDestroyed: return "One of your units was just destroyed.";
+        case Win::WouldDestroy: return "One of your units would be destroyed.";
+        case Win::GenomeExhausted: return "A player is exhausting a genome.";
+        case Win::CannonOffenseStep: return "The space cannon offense step of a tactical action.";
+        case Win::BeforeCannonRoll: return "You are about to roll dice for space cannon.";
+        case Win::RetreatAnnounced: return "You are announcing a retreat.";
+        case Win::CapacityRemove: return "You would remove ground forces for lack of capacity.";
+        case Win::ComponentResolved: return "Another player just resolved an action card's component action.";
         default: return "";
     }
 }
@@ -87,6 +98,7 @@ void Rules::drawActionCards(int p, int n, const std::string& why) {
         autoneticAfter(p);
         return;
     }
+    if (brOn()) garstilHand(p, drawn);  // (0.88.0) Garstil (Uydai agent): one of them back under the deck, another drawn
     E.revealed();
     for (int i = 0; i < drawn; ++i) {  // 0.29.0 (owner): your new cards open large (display only, not in the log)
         Event e;
@@ -98,7 +110,7 @@ void Rules::drawActionCards(int p, int n, const std::string& why) {
     say(p, pn(p) + " draws " + std::to_string(drawn) + " action card" + (drawn > 1 ? "s" : "") +
                (why.empty() ? "" : " (" + why + ")") + ".");
     // Scheming (Yssaril): draw 1 more, then discard 1 from the hand
-    if (fac(p, "yssaril") && why != "Scheming") {
+    if (tfab(p, "yssaril", tfa::Scheming) && why != "Scheming") {
         Player& pl = G.players[p];
         int before = int(pl.actionCards.size());
         drawActionCards(p, 1, "Scheming");
@@ -308,6 +320,10 @@ std::vector<Played> Rules::window(const WinCtx& c) {
                 for (int16_t s : salvageOf(p)) hand.push_back(s);  // (played as if in the hand)
                 if (pl.eliminated || hand.empty() || !canPlayActionCards(G, p) || ((silenced_ >> p) & 1)) break;
                 if (mutedFor_ >= 0 && p != mutedFor_) break;  // (fixes 27, Xxekir Grom) other players can't resolve abilities now
+                // (0.89.0) Crafty (Twilight's Fall): "During your turn of the action phase, players that have passed cannot play action cards."
+                if (tfOn() && G.phase == Phase::Action && G.activePlayer >= 0 && p != G.activePlayer && pl.passed &&
+                    tfAbility(G, G.activePlayer, tfa::Crafty))
+                    break;
                 std::vector<Option> opts;
                 for (int16_t card : hand) {
                     bool dup = std::find(used.begin(), used.end(), p * 1000 + int(card)) != used.end();
@@ -362,6 +378,7 @@ bool Rules::cardPlayable(int p, int card, const WinCtx& c) const {
     if (G.phase == Phase::Agenda && eventOn(G, kEvAtomics) && p >= 0 && p < G.numPlayers && !G.players[size_t(p)].atomics) return false;
     if (usCard(card)) return usCardPlayable(p, card, c);  // Uncharted Space (0.33.0)
     if (teCard(card)) return teCardPlayable(p, card, c);  // Thunder's Edge (0.34.0)
+    if (tfCard(card)) return tfCardPlayable(p, card, c);  // Twilight's Fall (0.89.0)
     if (monCard(card)) return false;  // (0.82.0) Monuments+'s cards are all ACTION: (componentCardUsable)
     const char* k = kActionCards[card].key;
     const Player& pl = G.players[p];
@@ -618,18 +635,24 @@ bool Rules::playActionCard(int p, int card, const WinCtx* c) {
     if (monumentsOn()) monActionCardPlayed(p);  // (0.82.0) Sector KVD-14 (Yssaril): "When another player plays an action card"
     // Sabotage (LRR: "when another player plays an action card other than Sabotage")
     // (Black Market Dealings can't be cancelled; Nip and Tuck, the Last Bastion's commander: none of their cards)
+    // (0.89.0) Shatter (Twilight's Fall): "When a player ... plays an action card other than Shatter: ... that action card is canceled"
+    // (Bio-Synthetic Synergy: "Your action cards cannot be canceled by \"Shatter\" action cards.")
+    const bool shatterable = tfOn() && !isKey(card, "tf-shatter") && !tfAbility(G, p, tfa::BioSynthetic);
     if (!isKey(card, "sabo") && !isKey(card, "blackmarketdealing") && !commanderUsable(G, p, "bastion")) {
         for (int q : windowOrder()) {
             if (q == p || G.players[q].eliminated || !canPlayActionCards(G, q) || ((silenced_ >> q) & 1)) continue;
+            if (tfOn() && G.phase == Phase::Action && G.activePlayer >= 0 && q != G.activePlayer && G.players[q].passed &&
+                tfAbility(G, G.activePlayer, tfa::Crafty))
+                continue;  // (Crafty)
             int sabo = -1;
             for (int16_t x : G.players[q].actionCards)
-                if (isKey(x, "sabo")) sabo = x;
+                if (isKey(x, "sabo") || (shatterable && isKey(x, "tf-shatter"))) sabo = x;
             if (sabo < 0) continue;
             int prev = curCard_, prevFor = curFor_;
             curCard_ = card;
             curFor_ = p;  // the AI sees who played it (Decision::targetPlayer)
-            int ch = pick(q, Tag::PlayActionCard, std::string("Cancel ") + kActionCards[card].name + " with Sabotage?",
-                          {{sabo, "Sabotage", std::string("Cancel ") + pn(p) + "'s " + kActionCards[card].name + "."},
+            int ch = pick(q, Tag::PlayActionCard, std::string("Cancel ") + kActionCards[card].name + " with " + kActionCards[sabo].name + "?",
+                          {{sabo, kActionCards[sabo].name, std::string("Cancel ") + pn(p) + "'s " + kActionCards[card].name + "."},
                            {-1, "Don't play a card", ""}},
                           std::string(kActionCards[card].name) + ": " + actionCardText(card));
             curCard_ = prev;
@@ -650,6 +673,13 @@ bool Rules::playActionCard(int p, int card, const WinCtx* c) {
             discard(false);
             return false;
         }
+    }
+    // (0.89.0) Triune (Twilight's Fall fighter upgrade): "You may remove 3 of your fighters from systems that contain or are adjacent to
+    // a player's units to cancel an action card played by that player."
+    if (shatterable && tfTriune(p, card)) {
+        say(p, std::string(kActionCards[card].name) + " is cancelled.");
+        discard(false);
+        return false;
     }
     // Instinct Training (Xxcha): cancel it for a strategy token (0.44.6, fixes 10: not Black Market Dealings - it can't be
     // cancelled)
@@ -674,6 +704,7 @@ void Rules::resolveCard(int p, int card, const WinCtx* c) {
     const int sys = c ? c->sys : -1;
     if (usResolve(p, card, c)) return;  // Uncharted Space (0.33.0)
     if (teResolve(p, card, c)) return;  // Thunder's Edge (0.34.0)
+    if (tfResolve(p, card, c)) return;  // Twilight's Fall (0.89.0)
     if (monResolve(p, card, c)) return;  // Monuments+ (0.82.0)
 
     // ---------- effects handled by the code that opened the window
@@ -1550,6 +1581,7 @@ bool Rules::componentCardUsable(int p, int card) const {
     if (!actionCardImplemented(card) || !actionCardIsComponent(card)) return false;
     if (usCard(card)) return usComponentUsable(p, card);  // Uncharted Space (0.33.0)
     if (teCard(card)) return teComponentUsable(p, card);  // Thunder's Edge (0.34.0)
+    if (tfCard(card)) return tfComponentUsable(p, card);  // Twilight's Fall (0.89.0)
     if (monCard(card)) return monComponentUsable(p, card);  // Monuments+ (0.82.0)
     if (is("arch_expedition")) {
         for (int x : controlledPlanets(G, p))
@@ -1792,6 +1824,7 @@ std::vector<Option> Rules::componentActionOptions(int p) {
 }
 
 bool Rules::componentAction(int p, int option) {
+    if (option >= 7000 && option < 7100) return tfParadigmAction(p, option - 7000);  // (0.89.0) Twilight's Fall's paradigms
     if (option >= 6000 + int(Ab::BtArborec) && option <= 6000 + int(Ab::BtYssaril)) return btAction(p, option - 6000);
     if (option >= 6000 + int(Ab::DsbtAxis) && option <= 6000 + int(Ab::DsbtKyro)) return dsbtAction(p, option - 6000);  // (0.43.0)
     if (option == 6000 + int(Ab::DsbtGledge)) return dsbtAction(p, option - 6000);  // (fixes 28, the Gledge review)
@@ -1820,6 +1853,7 @@ bool Rules::componentAction(int p, int option) {
         return false;
     }
     suffiAnUnlock(p, card);  // Keleres commander: 1 trade good after a component action card
+    if (tfOn()) tfComponentResolved(p, card);  // (0.89.0) Twinning
     return true;
 }
 
@@ -1924,7 +1958,7 @@ void Rules::transitDiodes(int p) {
     if (mine.empty()) return;
     std::vector<Option> units;
     // (0.44.9, fixes 13 - the owner's answer C9: the Titans' Hel-Titans (PDS that are ground forces) can go too)
-    const bool hel = G.fixes >= 13 && fac(p, "titans");
+    const bool hel = G.fixes >= 13 && helTitans(G, p);
     for (size_t x = 0; x < G.planets.size(); ++x) {
         const Force& f = G.planets[x].units[size_t(p)];
         if (f.groundForces() == 0 && !(hel && f.count(UnitType::PDS))) continue;

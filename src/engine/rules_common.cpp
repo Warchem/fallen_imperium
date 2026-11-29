@@ -218,6 +218,7 @@ std::string checkMovePlan(const Game& g, int p, int active, const std::vector<in
     std::map<int, Force> miniFrom;  // Miniaturization (Ral Nel): structures carried from these systems / planets
     std::map<int, Force> miniPlanet;
     const bool ralnel = isFaction(g, p, "ralnel");
+    const bool avatar = avatarMech(g, p);  // (0.89.88) Avatar of Mirrors: "a mech as well as a monument. It can be transported."
     for (size_t i = 0; i < data.size(); i += 4) {
         int from = data[i], loc = data[i + 1], t = data[i + 2], k = data[i + 3];
         if (from < 0 || from >= nsys) return "Bad system.";
@@ -233,7 +234,8 @@ std::string checkMovePlan(const Game& g, int p, int active, const std::vector<in
         UnitType ut = UnitType(t);
         // Floating factories (Saar) move as if they were ships; other structures never move - except the Ral Nel's
         // (Miniaturization: any ship carries them, no capacity needed)
-        if (isStructure(ut) && ralnel && !movesAsShip(g, p, ut)) {
+        const bool avatarHere = avatar && ut == UnitType::Monument;
+        if (isStructure(ut) && ralnel && !movesAsShip(g, p, ut) && !avatarHere) {
             Force& f = loc < 0 ? miniFrom[from] : miniPlanet[loc];
             f.add(ut, k);
             const Force& have = loc < 0 ? g.systems[from].space[p] : g.planets[loc].units[p];
@@ -241,7 +243,7 @@ std::string checkMovePlan(const Game& g, int p, int active, const std::vector<in
             if (loc >= 0) miniFrom[from].add(ut, 0);  // (marks the system)
             continue;
         }
-        if (isStructure(ut) && !(loc < 0 && movesAsShip(g, p, ut))) return "Structures can't move.";
+        if (isStructure(ut) && !(loc < 0 && movesAsShip(g, p, ut)) && !avatarHere) return "Structures can't move.";
         if (loc < 0) {
             Force& f = takeSpace[from];
             f.add(ut, k);
@@ -249,7 +251,7 @@ std::string checkMovePlan(const Game& g, int p, int active, const std::vector<in
         } else {
             const auto& pls = g.systems[from].planets;
             if (std::find(pls.begin(), pls.end(), loc) == pls.end()) return "Bad planet.";
-            if (!isGroundForce(ut)) return "Only ground forces can be picked up from planets.";
+            if (!isGroundForce(ut) && !avatarHere) return "Only ground forces can be picked up from planets.";
             auto& arr = perPlanet[loc];
             arr[t] += k;
             if (arr[t] > g.planets[loc].units[p].n[t]) return "Not that many units on that planet.";
@@ -283,6 +285,7 @@ std::string checkMovePlan(const Game& g, int p, int active, const std::vector<in
     const bool lightning = lightningDrives(g, p);  // Lightning Drives (Gledge): +1 for ships that carry no fighters / infantry
     int mechOnly = 0;                              // capacity of the ships that use it (mechs only)
     bool raidUsed = false;                         // Raid Leaders (Discordant Stars): one ship's capacity 2
+    int caracasUsed[2] = {0, 0};                   // (0.89.88) Caracas: destroyers / cruisers given capacity 1, counted
     std::map<int, int> vogulUsed;  // Eye of Vogul: system * 16 + type -> ships moved that way
     const int topMove = g.fx.mendosa && p == g.activePlayer ? maxShipMove(g) : 0;  // Captain Mendosa
     // 0.44.2 (fixes >= 7, tester: "with Fighter II the game always assumes they fly on their own - I cannot carry them"):
@@ -304,7 +307,8 @@ std::string checkMovePlan(const Game& g, int p, int active, const std::vector<in
             if (!k) continue;
             UnitType ut = UnitType(t);
             arriving.add(ut, k);
-            if (isGroundForce(ut) && !(ut == UnitType::Mech && eidolonShip(g, p))) {  // (Eidolon Maximum moves on its own, 0.44.4)
+            if ((isGroundForce(ut) && !(ut == UnitType::Mech && eidolonShip(g, p))) ||  // (Eidolon Maximum moves on its own, 0.44.4)
+                (avatar && ut == UnitType::Monument)) {                                   // (0.89.88: the Avatar of Mirrors is carried)
                 carried += k;
                 sources.insert(sys);
                 continue;
@@ -374,6 +378,16 @@ std::string checkMovePlan(const Game& g, int p, int active, const std::vector<in
             }
             int cap = unitDef(g, p, ut).capacity;
             int extra = 0;
+            // (0.89.88) Caracas: the destroyers / cruisers without a capacity that were in its system at the start of this tactical
+            // action carry 1 each
+            if (g.fx.caracasOwner == p && sys == g.fx.caracasSys && cap <= 0 && (ut == UnitType::Destroyer || ut == UnitType::Cruiser)) {
+                const int ci = ut == UnitType::Cruiser ? 1 : 0;
+                const int use = std::min(k, int(g.fx.caracasN[ci]) - caracasUsed[ci]);
+                if (use > 0) {
+                    extra += use;
+                    caracasUsed[ci] += use;
+                }
+            }
             if (g.modules & kModDiscordant) {
                 // Raid Leaders: the chosen ship carries 2
                 if (g.fx.dsRaidOwner == p && int(ut) == g.fx.dsRaidType && !raidUsed) {
@@ -823,6 +837,7 @@ bool Rules::yesNo(int p, Tag tag, const std::string& prompt, const std::string& 
 
 bool Rules::pay(int p, int amount, bool influence, const std::string& why, bool optional, int extraInfluence,
                 int tradeGoodsToo, bool mixed) {
+    if (tfOn() && !influence && amount > 0 && !tfExperimentalBusy_) amount -= tfExperimental(p, amount, why);  // (0.89.0) Experimental Genome
     // Ocean cards (Deepwrought, Thunder's Edge): planet cards worth 1 resource or 1 influence each
     if (const int oc = amount > 0 && !inOcean_ && !tgOnly_ ? oceansReady(G, p) : 0) {
         std::vector<Option> opts;
@@ -1167,6 +1182,8 @@ void Rules::destroyUnits(int p, UnitType t, int k, int sys, int planet, int byPl
     if (k <= 0) return;
     if (livingMetals_ && livingMetalsBlocks(p, removing_ ? "remove" : "destroy")) return;  // (0.83.0) Living Metals (Atokera)
     if ((G.modules & kModDiscordant) && !removing_ && p < G.numPlayers) k -= dsSaveUnits(p, t, k, sys, planet, byPlayer);  // Pustule (Kyro mech)
+    if (t == UnitType::Infantry && !removing_ && brOn() && monumentsOn() && p < G.numPlayers && k > 0) k -= qhetPools(p, k, sys, planet);  // (0.87.0)
+    if (tfOn() && !removing_ && p < G.numPlayers && k > 0) k -= tfDivinity(p, t, k, sys, planet, byPlayer);  // (0.89.0) Divinity
     if (k <= 0) return;
     // Silence of Stars (Li-Zho flagship, 0.43.0 D126): only an uncanceled hit can destroy it (not Direct Hit, a gravity
     // rift or an ability that destroys outright); being removed still works
@@ -1211,8 +1228,10 @@ void Rules::destroyUnits(int p, UnitType t, int k, int sys, int planet, int byPl
         G.players[size_t(p)].purgedUnits[int(t)] = uint8_t(G.players[size_t(p)].purgedUnits[int(t)] + k);
     if (G.modules & kModDiscordant) dsUnitsDestroyed(p, t, k, sys, planet, byPlayer);  // Raze, Chitin Hulk, Nauplius
     if (p >= G.numPlayers) return;  // (Thunder's Edge: neutral units have no abilities that answer to their losses)
+    if (brOn() && !removing_) qhetUnitsLost(p);  // (0.87.0) Data Recovery (Qhet)
     if (t == UnitType::Infantry && brOn()) pharInfantryLost(p, k, sys, planet);  // (0.85.0) Immortal (Pharad'n): captured; Sacrotitan
-    if (t == UnitType::Infantry && !removing_) infantryDestroyed(p, k);  // Infantry II / Spec Ops II
+    if (t == UnitType::Infantry && !removing_ && !(brOn() && uydaiCommandosDied(p, k, sys, planet)))  // (0.88.0) Death Commandos
+        infantryDestroyed(p, k);  // Infantry II / Spec Ops II
     if (t == UnitType::Infantry && !removing_ && (G.modules & kModDiscordant) && breakthroughsOn(G)) dsbtInfantryDied(p, planet, k);  // Dreamwalkers
     if (t == UnitType::Mech && G.players[size_t(p)].eidolonMax) eidolonLost(p);  // Absolute Synergy (Thunder's Edge)
     if (G.modules & kModThundersEdge) {  // Thunder's Edge factions (0.35.0)
@@ -1222,9 +1241,11 @@ void Rules::destroyUnits(int p, UnitType t, int k, int sys, int planet, int byPl
         if (G.fixes < 19) subatomicSplicer(p, t, k);  // Crimson technology
     }
     unitDestroyedFactions(p, t, k, sys, planet);  // Van Hauge, Brother Milor, Ipswitch, Salvage Operations
+    if (tfOn()) tfUnitDestroyed(p, t, k, sys, planet, byPlayer);  // (0.89.0) Yin Clone, Spec Ops Training, the singularities
+    if (tfOn() && !removing_) tfDestroyedWindow(p, t, sys, planet, byPlayer);  // (0.89.0) Lash, Atomize
     // (0.55.0, fixes 19: after Devour / The Terror Between - a ship the Vuil'raith capture isn't in the reinforcements
     // to be rebuilt; before, the same carrier came back at home AND sat on the Vuil'raith's sheet: 5 of 4 carriers)
-    if ((G.modules & kModThundersEdge) && G.fixes >= 19) subatomicSplicer(p, t, k);
+    if (((G.modules & kModThundersEdge) || tfOn()) && G.fixes >= 19) subatomicSplicer(p, t, k);
     // Self-Assembly Routines (0.44.8, fixes 12: destroyed only - not mechs removed, LRR 31.2)
     if (t == UnitType::Mech && owns(p, "sar") && (G.fixes < 12 || !removing_)) {
         gainTG(p, k);
@@ -1241,6 +1262,7 @@ void Rules::setControl(int planet, int p) {
     PlanetState& pl = G.planets[planet];
     int old = pl.owner;
     if (old == p) return;
+    if (old >= 0 && old < G.numPlayers && brUydai(G, old) && G.phase != Phase::Setup) G.players[size_t(old)].uydaiUnlock = true;  // (0.88.0)
     if (monumentsOn()) monDeploy(p, planet);  // (0.82.0) She Consumes Worlds (Vuil'raith): DEPLOY, capturing the structures
     // (fixes 25, owner's faction debug pass) control passing because of coexistence (Viper EX-23 / Research Team, Puppets
     // of the Blade, Viper Hollow - the old owner coexists by now): their structures stay, coexisting - "Coexisting
@@ -1306,6 +1328,7 @@ void Rules::setControl(int planet, int p) {
         window(w);
     }
     if (brOn() && pl.tomb) pharControl(planet, p);  // (0.85.0) Ancient Empire (Pharad'n): a tomb opened - before Integrated Economy
+    if (brOn()) qhetControl(planet, p);  // (0.87.0) Basilisk (Qhet mech)
     if (G.phase == Phase::Action && G.fixes < 9) integratedEconomy(p, planet);
     afterGainControl(planet, p, old);
     gainedControl3(planet, p, old);  // Scavenge, Scavenger Zeta, Reclamation
@@ -1330,6 +1353,7 @@ bool Rules::techReady(int p, const char* key) const {
 }
 
 void Rules::exhaustTech(int p, const char* key) {
+    if (tfOn() && !tfAliasExhausts(key)) return;  // (0.89.0) the Twilight's Fall ability with this text has no "exhaust this card"
     int t = findTech(key);
     if (t >= 0 && !G.players[p].techExhausted(t)) {
         G.players[p].exhaustedTechs.push_back(int16_t(t));
@@ -1339,6 +1363,10 @@ void Rules::exhaustTech(int p, const char* key) {
 
 void Rules::researchTech(int p, int tech, bool researched) {
     Player& pl = G.players[p];
+    if (tfOn()) {  // (0.89.0) Twilight's Fall: "If this occurs, players can take one of their faction technologies instead"
+        if (tech >= 0) tfGainTechnology(p, std::string("instead of ") + kTechs[tech].name);
+        return;
+    }
     if (tech < 0 || pl.hasTech(tech)) return;
     pl.techs.push_back(int16_t(tech));
     // 0.73.0 (owner 2026-11-19): the first war sun technology anyone gains, however it comes, gets the War Sun scene - once a game
@@ -1372,6 +1400,7 @@ void Rules::researchTech(int p, int tech, bool researched) {
         }
         // 0.44.4 (fixes 8): a flip breakthrough already gained goes on top of the new upgrade (Tribune, Eye of the Curator, Omni-Forgeworld)
         if (G.fixes >= 8 && (G.modules & kModDiscordant) && breakthroughsOn(G)) dsbtUnits(p);
+        if (brOn()) uydaiUnits(p);  // (0.88.0) Death Commandos on top of Infantry II (Prescient Warriors)
     }
     if (researched) researchAgreement(p, tech);  // Jol-Nar's note
     // Nekro Acidos (Nekro commander): an action card after gaining a technology
@@ -1517,6 +1546,7 @@ void Rules::enforceFleetIn(int p, int s) {
         int over2 = capacityOverflow(G, p, s);
         if (over2 > 0) {
             int cmask = (1 << int(UnitType::Fighter)) | (1 << int(UnitType::Infantry)) | (1 << int(UnitType::Mech));
+            if (avatarMech(G, p)) cmask |= 1 << int(UnitType::Monument);  // (0.89.88) the Avatar of Mirrors, carried
             chooseRemovals(p, s, over2, cmask, "no capacity");
         }
     }
@@ -1610,9 +1640,11 @@ void Rules::removeExcessCapacity(int p, int sys) {
     // so Brother Milor's fighters fight on)
     const bool fighting = G.fixes >= 14 && inSpaceCombat_ && sys == combatSys_;
     int over = fighting ? 0 : capacityOverflow(G, p, sys);
+    if (over > 0 && tfOn() && tfMeteor(p, sys, over)) over = capacityOverflow(G, p, sys);  // (0.89.0) Meteor
     if (over > 0) {
         int mask = (1 << int(UnitType::Fighter)) | (1 << int(UnitType::Infantry)) | (1 << int(UnitType::Mech));
         if (fightersFree(G, p)) mask &= ~(1 << int(UnitType::Fighter));  // Fighter II: only ground forces need room
+        if (avatarMech(G, p) && !unitDef(G, p, UnitType::Monument).spaceOnly) mask |= 1 << int(UnitType::Monument);  // (0.89.88) Avatar of Mirrors
         chooseRemovals(p, sys, over, mask, "no capacity");
     }
     if (fleetUseIn(G, p, sys) > fleetLimit(G, p) && !(sys == fleetDeferSys_ && p == G.activePlayer)) enforceFleetIn(p, sys);  // (0.58.5)
