@@ -153,7 +153,11 @@ std::string savePath(const std::string& id) {
     return (slash == std::string::npos ? std::string() : p.substr(0, slash + 1)) + "league-" + id + ".ti4";
 }
 bool gameSaved(const std::string& id) { return GameSession::fileExists(savePath(id)); }
-int keptFaction(const std::string& id) { return profile::getInt(K(id, "faction"), -1); }
+int keptFaction(const std::string& id) {
+    const int f = profile::getInt(K(id, "faction"), -1);
+    // (0.90.02) a Mahact king kept from the 0.89.x / 0.90.0 league drafts (offered by mistake): chosen again
+    return f >= 0 && f < ti::kFactionCount && ti::kFactions[f].source == ti::Source::TwilightsFall ? -1 : f;
+}
 void setKeptFaction(const std::string& id, int f) {
     profile::setInt(K(id, "faction"), f);
     profile::save();
@@ -222,6 +226,9 @@ std::vector<int> factionPool(const LeagueDef* d) {
         if (fd.source == ti::Source::BlueReverie &&
             (!(d->modules & ti::kModBlueReverie) || !ti::brInPool(f, ti::kBrLevel, profile::brUnlockedMask())))
             continue;
+        // (0.90.02, owner 2026-11-29 23:37 "Are twilight's fall factions being offered in League Drafts?" - they were) the Mahact kings
+        // only through Twilight's Fall's own setup, as in New Game and the random deal (rules_round.cpp)
+        if (fd.source == ti::Source::TwilightsFall) continue;
         if (league::listHas(d->banned, fd.key)) continue;
         if (d->pool == league::kPoolOnly && !league::listHas(d->favoured, fd.key)) continue;  // (0.88.6) those factions alone
         v.push_back(f);

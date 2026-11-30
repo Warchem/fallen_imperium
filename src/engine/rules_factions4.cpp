@@ -1220,7 +1220,9 @@ void Rules::replenished4(int p) {
     for (int t = 0; t < kUnitTypes; ++t) {
         UnitType ut = UnitType(t);
         int c2 = unitCost2(G, p, ut);
-        if (isStructure(ut) || c2 <= 0 || c2 > 2 * value || unitsForPlacement(G, p, ut) <= 0) continue;
+        // (fixes 51) "from their reinforcements": only what is there (unitsForPlacement also counted units on the board, and capture()
+        // then took nothing)
+        if (isStructure(ut) || c2 <= 0 || c2 > 2 * value || (G.fixes >= 51 ? unitsAvailable(G, p, ut) : unitsForPlacement(G, p, ut)) <= 0) continue;
         opts.push_back({t, std::string("Capture a ") + unitTypeName(ut), std::to_string((c2 + 1) / 2) + " resources"});
     }
     if (opts.empty()) return;

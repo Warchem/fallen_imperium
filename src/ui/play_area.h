@@ -15,7 +15,7 @@ class Canvas;
 
 namespace playarea {
 
-enum class Kind { Note, Hero, Techs, Objective, Policy, Order, Omen, Sowing, Relic, Law, Superweapon };
+enum class Kind { Note, Hero, Techs, Objective, Policy, Order, Omen, Sowing, Relic, Law, Superweapon, Captured };
 
 struct Item {
     Kind kind = Kind::Note;
@@ -25,7 +25,8 @@ struct Item {
     int faction = -1;    // emblem (kFactions index)
     int unit = -1;       // UnitType (Axis Orders)
     int note = -1;       // the promissory note (Kind::Note)
-    int value = 0;       // die face (Omen), trade goods (Sowing), objective (Objective; -1 face down), side (Policy: 1 = "-")
+    int value = 0;       // die face (Omen), trade goods (Sowing), objective (Objective; -1 face down), side (Policy: 1 = "-"),
+                         // how many (Captured)
     bool dim = false;    // used / exhausted
     bool glow = false;   // a card only the viewer may see (Oracle AI)
     std::string kindLine;  // what kind of card, for the play-area window (0.43.4)

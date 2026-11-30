@@ -4,7 +4,7 @@ An unofficial fan-made digital version of **Twilight Imperium 4th Edition** for 
 (Linux) and the Miyoo Mini Plus handheld, played against computer opponents (3 to 8 players, or hot-seat with
 friends).
 
-**Current version: 0.90.0 (Pre-Beta).** Downloads are on the [Releases](../../releases) page.
+**Current version: 0.90.02 (Pre-Beta).** Downloads are on the [Releases](../../releases) page.
 
 > Unofficial fan project. Twilight Imperium is a trademark of Fantasy Flight Games; this project is not
 > affiliated with or endorsed by Fantasy Flight Games or Asmodee. It is free and not for sale.
@@ -44,6 +44,11 @@ friends).
 The full list, version by version, is in `GUIDE.txt` (in the download, and `package/README.txt` here). Games
 started with an older version keep their own rules, so old saves replay exactly as before.
 
+- **0.90.02 - Twilight's Fall fixes (all three platforms).** The eight Mahact kings now have their own lines and voices
+  in negotiations and combat; captured units show in the faction sheet's play area; the Ravenous Genome offers only
+  units really in the other player's reinforcements; the production screen counts Amalgamation's captured units in the
+  price it shows; the Career's league drafts no longer offer the Twilight's Fall kings; Galactic Crisis Pact with
+  Construction places the command token from your reinforcements, as the agenda says.
 - **0.90.0 - Twilight's Fall complete, and the last Miyoo Mini build.** From here on the game is made for Windows
   and the Steam Deck only; the Miyoo version is complete as it stands. Two more fixes from a tester: the
   Investment Genome (Artuno) readied by Temporal Command Suite now pays out its trade goods, and Twilight's Fall's
@@ -75,9 +80,9 @@ printed text.
 - **Windows:** unzip `TI4-Windows-<version>.zip` and run `TwilightImperium.exe`.
 - **Steam Deck / Linux:** unpack `TI4-SteamDeck-<version>.tar.gz` and run `TwilightImperium.sh` (on the Deck you
   can add it to Steam as a non-Steam game). See `README.txt` inside the download.
-- **Miyoo Mini Plus (OnionOS):** unzip `TI4-Miyoo-0.90.0.zip` onto the SD card (it goes into
-  `App/TwilightImperium`) and start it from the Apps list. 0.90.0 is the last Miyoo build: later versions are
-  for Windows and the Steam Deck only.
+- **Miyoo Mini Plus (OnionOS):** unzip `TI4-Miyoo-0.90.02.zip` onto the SD card (it goes into
+  `App/TwilightImperium`) and start it from the Apps list. 0.90.02 (fixes on top of 0.90.0) is the last Miyoo build:
+  later versions are for Windows and the Steam Deck only.
 - `GUIDE.txt` (in the download, and `package/README.txt` here) explains the controls and lists what is new in
   each version.
 

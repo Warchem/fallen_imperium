@@ -4,6 +4,8 @@
 #pragma once
 #include <cstdint>
 #include <memory>
+#include <string>
+#include <vector>
 
 #include "core/input.h"
 #include "engine/state.h"
@@ -42,6 +44,8 @@ std::unique_ptr<InfoScreen> makeMonumentScreen(const ti::Game& g, int human);  /
 // (0.88.2) shared with the faction overview (ui/faction_table.cpp): the faction's own pieces in one line (label + value,
 // empty label: nothing to show; `viewer` decides what is face down) and what it holds from galactic events.
 void factionSpecialLine(const ti::Game& g, int p, int viewer, std::string& label, std::string& value);
+// (0.90.02) a player's captured units, one line per player they came from ("Radiant Aur: 1 dreadnought", "Tokens: 2 infantry")
+std::vector<std::string> capturedLines(const ti::Game& g, int p, bool shortNames);
 std::string factionEventsLine(const ti::Game& g, int p);
 
 // (0.89.93, owner: Twilight's Fall "Before we draft kings, if I go to the negotiations web and click on a person, the game crashes";

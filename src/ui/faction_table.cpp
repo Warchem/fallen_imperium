@@ -198,6 +198,7 @@ struct PlayItem {
     int faction = -1;
     bool dim = false, alliance = false, relic = false;
     int relicIdx = -1;  // (0.89.93: Mobius's card picture)
+    int unit = -1;      // (0.90.02) a captured unit: its picture
 };
 std::vector<PlayItem> playItems(const Game& g, int p, int viewer) {
     std::vector<PlayItem> out;
@@ -212,6 +213,7 @@ std::vector<PlayItem> playItems(const Game& g, int p, int viewer) {
         pi.dim = it.dim;
         pi.relic = it.kind == playarea::Kind::Relic;
         if (pi.relic) pi.relicIdx = it.value;
+        if (it.kind == playarea::Kind::Captured) pi.unit = it.unit;
         if (it.kind == playarea::Kind::Note && it.note >= 0 && noteType(int16_t(it.note)) == kNoteAlliance)  // an Alliance card: the commander it lends
             for (const AllianceView& a : al)
                 if (a.faction == it.faction && a.commander >= 0) {
@@ -758,6 +760,14 @@ void drawPlay(Canvas& c, const Game& g, int p, int viewer, uint32_t pc, uint32_t
         if (it.relic && artcard::has(artcard::Kind::Relic, it.relicIdx)) {  // (0.89.93) the relic's picture down the left
             artcard::picture(c, artcard::Kind::Relic, it.relicIdx, Rect{cr.x + 4, cr.y + 4, 40, ch - 8}, now, 255, it.dim);
             ix = 50;
+        } else if (it.unit >= 0 && it.unit < kUnitTypes) {  // (0.90.02) a captured unit: its picture in its owner's colour, their emblem
+            static const char* kArt[kUnitTypes] = {"unit/carrier", "unit/cruiser",  "unit/destroyer", "unit/dreadnought", "unit/fighter",
+                                                   "unit/flagship", "unit/warsun",  "unit/infantry",  "unit/mech",        "unit/pds",
+                                                   "unit/spacedock", "unit/flagship", nullptr};
+            ix = 44;
+            if (kArt[it.unit] && !icons::drawUnitArt(c, kArt[it.unit], float(cr.x + 23), float(cr.y + ch / 2 + 4), 34, 30, it.col))
+                c.fillCircle(float(cr.x + 23), float(cr.y + ch / 2 + 4), 9.f, it.col);
+            if (it.faction >= 0) drawFactionIcon(c, it.faction, cr.x + 4, cr.y + 4, 14, 255);
         } else if (it.faction >= 0) drawFactionIcon(c, it.faction, cr.x + 6, cr.y + 6, 20, it.dim ? 110 : 255);
         else icons::draw(c, "relic", cr.x + 6, cr.y + 6, 20, it.dim ? 110 : 255);
         drawText(c, FONT_XS, cr.x + ix, cr.y + 6, fitText(FONT_XS, it.name, cw - ix - 6), it.dim ? theme::faint : it.alliance ? rgb(170, 225, 250) : rgb(240, 242, 250));

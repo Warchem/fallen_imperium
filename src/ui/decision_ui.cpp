@@ -1406,7 +1406,9 @@ protected:
                 counts[r.a] = r.value;
                 units += r.value;
             }
-        int cost = std::max(0, productionCost(g_, d_.player, counts) - d_.value) + terrafactoryExtra(g_, d_.player, d_.system, counts);
+        // (0.90.02) what the engine charges: captured units paying (Amalgamation) come off, as in the question's own check
+        const int captured = d_.value >= 1000 ? 0 : amalgamationSavings(g_, d_.player, counts);
+        int cost = std::max(0, productionCost(g_, d_.player, counts) - d_.value - captured) + terrafactoryExtra(g_, d_.player, d_.system, counts);
         if (d_.planet >= 0 && d_.costCap > 0)  // Integrated Economy (after 0.44.4): the cost limit, not a unit count
             return {"Combined cost " + std::to_string(unitsCostValue(g_, d_.player, counts)) + " / " + std::to_string(d_.costCap) + "    Pay " +
                     std::to_string(cost) + " (you can spend " + std::to_string(spendable(g_, d_.player, false)) + ")"};
@@ -1418,6 +1420,7 @@ protected:
                 back += std::max(0, counts[t] - unitsAvailable(g_, d_.player, UnitType(t)) - amalgamationOwn(g_, d_.player, UnitType(t)));
             if (back) out.push_back(std::to_string(back) + (back > 1 ? " units come" : " unit comes") + " off the board (none left in reinforcements)");
         }
+        if (captured > 0) out.push_back("Captured units pay " + std::to_string(captured) + " (Amalgamation)");
         return out;
     }
     bool hasSuggestion() const override { return true; }
@@ -1700,7 +1703,8 @@ public:
                 counts[r.a] = r.value;
                 units += r.value;
             }
-        const int cost = std::max(0, productionCost(g_, d_.player, counts) - d_.value) + terrafactoryExtra(g_, d_.player, d_.system, counts);
+        const int cost = std::max(0, productionCost(g_, d_.player, counts) - d_.value - (d_.value >= 1000 ? 0 : amalgamationSavings(g_, d_.player, counts))) +
+                         terrafactoryExtra(g_, d_.player, d_.system, counts);
         radial::centre(c, cx, cy, 42.f, "Confirm", units ? std::to_string(units) + (units == 1 ? " unit, " : " units, ") + std::to_string(cost) + " res" : "nothing",
                        true, now);
         hits::addButton(Rect{int(cx) - 40, int(cy) - 40, 80, 80}, Btn::Start);

@@ -1833,6 +1833,9 @@ void Rules::productionCore(int p, int sys, int capacityLimit, bool viaWarfare, b
     // (0.89.88) The Flesh Cathedral: "You may spend captured infantry as if they were resources when producing units on this planet."
     const int cathedral = monumentsOn() && tfOn() ? cathedralInfantry(G, p, sys) : 0;
     if (cathedral > 0) d.context += " The Flesh Cathedral: your " + std::to_string(cathedral) + " captured infantry can pay as resources.";
+    // (0.90.02, owner 2026-11-29 22:20: building from captured units in Twilight's Fall) the words only - the rule is unchanged
+    if (tfOn() && discount < 1000 && !G.players[size_t(p)].captured.empty() && facAb(G, p, "cabal", tfa::Amalgamation))
+        d.context += " Amalgamation: each captured unit pays for 1 unit of its type you produce.";
     d.validate = [gp, p, sys, capacityLimit, discount, shipsOnly, typeMask, costCap, must, cathedral](const Answer& a) -> std::string {
         std::string e = checkProducePlan(*gp, p, sys, a.data, capacityLimit, typeMask, false, gp->fixes >= 32);
         if (!e.empty()) return e;

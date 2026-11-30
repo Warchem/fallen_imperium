@@ -30,6 +30,15 @@ int leagueRunTest(const std::string& outDir) {
     leaguerun::begin(d->id, seed);
     std::printf("leaguerun: %s - %d players, target %d, %d games\n", d->name, d->players, d->target, d->maxGames);
     int games = 0, problems = 0;
+    // (0.90.02, owner 2026-11-29 23:37: the Mahact kings were in the league drafts) no league deals a Twilight's Fall king
+    for (const league::LeagueDef* l : league::all()) {
+        int kings = 0;
+        for (int f : leaguerun::factionPool(l)) kings += ti::kFactions[f].source == ti::Source::TwilightsFall ? 1 : 0;
+        if (kings) {
+            ++problems;
+            std::printf("leaguerun: %s offers %d Twilight's Fall kings\n", l->id, kings);
+        }
+    }
     for (; games < stopAfter && leaguerun::active(d->id); ++games) {
         const uint32_t ds = leaguerun::draftSeed(d->id, seed * 2654435761u + uint32_t(games));
         leaguerun::Table t = leaguerun::planTable(d, ds);

@@ -1652,13 +1652,48 @@ private:
 // ======================================================================== faction sheet
 }  // namespace
 
+// (0.90.02, owner 2026-11-29 22:24 "Captured units are not showing at the faction sheet play area in twilights fall") a player's
+// captured units, by whose they were: "Radiant Aur: 1 dreadnought" ... and "Tokens: 2 infantry" (fighters / ground forces are
+// tokens, LRR 17.3). `shortNames`: the factions' short names (the narrow panels)
+std::vector<std::string> capturedLines(const Game& g, int p, bool shortNames) {
+    std::vector<std::string> out;
+    if (p < 0 || p >= g.numPlayers) return out;
+    const Player& pl = g.players[size_t(p)];
+    std::vector<int> owners;
+    for (int16_t x : pl.captured)
+        if (std::find(owners.begin(), owners.end(), x / 16) == owners.end()) owners.push_back(x / 16);
+    std::sort(owners.begin(), owners.end());  // (the tokens - owner 15 - last)
+    for (int o : owners) {
+        int n[kUnitTypes] = {};
+        for (int16_t x : pl.captured)
+            if (x / 16 == o) ++n[x % 16];
+        std::string s;
+        for (int t = 0; t < kUnitTypes; ++t)
+            if (n[t]) s += (s.empty() ? "" : ", ") + std::to_string(n[t]) + " " + unitTypeName(UnitType(t), n[t] > 1);
+        std::string who = o == kCapturedToken ? std::string("Tokens")
+                          : o == p             ? std::string("Your own")
+                          : o >= 0 && o < g.numPlayers && g.players[size_t(o)].faction >= 0
+                              ? std::string(shortNames ? factionShortName(g.players[size_t(o)].faction) : kFactions[g.players[size_t(o)].faction].name)
+                              : playerName(g, o);
+        out.push_back(who + ": " + s);
+    }
+    return out;
+}
+
 // (0.88.2) the faction's own pieces in one line - captured units, plots, debt tokens, ... (the faction sheet, the faction overview)
 void factionSpecialLine(const Game& g_, int p, int human_, std::string& special, std::string& value) {
     special.clear();
     value.clear();
     if (p < 0 || p >= g_.numPlayers) return;
     const Player& pl = g_.players[size_t(p)];
-        if (isFaction(g_, p, "cabal")) {
+        if (tfOn(g_)) {  // (0.90.02) Twilight's Fall: anyone can capture (the Ravenous Genome, Amalgamation, Vortexer, ...)
+            if (pl.captured.empty()) return;
+            special = "Captured units";
+            int n[kUnitTypes] = {};
+            for (int16_t x : pl.captured) ++n[x % 16];
+            for (int t = 0; t < kUnitTypes; ++t)
+                if (n[t]) value += (value.empty() ? "" : ", ") + std::to_string(n[t]) + " " + unitTypeShort(UnitType(t));
+        } else if (isFaction(g_, p, "cabal")) {
             special = "Captured units";
             int n[kUnitTypes] = {};
             for (int16_t x : pl.captured) ++n[x % 16];

@@ -1143,7 +1143,14 @@ void Rules::resolveOutcome(int a, int o, const std::vector<int>& votedFor, const
             G.pending.push_back(pe);
         }
     } else if (is("crisis")) {
-        for (int q : clockwiseFrom(G, G.speaker)) secondaryForFree(q, o);
+        // (fixes 52, a player's report via the owner 2026-11-29 23:45 "the Galactic Crisis Pact is not applied correctly") "command
+        // tokens placed by the ability are placed from a player's reinforcements instead" - Construction's secondary placed no token
+        // at all (as Acquiescence: "you do not have to spend or place a command token"); now one from the reinforcements, as Absol's
+        for (int q : clockwiseFrom(G, G.speaker)) {
+            absolCrisisReinf_ = G.fixes >= 52;
+            secondaryForFree(q, o);
+            absolCrisisReinf_ = false;
+        }
     } else if (is("disarmament")) {
         int owner = G.planets[o].owner;
         int gained = 0;

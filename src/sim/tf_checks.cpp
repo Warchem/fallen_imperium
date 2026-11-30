@@ -977,6 +977,110 @@ int tfDebugCheck(const std::string&) {
                    std::to_string(there) + " war sun in the active system" + (r.refused.empty() ? "" : ", REFUSED: " + r.refused[0]));
     }
 
+    // ---- 25. (0.90.02, rules 51) the Ravenous Genome offers only units really in the other player's reinforcements: none of q3's
+    // destroyers are (1 on the board, the rest captured) - 50 offered "Capture a destroyer" too: capture() then took nothing
+    for (int fx : {51, 50}) {
+        TfCase c;
+        c.name = "ravenous reinforcements";
+        c.fixes = fx;
+        c.actor = o;
+        c.act = 700 + int(Ab::HacanAgent);
+        const int q3 = 3;
+        bool asked = false, destroyer = false, other = false;
+        int ty = -1;
+        c.setup = [&](Game& g) {
+            give(g, o, TfDeck::Genome, tfg::Silver);
+            give(g, f, TfDeck::Genome, tfg::Ravenous);
+            g.players[q3].commodities = 0;
+            const int home = g.players[q3].homeSystem;
+            // a ship type q3 has on the board: the rest captured by a fourth player (none left in the reinforcements)
+            ty = -1;
+            for (UnitType t : {UnitType::Destroyer, UnitType::Cruiser, UnitType::Carrier}) {
+                int on = 0;
+                for (const SystemState& ss : g.systems) on += ss.space[size_t(q3)].count(t);
+                if (on > 0 && unitCost2(g, q3, t) <= 2 * commodityValue(g, q3)) {
+                    ty = int(t);
+                    break;
+                }
+            }
+            if (ty < 0) return false;
+            for (int k = unitsAvailable(g, q3, UnitType(ty)); k > 0; --k) g.players[4].captured.push_back(int16_t(q3 * 16 + ty));
+            return home >= 0 && unitsAvailable(g, q3, UnitType(ty)) == 0;
+        };
+        c.drive = [&](const Game& g, const Decision& d, Answer& a) {
+            if (d.player == o && d.prompt.find("Carth of Golden Sands") == 0) {
+                a = Answer{};
+                a.picks = {q3};
+                return true;
+            }
+            if (d.player == f && d.prompt.find("The Stillness of Stars") != std::string::npos) {
+                asked = true;
+                if (std::getenv("TI4_TFDEBUG"))
+                    std::printf("  ravenous: fixes %d, %s's %s available %d\n", g.fixes, kFactions[g.players[q3].faction].key, unitTypeName(UnitType(ty)), unitsAvailable(g, q3, UnitType(ty)));
+                for (const Option& op : d.options) {
+                    if (op.id == ty) destroyer = true;
+                    else if (op.id >= 0) other = true;
+                }
+                a = Answer{};
+                a.picks = {-1};
+                return true;
+            }
+            return false;
+        };
+        TfResult r = tfRun(c);
+        report(fx == 51 ? "25a Ravenous Genome: only units in the reinforcements (rules 51)" : "25b ... (rules 50)",
+               r.setUp && r.acted && asked && other && (fx == 51 ? !destroyer : destroyer),
+               std::string(asked ? "offered" : "NOT offered") + ", " + (ty >= 0 ? unitTypeName(UnitType(ty)) : "?") + " " + (destroyer ? "offered" : "not offered"));
+    }
+
+    // ---- 26. (0.90.02) building from captured units in Twilight's Fall: a king with the Amalgamation card and a captured cruiser
+    // produces a cruiser at home with nothing to pay - the captured one pays (the production question says so)
+    {
+        TfCase c;
+        c.name = "amalgamation";
+        c.fixes = 51;
+        c.actor = f;
+        c.seed = 8550;
+        int home = -1, before = 0;
+        bool said = false;
+        c.setup = [&](Game& g) {
+            give(g, f, TfDeck::Ability, tfa::Amalgamation);
+            home = g.players[f].homeSystem;
+            bool dock = false;
+            for (int16_t y : g.systems[size_t(home)].planets)
+                if (g.planets[size_t(y)].units[f].count(UnitType::SpaceDock)) dock = true;
+            if (!dock) return false;
+            for (int y : controlledPlanets(g, f)) g.planets[size_t(y)].exhausted = true;
+            g.players[f].tradeGoods = 0;
+            g.players[f].commodities = 0;
+            g.players[f].captured.clear();
+            g.players[f].captured.push_back(int16_t(o * 16 + int(UnitType::Cruiser)));
+            g.systems[size_t(home)].space[f] = Force();
+            before = 0;
+            return true;
+        };
+        c.drive = [&](const Game&, const Decision& d, Answer& a) {
+            if (d.player != f) return false;
+            if (d.tag == Tag::Activate) return a = Answer{}, a.picks = {home}, true;
+            if (d.tag == Tag::Movement) return a = Answer{}, true;
+            if (d.tag == Tag::Production && d.kind == DecisionKind::Produce) {
+                said = d.context.find("Amalgamation:") != std::string::npos;
+                a = Answer{};
+                a.data.assign(size_t(kUnitTypes) + 1, 0);
+                a.data[int(UnitType::Cruiser)] = 1;
+                a.data[kUnitTypes] = -1;
+                return true;
+            }
+            return false;
+        };
+        TfResult r = tfRun(c);
+        const int made = home >= 0 ? r.end.systems[size_t(home)].space[f].count(UnitType::Cruiser) - before : -1;
+        const size_t left = r.end.players[f].captured.size();
+        report("26 Amalgamation: a captured cruiser pays for a cruiser", r.setUp && r.acted && r.refused.empty() && said && made == 1 && left == 0,
+               std::to_string(made) + " cruiser made, " + std::to_string(left) + " captured left" + (said ? "" : ", NOT explained") +
+                   (r.refused.empty() ? "" : ", REFUSED: " + r.refused[0]));
+    }
+
     std::printf("tfdebug: %d cases, %d wrong\n", done, bad);
     return bad == 0 ? 1 : 0;
 }

@@ -1,0 +1,405 @@
+# Twilight's Fall (0.90.02, owner 2026-11-29 22:15 "Voices and lines aren't in for twilights fall"): the eight Mahact kings
+# (kFactions 70-77). Negotiation, greetings and combat in one section each, like br.txt. The voices follow the sounds the owner
+# kept on 2026-11-26 (tools/sound_drafts/draft14.cpp) and the kings' names and units; written here for him to review
+# (BRIEF.md: "factions the owner was unsure about"). Every player in a Twilight's Fall game is a king, so {them} is always one
+# of these names.
+
+[redtf]
+name: Ruby Monarch
+voice: A machine-hearted sovereign of red crystal - clipped, exact and cold as a cutting edge; measures every deal in tolerances and treats rivals as parts to be cut away.
+offer: Terms calculated, {them}. The margin is acceptable on both sides. Accept, and the engine runs smoothly.
+offer: The Monarch offers a clean cut. Nothing wasted. Nothing left jagged.
+offer: Precision serves us both, {them}. This exchange is measured to the last fraction.
+friendly: You have run true, {them}. The Monarch extends this - no calculation required.
+threat: Withdraw, {them}. The edge is already drawn, and the Monarch never needs a second pass.
+vote: Lend your voice to the Monarch, {them}. The outcome is already machined - only your place in it is open.
+accept: Accepted. Tolerances met.
+accept: Agreed, {them}. The parts fit. The engine turns.
+decline: Rejected. The measurements are wrong.
+decline: No. That offer is a flaw, and the Monarch removes flaws.
+counter: Recalibrated. These are the correct dimensions, {them}.
+betray: Our arrangement has reached the end of its service, {them}. The Monarch is cutting you loose - cleanly.
+betrayed: You broke the mechanism, {them}. Every gear in the crown now turns toward you.
+yield: Take it, {them}. A loss within tolerance. The Monarch has logged the cost.
+yield: Conceded. The figure is recorded beside your name, {them}. Figures are repaid.
+hello: Signal received, {them}. The Monarch is listening. Be exact.
+hello: A new frequency. State your purpose - the Monarch does not idle.
+neighbour: Your border runs against ours, {them}. Keep it straight, and nothing needs cutting.
+neighbour: So close, {them}. Within reach of the edge. Choose your words with care.
+partner: Our last exchange ran without fault, {them}. The Monarch prefers repeatable results.
+partner: You have been a reliable part, {them}. Another cycle?
+kept: Your word held under load, {them}. The Monarch has raised your rating.
+kept: Promise delivered to specification. Well made, {them}.
+broken: You broke your word, {them}. A cracked part is replaced, not repaired.
+broken: Fault detected in your promises. The Monarch will test every word of yours twice.
+clash: You struck the Monarch's hulls, {them}. Damage logged. Repayment scheduled.
+clash: Your guns scratched our crystal, {them}. Rubies remember the hand that marked them.
+leader: You run ahead of the field, {them}. Machines that run hot are the first to break.
+leader: The galaxy bends toward you, {them}. The Monarch has already measured where it snaps.
+warm: {them}. A clean signal. The Monarch welcomes it.
+warm: Your frequency is trusted, {them}. Speak freely - for once.
+wary: Speak, {them}. The Monarch is still calibrating your worth.
+wary: Your readings are uncertain, {them}. Keep this exchange short.
+hostile: You are a fault in the system, {them}. Speak before you are corrected.
+hostile: The Monarch hears you, {them} - through clenched gears. Talk.
+attack: The edge descends, {them}. Hold still - it is quicker that way.
+attack: Engines at full heat. The Monarch cuts through your fleet, {them}.
+defend: You attack the Monarch, {them}? Every crystal hull here is a blade turned outward.
+defend: A poor calculation, {them}. You will feel the error shortly.
+invade: Your world is raw stone, {them}. The Monarch has come to cut it into shape.
+invade: Forces landing. Your planet will be machined to the Monarch's design, {them}.
+hold: This ground is fitted to the crown, {them}. It does not come loose.
+hold: Every tower here is set in red crystal. You will not pry it out, {them}.
+rematch: You again, {them}. The Monarch kept the measurements of your fleet.
+mecatol: Mecatol Rex is the keystone, {them}. The Monarch will be the one to set it.
+home: You bring war to the Monarch's own forge, {them}? Then the whole furnace answers.
+
+[orangetf]
+name: Aur
+voice: A booming sun-king of fervent faith - proclaims, blesses and condemns; every deal is a holy offering and every rival a heretic waiting for the fire.
+offer: The light shines on this bargain, {them}. Accept it, and stand within the radiance.
+offer: Hear the word of Aur! A blessed exchange - gift for gift, flame for flame.
+offer: Bring your offering to the sun, {them}, and the sun gives back in kind.
+friendly: You have walked in the light, {them}. Receive this - a blessing freely given.
+threat: Depart, {them}, or burn! The sun does not ask twice. It only rises.
+vote: The heavens have spoken, {them}! Raise your voice with Aur and be counted among the faithful.
+accept: Blessed! It is accepted.
+accept: The light approves, {them}. So it shall be!
+decline: No! That offer is ash in the mouths of the faithful.
+decline: Refused. The sun will not shine on such a bargain.
+counter: Not as you offer it. Here are the terms the light demands, {them}.
+betray: The fire must be fed, {them}, and your faith was always thin. Burn.
+betrayed: Heretic! You broke faith with the sun, {them}, and the sun forgets nothing.
+yield: Take it, {them}. Even the sun sets... and it rises again, hotter.
+yield: Aur yields - for now. Every candle you light tonight, {them}, I will remember.
+hello: Hail, {them}! You stand before Radiant Aur. Speak, and be heard by the sun.
+hello: The light falls upon a new face. Come forward and speak your prayer, {them}.
+neighbour: Your worlds sit in the glow of my fires, {them}. Be a good neighbour, and stay warm.
+neighbour: So near the sun, {them}. Near enough to bask - or to burn.
+partner: Our last offering pleased the light, {them}. Let us make another.
+partner: You have given faithfully before, {them}. The sun remembers its pilgrims.
+kept: Your oath held true, {them}. The light shines on you today.
+kept: A promise honoured! Rejoice, {them} - the sun is pleased.
+broken: You broke your oath, {them}. The fire has heard, and the fire is patient.
+broken: The sun sees every shadow you have cast, {them}. Faithless. Faithless!
+clash: You raised your guns against the radiance, {them}. Pray I am merciful. I rarely am.
+clash: Your fleet struck at Aur, {them}. The pyres are already being built.
+leader: You climb high, {them}. Higher than the faithful should. Wings of wax melt near the sun.
+leader: The galaxy kneels to you, {them}? Only one throne may stand beneath the sun.
+warm: {them}! A friend of the flame. Come, warm yourself.
+warm: Blessings upon you, {them}. The light has favoured you.
+wary: Speak, {them}. The light has not yet decided what you are.
+wary: Your faith is untested, {them}. Choose your words as you would choose a prayer.
+hostile: Heretic. Say what you came to say, {them}, before the pyre is lit.
+hostile: The sun hears you, {them}. It is not pleased. Speak.
+attack: Behold the dawn, {them}! It comes for your fleet in fire!
+attack: For the light! Burn, {them} - burn and be purified!
+defend: You dare strike at the sun, {them}? Come closer. Feel the heat.
+defend: The faithful do not break, {them}. They blaze.
+invade: The light descends upon your world, {them}! Kneel, or be cleansed.
+invade: Pilgrims of fire, make planetfall! This world belongs to the sun, {them}.
+hold: This world is consecrated, {them}. Every stone here burns for Aur.
+hold: Holy ground, {them}. You will not set foot on it while the sun still rises.
+rematch: You return, {them}? The fire has been waiting for you.
+mecatol: Mecatol Rex shall be the altar, {them}, and Aur shall light it.
+home: You march upon the sun's own seat, {them}? Then be consumed by its heart!
+
+[yellowtf]
+name: Avarice
+voice: A jovial, greedy king of gold - chuckles, haggles and counts; everything and everyone has a price, and he means to collect it with interest.
+offer: Heh heh... a fine little bargain, {them}. Profitable for you - and a touch more profitable for me.
+offer: Everything has a price, {them}. I have named mine. Generous, isn't it?
+offer: Let the coins do the talking. They are so much more honest than kings.
+friendly: For you, {them}, a gift. Well... an investment. Heh. Take it.
+threat: Leave, {them}, or I will buy the guns that remove you. I can afford a great many guns.
+vote: A voice is a currency like any other, {them}. Spend yours with me - I always pay my debts. Eventually.
+accept: Done! Heh heh. A pleasure doing business.
+accept: Accepted, {them}. The vault opens - and closes - with such a lovely sound.
+decline: No, no, no. Far too cheap for Avarice.
+decline: Heh. Bring me something that glitters, {them}.
+counter: Close, {them}, close! Just a few small adjustments in my favour - here.
+betray: Nothing personal, {them}. Someone simply offered me more. Someone always does.
+betrayed: You cheated me, {them}? Me? Oh, you will pay for that - with interest. So much interest.
+yield: Take it, {them}. Take it! But I keep the ledger, and the ledger never forgets.
+yield: Fine. Fine! Call it a loan, {them}. Every loan comes due. Heh... heh.
+hello: Ah, a new customer! Welcome, {them}. What can Avarice sell you today?
+hello: {them}! Come in, come in. Mind the gold - it bites.
+neighbour: Neighbours, {them}! Such a convenient distance for trade. Or for collecting.
+neighbour: Your worlds sit right beside my vaults, {them}. Tempting. For both of us. Heh.
+partner: Our last trade still makes me smile, {them}. Shall we make me smile again?
+partner: A valued customer returns! Heh heh. Welcome back, {them}.
+kept: You paid what you promised, {them}. How rare. How delightful.
+kept: A debt honoured! I may even lower your interest, {them}. Slightly.
+broken: You broke your word, {them}. Your credit with Avarice is... reduced. To nothing.
+broken: A bad debt, {them}. I collect bad debts personally.
+clash: You shot at my ships, {them}. Do you know what those hulls cost? You will.
+clash: Your guns damaged my property, {them}. I have already sent you the bill.
+leader: You are winning, {them}. Winners always have so much worth taking. Heh.
+leader: At the top, {them}? The higher the price, the harder the fall.
+warm: My favourite customer! Speak, {them}, speak.
+warm: {them}, my friend - and friends get the better prices.
+wary: Speak, {them}. I am still deciding what you are worth.
+wary: Hm. Your account is... uncertain, {them}. Cash only today.
+hostile: You owe me, {them}. Talk fast - time is money.
+hostile: The vault is closed to you, {them}. But I will listen. Listening is free. For now.
+attack: Your fleet is worth more as scrap, {them}. I have come to collect it.
+attack: Heh heh... a hostile takeover, {them}. Everything you own, at a discount.
+defend: You attack my treasure, {them}? I paid for every gun now pointed at you.
+defend: Do not touch the gold, {them}. Ever.
+invade: Your world has assets, {them}. I have come to liquidate them.
+invade: Repossession, {them}! Your planet is mine, on account.
+hold: Every mine on this world is mine, {them}. Every single one.
+hold: This planet is collateral, {them}, and I never release collateral.
+rematch: You again, {them}? I still have the invoice from last time.
+mecatol: Mecatol Rex - the richest seat in the galaxy, {them}. Naturally it belongs in my vault.
+home: My vaults, {them}? You came for my vaults? Every coin in them will fight you!
+
+[greentf]
+name: Lakoe
+voice: A feral king of thorns and roots - a low growl giving way to a whisper; patient as creeping growth, speaks of rot, bloom, roots and the thorns that wait.
+offer: Grrhh... a bargain, {them}. Take it gently. Thorns prick the hands that grab.
+offer: The roots offer this... quietly... as they offer everything. Accept, and grow.
+offer: Something to share, {them}. Seed for seed. Bloom for bloom... hrrr.
+friendly: You have let us grow beside you, {them}. Take this... a flower without thorns.
+threat: Leave, {them}... before the roots close over your ships. They are already beneath you.
+vote: Whisper your voice to Lakoe, {them}... the thorns will remember which way you leaned.
+accept: Hrrr... yes. It takes root.
+accept: Accepted, {them}... let it grow.
+decline: Grrhh. No. That offer is rot.
+decline: The roots refuse it... they taste the poison in it.
+counter: Not like that... grrhh... like this, {them}. Let it grow our way.
+betray: The vine always strangles what it climbs, {them}... you knew that... surely you knew.
+betrayed: You cut the roots, {them}... grrrhhh... now every thorn grows toward you.
+yield: Take it, {them}... the root bends... the root waits... the root remembers.
+yield: Hrrr... yours, {them}. For a season. Seasons turn.
+hello: A new scent on the wind... speak, {them}. Lakoe is listening.
+hello: Grrhh... {them}. Step softly. The ground here is alive.
+neighbour: Your worlds lie close... so close, {them}... the roots can almost touch them.
+neighbour: Neighbours, {them}... vines cross borders without asking. Remember that.
+partner: Our last trade fed the roots, {them}... feed them again.
+partner: You have tended this garden before, {them}... hrrr... come tend it again.
+kept: Your word held, {them}... like an old root in a storm.
+kept: A promise kept... the thorns are sheathed for you, {them}.
+broken: You broke your word, {them}... grrhh... rot spreads from one bad branch.
+broken: A withered promise, {them}... and Lakoe prunes withered things.
+clash: You struck the garden, {them}... every cut grows back sharper.
+clash: Grrrhhh... your guns burned our groves, {them}. Ash makes rich soil... for thorns.
+leader: You grow tall, {them}... tall trees catch the lightning first.
+leader: The tallest stalk in the field, {them}... the thorns are climbing toward it already.
+warm: {them}... welcome. The thorns lie down for you.
+warm: A friend of the roots... speak freely, {them}.
+wary: Speak, {them}... Lakoe smells something on you. Not yet decided what.
+wary: Careful, {them}... the ground has not decided whether to hold you.
+hostile: Grrhh... {them}. Speak... and then leave the garden.
+hostile: The thorns are turned toward you, {them}... say your words quickly.
+attack: Grrrhhh... the thicket closes, {them}. Nothing escapes the thicket.
+attack: The bloom opens, {them}... and inside the bloom... thorns.
+defend: You come into the brambles, {them}? Hrrr... they have been waiting.
+defend: Every branch here bites, {them}. Come closer.
+invade: The roots go down into your world, {them}... deep... deeper...
+invade: Grrhh... let your planet be overgrown, {them}. It was always going to be.
+hold: The roots hold this world, {them}... pull, and the whole planet comes with them.
+hold: Thorns on every hill, {them}... you will bleed for every step.
+rematch: You again, {them}... the scars you left have grown thorns.
+mecatol: Mecatol Rex... old stone, {them}. Lakoe will crack it open with roots.
+home: The heart of the grove, {them}? Grrrhhh... then the whole forest wakes.
+
+[bluetf]
+name: Saint
+voice: A holy knight-king - clear, formal and severe; speaks of oaths, honour and the blade, offers fair terms to the worthy and judgement to the oathbreaker.
+offer: I offer fair terms, {them}, as one sovereign to another. Take my hand, and my blade stays sheathed.
+offer: An honest exchange, sworn on steel. The Saint does not haggle; the Saint keeps faith.
+offer: Let this bargain be our oath, {them} - plainly made and plainly kept.
+friendly: You have stood with honour, {them}. Accept this, as a knight accepts a token from a friend.
+threat: Withdraw, {them}. I will not ask a second time - the second time, I draw.
+vote: Stand with the Saint, {them}, and give your voice to what is right. Honour remembers its allies.
+accept: Sworn. It is accepted.
+accept: So be it, {them}. My word is given, and my word is steel.
+decline: No. There is no honour in those terms.
+decline: Refused, {them}. I will not put my name to that.
+counter: Not so. Here are terms an honest sovereign could swear to, {them}.
+betray: Forgive me, {them}. The oath I keep is to the crown, and today the crown demands your fall.
+betrayed: You broke your oath to the Saint, {them}. Draw, then. This will not go unanswered.
+yield: Take it, {them}. A knight may yield the field. He never yields the debt of honour.
+yield: Yours, {them}, by threat and not by right. The Saint will remember the difference.
+hello: Well met, {them}. The Saint of Swords hears you. Speak with honour.
+hello: Greetings, {them}. Say what you came to say - plainly, as a sovereign should.
+neighbour: Our borders meet, {them}. Let them meet as good neighbours - with swords at rest.
+neighbour: So close, {them}. Close enough to clasp hands. Or cross blades. Choose well.
+partner: Our last bargain was honourably kept, {them}. I would make another.
+partner: You have dealt fairly with me, {them}. The Saint does not forget the fair.
+kept: You kept your word, {them}. There is a knight in you yet.
+kept: Promise fulfilled. You have my respect, {them}.
+broken: You broke your word, {them}. An oathbreaker's word is worth nothing to the Saint.
+broken: Dishonour, {them}. I will hear you - but I will not believe you.
+clash: You drew steel against the Saint, {them}. Do not expect me to forget it.
+clash: Your fleet struck mine, {them}. Honour demands an answer, and it will have one.
+leader: You stand above the others, {them}. A crown so high draws every blade toward it.
+leader: You lead the galaxy, {them}. Lead it well - or the Saint will challenge you for it.
+warm: My friend, {them}. Your company is an honour.
+warm: Welcome, {them}. Between us, words are as good as oaths.
+wary: Speak, {them}. I have not yet taken your measure.
+wary: Your honour is unproven, {them}. Choose your words with care.
+hostile: Speak, {them}. My blade is drawn, and my patience is short.
+hostile: You stand before the Saint as a foe, {them}. Say your piece.
+attack: Steel bared, {them}! Face me with honour, or not at all.
+attack: For the oath and the crown! Have at you, {them}!
+defend: You challenge the Saint, {them}? Then I accept. On guard.
+defend: My shield holds, {them}, and behind it my blade waits.
+invade: Knights, descend! This world will answer to the Saint, {them}.
+invade: I lay claim to your world, {them}, by right of the sword.
+hold: This ground is sworn to me, {them}. Every knight here would fall before yielding it.
+hold: You will not take this world, {them}. Not while a single blade still stands.
+rematch: We meet again, {them}. I hoped we would. Our last duel was unfinished.
+mecatol: Mecatol Rex deserves a worthy keeper, {them}. The Saint has sworn to be one.
+home: You strike at the Saint's own hall, {them}? Then every sword in it rises.
+
+[purpletf]
+name: Viroset
+voice: A soaring herald-king - high, theatrical and proud; proclaims every deal as a decree, speaks of himself as Viroset, of wings, heights and the storms only he can fly through.
+offer: Hear the proclamation of Viroset! Terms are offered to {them} - and how gracious they are.
+offer: Let it be known across the stars: Viroset deals with you today. Be worthy of it.
+offer: A bargain, announced from on high. Viroset does not stoop - but he will reach down, {them}.
+friendly: Viroset proclaims {them} a friend of the wing! Receive this gift, and be glad.
+threat: It is decreed, {them}: leave, or the storm comes down upon you on wings of light.
+vote: Viroset calls upon {them} to lend a voice! Let the heavens hear which side you chose.
+accept: Proclaimed! The bargain stands.
+accept: So it is announced, {them}. Viroset accepts.
+decline: Denied! Viroset does not lower himself to such terms.
+decline: The herald has heard - and the herald says no.
+counter: Your terms are rewritten as Viroset decrees, {them}. Read them, and rejoice.
+betray: Hear the final proclamation, {them}: our pact is ended, and the wings turn against you.
+betrayed: You betray Viroset, {them}? Let it be cried from every star - you will be hunted from them all.
+yield: Take it, {them}. Viroset folds his wings... for the moment. Only for the moment.
+yield: Let it be recorded that Viroset yielded, {them}. Let it also be recorded that he remembers.
+hello: Behold, {them} - Viroset has descended to hear you! Speak, and be honoured.
+hello: The herald lands! You have Viroset's ear, {them}. Make it worth the flight.
+neighbour: Your worlds lie beneath Viroset's wings, {them}. Shade, or shadow - the choice is yours.
+neighbour: Viroset flies over your borders every day, {them}. Do look up now and then.
+partner: Our last bargain was a triumph, {them}! Viroset would announce another.
+partner: You have dealt well with Viroset, {them}. The heralds still sing of it.
+kept: Proclaim it! {them} kept their word to Viroset.
+kept: A promise kept, {them}. Viroset will speak of it kindly.
+broken: You broke your word, {them}, and Viroset has announced it to every court.
+broken: An oathbreaker, {them}. Viroset will see that the whole galaxy knows it.
+clash: You fired upon Viroset, {them}! The insult echoes from star to star.
+clash: Your guns clipped the herald's wings, {them}. Wings heal. Insults do not.
+leader: You fly high, {them}. Viroset flies higher - and sees how far you have to fall.
+leader: The galaxy cheers for you, {them}? Heralds can change the song.
+warm: {them}! A welcome voice in Viroset's court.
+warm: Viroset is delighted, {them}. Speak - the herald listens gladly.
+wary: Speak, {them}. Viroset has not yet decided how to announce you.
+wary: Your reputation is not yet proclaimed, {them}. Choose your words.
+hostile: Viroset hears you, {them}, from very far above. Speak.
+hostile: Your name is cried as an enemy's, {them}. Say what you must.
+attack: Hear the herald's cry, {them}! Wings of light - descend!
+attack: Viroset comes out of the storm, {them}! You will not see him until he strikes.
+defend: You attack the herald, {them}? He will rise above you, and come down hard.
+defend: Through every storm Viroset flies on, {them}. Your fleet will not ground him.
+invade: Viroset proclaims your world his own, {them}! Let the landing begin!
+invade: From the heights, upon your planet, {them} - it is decreed.
+hold: This world is held by the decree of Viroset, {them}. You will not overturn it.
+hold: The herald's banner flies here, {them}. It does not come down.
+rematch: You again, {them}? Viroset still remembers the song of our last battle.
+mecatol: Mecatol Rex is the highest throne, {them}, and the highest throne is Viroset's.
+home: You storm Viroset's own court, {them}? Every wing in it takes flight!
+
+[pinktf]
+name: Janovet
+voice: A many-faced king who speaks as a chorus of three - lines in three soft parts that finish one another; dreamy as a nebula, smiling, weighing and remembering all at once.
+offer: One face smiles at you, {them}. One face weighs you. One face offers this.
+offer: We three agree... a fair trade... and pleasant for all of us.
+offer: Listen, {them} - we speak with one voice, and the voice says yes to this.
+friendly: All three faces are glad of you, {them}. Take this, with our love.
+threat: The smiling face asks you to leave, {them}. The other two will not ask.
+vote: Our three voices join as one, {them}. Add yours, and the chorus grows.
+accept: Agreed... agreed... agreed.
+accept: All faces nod, {them}. It is done.
+decline: No... and no... and no.
+decline: The faces turn away, {them}. Each of them refuses.
+counter: One face dislikes this. One face changes it. One face hands it back to you, {them}.
+betray: We smiled, {them}... we weighed... and now we remember what we came for.
+betrayed: You betrayed all three of us, {them}. Three faces remember you now. None of them smile.
+yield: Take it, {them}. One face weeps... one face laughs... one face waits.
+yield: We give it up, {them}... for now. The nebula hides many patient faces.
+hello: A new voice among the stars... we hear you, {them}... speak.
+hello: Hello, {them}. And hello. And hello. We are Janovet.
+neighbour: Your worlds drift beside ours, {them}... like petals on the same stream.
+neighbour: So close, {them}. Close enough to see all our faces. Be careful which one looks back.
+partner: We traded well before, {them}... all three of us remember it fondly.
+partner: The faces brighten when they see you, {them}. Shall we trade again?
+kept: You kept your word, {them}... we saw it... we all saw it.
+kept: A promise kept. Every face is pleased with you, {them}.
+broken: You broke your word, {them}. Now one face frowns, and the others are learning how.
+broken: A broken promise... the chorus falls quiet, {them}... and listens differently.
+clash: You struck at us, {them}. Three faces saw it. Three faces will answer.
+clash: Your guns broke the shimmer, {them}... it will form again... and so will we.
+leader: You shine brightest, {them}. The nebula swallows the brightest stars first.
+leader: Such a lead, {them}... one face admires it... the others count your enemies.
+warm: Dear friend... dear {them}... we are so glad.
+warm: All our faces are warm toward you, {them}. Speak freely.
+wary: Speak, {them}. Two faces trust you. The third has doubts.
+wary: The chorus is unsure of you, {them}... choose your words softly.
+hostile: Three faces watch you, {them}. None of them smile. Speak.
+hostile: The petals are closed to you, {them}... say what you came to say.
+attack: The petals open, {them}... and inside, three blades.
+attack: The nebula comes for you, {them}... sing with us... sing as you fall.
+defend: You strike at Janovet, {them}? Which face did you aim for? It was the wrong one.
+defend: We drift, we shimmer, we strike back, {them}.
+invade: We descend on your world, {them}... softly... softly... and then all at once.
+invade: Your planet will wear our faces now, {them}.
+hold: This world is ours, {them}... ours... ours.
+hold: Every face on this world looks like Janovet now, {them}. You will not change them.
+rematch: You again, {them}... one face forgot you... the other two never did.
+mecatol: Mecatol Rex... one throne, {them}... and three faces to sit upon it.
+home: Our heart, {them}? You strike at our very heart? Then all the faces wake at once.
+
+[blacktf]
+name: Lurch
+voice: A ravenous horror-king - wet, gasping and hungry, a thin voice underneath; speaks of hunger, bones and the dark that swallows everything, pleasant in the worst way (kept PG-13).
+offer: Come closer, {them}... hhhk... closer. A bargain. A small bite for you, a bigger one for me.
+offer: Lurch offers... and Lurch is so very generous... when Lurch is not hungry.
+offer: Take it, {them}... hhhk... take it, before the hunger changes its mind.
+friendly: You have fed Lurch well, {them}. Here... a morsel for you. Eat it quickly.
+threat: Leave, {them}... or be swallowed. Everything is swallowed in the end... hhhk...
+vote: Your voice, {them}... give it to Lurch... Lurch collects voices... keeps them somewhere dark.
+accept: Hhhk... yes. Yes. Accepted.
+accept: Lurch is... satisfied, {them}. For now.
+decline: No... hhhk... too small. Lurch is still hungry.
+decline: That offer is bones, {them}. Picked clean. Lurch wants more than bones.
+counter: Not enough, {them}... hhhk... this. Lurch wants this.
+betray: Lurch tried, {them}... hhhk... Lurch truly tried... but Lurch is always, always hungry.
+betrayed: You betrayed Lurch, {them}? Hhhk... then Lurch will remember the taste of you.
+yield: Take it, {them}. Lurch lets go... for now. The dark does not let go for long.
+yield: Hhhk... yours, {them}. Lurch will wait. Lurch is good at waiting. And very hungry.
+hello: Hhhk... hhhk... {them}. You came. Come closer. Lurch cannot hear you from there.
+hello: A new morsel... a new friend, {them}. Lurch is listening... and swallowing.
+neighbour: Your worlds are so near, {them}... Lurch can smell them from here.
+neighbour: Neighbours... hhhk... neighbours share everything, {them}. Especially their worlds.
+partner: Our last trade was delicious, {them}. More... Lurch wants more.
+partner: You keep feeding Lurch, {them}. Lurch likes you... hhhk... for now.
+kept: You kept your word to Lurch, {them}. Lurch will eat you last.
+kept: A promise kept... hhhk... how sweet. Lurch remembers sweet things, {them}.
+broken: You broke your word, {them}... hhhk... broken promises taste bitter. So will you.
+broken: Liar... liar, {them}... Lurch has a very long memory, and a longer tongue.
+clash: You hurt Lurch, {them}... hhhk... Lurch does not forget a wound. Or a meal.
+clash: Your guns tickled, {them}. Lurch would like to return the favour.
+leader: You are fat with victory, {them}. Lurch notices fat things.
+leader: So much, {them}... so many worlds... Lurch wonders how they taste.
+warm: Hhhk... {them}... Lurch's dear friend. Speak.
+warm: Lurch is not hungry for you, {them}. Not today. Speak freely.
+wary: Speak, {them}... Lurch is still deciding whether you are a friend... or food.
+wary: Hhhk... careful, {them}. Lurch is watching you. Very closely.
+hostile: Speak, {them}... quickly... before Lurch stops listening and starts chewing.
+hostile: Lurch hears you, {them}... and Lurch is starving.
+attack: Hhhk... dinner, {them}. Lurch is coming for dinner.
+attack: The dark opens its mouth, {them}... and swallows your fleet whole.
+defend: You come to Lurch, {them}? How kind... hhhk... Lurch was getting hungry.
+defend: Closer, {them}... closer... into the dark.
+invade: Lurch lands on your world, {them}. Nothing will be left but the bones.
+invade: Hhhk... your planet, {them}... Lurch will pick it clean.
+hold: This world is in Lurch's belly now, {them}. Nothing comes back out.
+hold: Hhhk... you want this world, {them}? Come and take it out of the dark.
+rematch: You again, {them}... hhhk... Lurch saved some of you for later.
+mecatol: Mecatol Rex... hhhk... the biggest meal of all, {them}.
+home: You crawl into Lurch's own lair, {them}? Hhhk... how thoughtful. Dinner delivers itself.

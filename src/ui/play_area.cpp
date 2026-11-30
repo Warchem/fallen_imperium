@@ -34,6 +34,13 @@ const char* unitArt(int t) {
         case UnitType::Carrier: return "unit/carrier";
         case UnitType::Cruiser: return "unit/cruiser";
         case UnitType::Destroyer: return "unit/destroyer";
+        case UnitType::Flagship:
+        case UnitType::Flagship2: return "unit/flagship";
+        case UnitType::WarSun: return "unit/warsun";
+        case UnitType::Infantry: return "unit/infantry";
+        case UnitType::Mech: return "unit/mech";
+        case UnitType::PDS: return "unit/pds";
+        case UnitType::SpaceDock: return "unit/spacedock";
         default: return "unit/fighter";
     }
 }
@@ -205,6 +212,38 @@ std::vector<Item> of(const Game& g, int p, int viewer) {
                       "your reinforcements to resolve that roll as if it had the result of that die.";
             out.push_back(it);
         }
+    // (0.90.02, owner 2026-11-29 22:24 "Captured units are not showing at the faction sheet play area in twilights fall") captured
+    // units on this player's faction sheet - one piece per player they came from and unit type (fighters and ground forces as tokens,
+    // LRR 17.3). Twilight's Fall (anyone can capture there) and the Vuil'raith
+    if ((g.modules & kModTwilight) || isFaction(g, p, "cabal")) {
+        std::vector<int> groups;  // owner * 16 + type, in the order first captured
+        for (int16_t x : pl.captured)
+            if (std::find(groups.begin(), groups.end(), int(x)) == groups.end()) groups.push_back(int(x));
+        for (int gk : groups) {
+            const int owner = gk / 16, t = gk % 16;
+            int n = 0;
+            for (int16_t x : pl.captured) n += int(x) == gk ? 1 : 0;
+            const bool token = owner == kCapturedToken;
+            const bool real = owner >= 0 && owner < g.numPlayers;
+            const std::string from = token ? std::string("a token from the supply")
+                                     : owner == p ? std::string("their own")
+                                     : real ? playerName(g, owner) : std::string("another player");
+            Item it;
+            it.kind = Kind::Captured;
+            it.unit = t;
+            it.value = n;
+            it.faction = real ? g.players[size_t(owner)].faction : -1;
+            it.col = real ? colourOf(g, owner) : rgb(170, 176, 190);
+            it.name = (n > 1 ? std::to_string(n) + " " : std::string()) + unitTypeName(UnitType(t), n > 1);
+            it.detail = std::to_string(n) + " captured " + unitTypeName(UnitType(t), n > 1) + (token ? " (tokens)" : " from " + from);
+            it.kindLine = token ? std::string("Captured - tokens (the pieces went back to their reinforcements)") : "Captured from " + from;
+            it.text = token ? std::string("Captured fighters and ground forces are tokens: they belong to no player, can't be returned in a deal "
+                                          "or by a blockade, and stay on this faction sheet until an ability returns them.")
+                            : std::string("A captured ship or mech stays on this faction sheet until it is returned: in a deal, by an ability "
+                                          "that returns it (often as a cost), or when its owner blockades a space dock of the player holding it.");
+            out.push_back(it);
+        }
+    }
     // The Sowing (Firmament): trade goods waiting on the card
     if ((g.modules & kModThundersEdge) && (isFaction(g, p, "firmament") || pl.sowing > 0)) {
         Item it;
@@ -307,6 +346,13 @@ void drawCard(Canvas& c, const Item& it, int x, int y, int w, int h, int alpha, 
         case Kind::Law: {  // the agenda icon, tinted blue
             if (!icons::draw(c, "agenda", cx - big / 2, y + (h - big) / 2 - (h >= 30 ? h / 10 : 0), big, a, rgb(150, 190, 255)))
                 c.fillCircle(float(cx), float(y + h / 2), float(big) / 3.f, rgb(110, 170, 255), a);
+            break;
+        }
+        case Kind::Captured: {  // the unit in its owner's colour (grey: a token), the faction it came from in the corner, how many
+            icons::drawUnitArt(c, unitArt(it.unit), float(cx), float(y) + float(h) * (h >= 34 ? 0.42f : 0.5f), w * 4 / 5, h / 2, it.col, false, a);
+            if (it.faction >= 0) drawFactionIcon(c, it.faction, x + 2, y + 2, std::max(6, w / 3), a);
+            if (it.value > 1 || h >= 34)
+                drawTextAligned(c, h >= 34 ? FONT_SMB : FONT_XS, x, y + (h >= 34 ? 3 : 1), w - 4, Align::Right, "x" + std::to_string(it.value), theme::gold, a);
             break;
         }
         case Kind::Sowing: {

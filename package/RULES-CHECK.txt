@@ -1,5 +1,27 @@
-RULES-CHECK - version 0.90.0 (Twilight's Fall complete; the last Miyoo build; nothing new to answer)
+RULES-CHECK - version 0.90.02 (Twilight's Fall fixes; 1 thing to look at)
 ===========================================================================================================================
+
+0.90.02 - TWILIGHT'S FALL FIXES (rules level 52 for new games - saved games keep what they did).
+Galactic Crisis Pact (Prophecy of Kings), Construction elected: each player who uses the secondary
+   puts a command token from their reinforcements in the chosen system ("command tokens placed by
+   the ability are placed from a player's reinforcements instead") - it placed none (that is
+   Acquiescence: "you do not have to spend or place a command token"). Absol's version was right.
+The Ravenous Genome ("capture 1 unit from their reinforcements that has a cost equal to or
+   lower than their commodity value") offers only units that are in that player's
+   reinforcements. (It also offered units still on the board; capturing then took nothing.)
+   The same for the Vuil'raith's agent The Stillness of Stars in the base game (the same text).
+Captured units (rulebook p. 11, "Capture") are shown in the play area / on the king's sheet.
+   Building from them needs Amalgamation (or Vortexer / the Flesh Cathedral) - nothing else
+   lets a captured unit be produced; the production screen now shows the Amalgamation saving.
+T1 (to look at, no rush): the eight kings' lines are new (tools/lines/tf.txt in the source,
+   47 lines each). Their voices as I wrote them - say if one should sound different:
+   Ruby Monarch - machine-exact, measures deals in tolerances ("Tolerances met.");
+   Radiant Aur - booming sun-priest, blessings and pyres; Avarice Rex - greedy, chuckling,
+   "everything has a price"; Il Sai Lakoe - a growl, then a whisper of roots and thorns;
+   Saint of Swords - a knight's oaths and honour; Il Na Viroset - a herald proclaiming
+   decrees, speaks of himself as Viroset; El Nen Janovet - three faces in turn ("One face
+   smiles... one weighs... one offers"); Sickening Lurch - hungry and gasping ("hhhk..."),
+   kept PG-13.
 
 0.90.0 - TWILIGHT'S FALL COMPLETE; THE LAST MIYOO BUILD (nothing to answer; rules level 50
    for new games - saved games keep what they did).

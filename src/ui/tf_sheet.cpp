@@ -141,6 +141,16 @@ public:
         line("Commodities", std::to_string(pl.commodities) + " / " + std::to_string(commodityValue(g_, pl)));
         line("Action cards", std::to_string(pl.actionCards.size()));
         line("Secret objectives", std::to_string(pl.secrets.size()));
+        // (0.90.02, owner 2026-11-29 22:24 "Captured units are not showing at the faction sheet play area") what this king holds
+        // captured, by whose it was (the Ravenous Genome, Amalgamation, Vortexer, Bone Picked Clean, ...)
+        if (!pl.captured.empty()) {
+            line("Captured units", std::to_string(pl.captured.size()), theme::gold);
+            for (const std::string& l : capturedLines(g_, p, true))
+                for (const std::string& w : wrapMaxLines(l.c_str(), L.w - 26, 2)) {
+                    drawText(c, FONT_XS, L.x + 18, y, w, rgb(214, 196, 150));
+                    y += 11;
+                }
+        }
         y += 6;
         head("Faction technologies");
         static const char* kFt[2] = {"Wavelength", "Antimatter"};

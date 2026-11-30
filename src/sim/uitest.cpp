@@ -1397,6 +1397,17 @@ static int tfSheetScreens(const std::string& outDir) {
     drawInfo(*makeFactionSheet(g, 0), outDir + "/tf_sheet1.ppm", {Btn::R1, Btn::Down, Btn::Down});
     drawInfo(*makeFactionSheet(g, 0), outDir + "/tf_sheet1_card.ppm", {Btn::R1, Btn::Down, Btn::Down, Btn::Down, Btn::A});
     drawInfo(*makeFactionSheet(g, 0), outDir + "/tf_sheet_classic.ppm", {Btn::X});
+    {  // (0.90.02, owner 2026-11-29 22:24) captured units on the sheet: 2 ships from two kings + 3 infantry tokens
+        Game gc = g;
+        const int who = gc.players[0].faction >= 0 ? 0 : -1;
+        if (who == 0 && gc.numPlayers >= 3) {
+            gc.players[0].captured = {int16_t(1 * 16 + int(UnitType::Dreadnought)), int16_t(2 * 16 + int(UnitType::Cruiser)),
+                                      int16_t(2 * 16 + int(UnitType::Mech))};
+            for (int k = 0; k < 3; ++k) gc.players[0].captured.push_back(int16_t(kCapturedToken * 16 + int(UnitType::Infantry)));
+            drawInfo(*makeFactionSheet(gc, 0), outDir + "/tf_sheet_captured.ppm", {});
+            if (factable::available()) drawInfo(*factable::make(gc, 0, -1, factable::kZTech, false), outDir + "/tf_table_captured.ppm", {});
+        }
+    }
     if (factable::available()) {  // (0.89.2) the PC table in Twilight's Fall
         drawInfo(*factable::make(g, 0, -1, factable::kZTech, false), outDir + "/tf_table.ppm", {});
         drawInfo(*factable::make(g, 0, -1, factable::kZLeaders, false), outDir + "/tf_table_genomes.ppm", {});
@@ -4771,7 +4782,8 @@ int talkFitCheck() {
         if (factionImplemented(f) && speech::address(f).size() > speech::address(listener).size()) listener = f;
     int lines = 0, md = 0, sm = 0, xs = 0, bad = 0;
     for (int f = 0; f < kFactionCount; ++f) {
-        if (f == listener || !factionImplemented(f)) continue;
+        // (0.90.02: + the Twilight's Fall kings' lines)
+        if (f == listener || !(factionImplemented(f) || kFactions[f].source == Source::TwilightsFall)) continue;
         for (int cat = int(speech::Cat::Hello); cat <= int(speech::Cat::Hostile); ++cat) {
             std::vector<std::string> seen;
             for (uint32_t s = 0; s < 48; ++s) {
@@ -47926,6 +47938,40 @@ int agendasCheck(const std::string&) {
                r.after.players[f].commodities == cap && r.after.players[f].strategy == r.before.players[f].strategy,
                "the Hacan's commodities 0 -> " + std::to_string(r.after.players[f].commodities) + " (" + std::to_string(cap) + "), strategy tokens " +
                    n2(r.before.players[f].strategy, r.after.players[f].strategy));
+    }
+    // (0.90.02, rules 52 - a player's report: "the Galactic Crisis Pact is not applied correctly") Construction elected: "command
+    // tokens placed by the ability are placed from a player's reinforcements instead" - the Hacan's token goes into the chosen system
+    // out of the reinforcements, the strategy pool untouched (51: no token placed at all)
+    for (int fx : {52, 51}) {
+        AgCase c = base(fx == 52 ? "crisis construction" : "crisis construction 51", {"crisis"});
+        c.fixes = fx;
+        c.vote = all(3);
+        int chosen = -1, reinfBefore = -1;
+        auto onBoard = [&](const Game& g) {  // f's command tokens on the board (out of the reinforcements)
+            int k = 0;
+            for (const SystemState& ss : g.systems) k += ss.hasToken(f) ? 1 : 0;
+            return k;
+        };
+        c.drive = [&](const Game& g, const Decision& d, Answer& a) {
+            if (d.tag == Tag::SecondaryUse && d.prompt.find("Galactic Crisis Pact") != std::string::npos) return pickOne(a, d.player == f ? 1 : 0);
+            if (d.tag == Tag::ConstructionSystem && d.player == f) {
+                for (const Option& o : d.options)
+                    if (o.id >= 0 && !g.systems[size_t(o.id)].hasToken(f)) {
+                        chosen = o.id;
+                        reinfBefore = onBoard(g);
+                        return pickOne(a, o.id);
+                    }
+            }
+            return false;
+        };
+        AgResult r = agRun(c);
+        const bool token = chosen >= 0 && r.after.systems[size_t(chosen)].hasToken(f);
+        const int reinfAfter = onBoard(r.after);
+        const bool ok = chosen >= 0 && r.after.players[f].strategy == r.before.players[f].strategy &&
+                        (fx == 52 ? token && reinfAfter == reinfBefore + 1 : !token);
+        report(fx == 52 ? "14b Galactic Crisis Pact (Construction): a token from the reinforcements (rules 52)" : "14c ... (rules 51: none placed)", ok,
+               std::string(chosen < 0 ? "no system chosen" : token ? "token placed" : "no token placed") + ", tokens on the board " +
+                   n2(reinfBefore, reinfAfter) + ", strategy tokens " + n2(r.before.players[f].strategy, r.after.players[f].strategy));
     }
     // ============================================================ Homeland Defense Act
     {

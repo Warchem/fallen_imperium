@@ -477,8 +477,12 @@ void Rules::construction(int p, bool primary) {
             if (o.id == s) dup = true;
         if (!dup)
             opts.push_back({s, sysName(s),
-                            G.systems[s].hasToken(p) ? "You already have a token here: the spent token returns to your reinforcements."
-                                                     : "Your strategy token stays here: you can't activate this system this round."});
+                            absolCrisisReinf_  // (Galactic Crisis Pact: no token spent - one comes from the reinforcements)
+                                ? (G.systems[s].hasToken(p) ? std::string("You already have a token here.")
+                                   : reinforcementTokens(p) > 0 ? std::string("A command token from your reinforcements goes here: you can't activate this system this round.")
+                                                                : std::string("No command token left in your reinforcements to place here."))
+                            : G.systems[s].hasToken(p) ? std::string("You already have a token here: the spent token returns to your reinforcements.")
+                                                       : std::string("Your strategy token stays here: you can't activate this system this round.")});
     }
     if (opts.empty()) return;
     // (fixes 26, the Mahact review - owner 2026-11-12) LRR 24.3: "spend one command token ... and place that command token
@@ -498,8 +502,9 @@ void Rules::construction(int p, bool primary) {
         }
         say(p, pn(p) + " places " + pn(jt) + "'s command token in " + sysName(s) + " (Jae Mir Kan).", s);
     }
-    // no token was spent (Galactic Crisis Pact, Acquiescence): none is placed either
-    // ((0.81.0) Absol's Galactic Crisis Pact: "command tokens placed by the ability are placed from a player's reinforcements, instead")
+    // no token was spent (Acquiescence: "you do not have to spend or place a command token"): none is placed either
+    // (Galactic Crisis Pact - Absol's (0.81.0) and, from fixes 52, the PoK card: "command tokens placed by the ability are placed from a
+    // player's reinforcements instead")
     else if (absolCrisisReinf_ ? (!G.systems[s].hasToken(p) && reinforcementTokens(p) > 0) : (!freeSecondary_ && !G.systems[s].hasToken(p))) {
         G.systems[s].tokens |= uint16_t(1u << p);
         zeuTE(p, s);  // (fixes 27)

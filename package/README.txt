@@ -1,7 +1,50 @@
 FALLEN IMPERIUM - Miyoo Mini Plus homebrew
 (an unofficial fan project of Twilight Imperium)
 Not affiliated with or endorsed by Asmodee or Fantasy Flight Games.
-Version 0.90.0 - Pre-Beta
+Version 0.90.02 - Pre-Beta
+
+NEW IN 0.90.02 - Twilight's Fall fixes (Windows, Steam Deck and Miyoo)
+  - Your report: the kings' voices and lines were missing. The eight
+    Mahact kings now talk - in negotiations, when you open an offer and
+    in combat - each in a voice of their own: the Ruby Monarch (cold,
+    machine-exact), Radiant Aur (a booming sun-priest), Avarice Rex
+    (greedy, chuckling), Il Sai Lakoe (growls and whispers of thorns),
+    the Saint of Swords (a knight's oaths), Il Na Viroset (a proud
+    herald), El Nen Janovet (three faces speaking in turn) and the
+    Sickening Lurch (always hungry). Their voices now play with the
+    lines (they only play when there is a line to say).
+  - Your report: captured units now show on the faction sheet - in the
+    play area of the Windows / Steam Deck table (each unit's picture in
+    the colour of the king it came from; tokens in grey) and on the
+    Twilight's Fall sheet's left side, for every way to capture
+    (Ravenous Genome, Amalgamation, Vortexer, Bone Picked Clean, ...).
+  - Your report: the Ravenous Genome. Capturing works when another
+    player refills their commodities (the Amicus card, the Silver
+    Genome, ...). It offered units that were not in that player's
+    reinforcements (all on the board) - picking one exhausted the
+    genome and captured nothing; now it offers only what is really
+    there - the Vuil'raith's agent (The Stillness of Stars) the same.
+    (New games; a game already started keeps what it did.)
+  - Your report: the Career's league drafts offered the Twilight's
+    Fall kings (they only belong in Twilight's Fall). No more; a league
+    that kept a king as your faction asks you to choose again.
+  - A player's report: Galactic Crisis Pact (the Prophecy of Kings
+    agenda) with Construction elected - "command tokens placed by the
+    ability are placed from a player's reinforcements instead". The game
+    placed no token at all in the system you chose (as if it were
+    Acquiescence); now one comes from your reinforcements, so you can't
+    activate that system this round, as with the card. The other
+    strategy cards were right. (New games.)
+  - Building from captured units: by the Twilight's Fall rules (rulebook
+    p. 11) a captured unit only comes back through a deal, an ability
+    that returns it, or a blockade - building from them takes the
+    Amalgamation ability card (Vuil'raith origin; Vortexer for
+    infantry / fighters, the Flesh Cathedral for infantry). With
+    Amalgamation, the production screen now counts the captured units
+    in the cost it shows ("Captured units pay 4") and says so in the
+    question - before, it showed the full price.
+  - Saved games, your Career progress and your options carry over as
+    before.
 
 NEW IN 0.90.0 - Twilight's Fall complete; the last Miyoo Mini build
   - 0.90.0 closes the Twilight's Fall stretch: the campaign game, its
