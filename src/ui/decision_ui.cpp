@@ -28,7 +28,15 @@
 
 using namespace ti;
 
-Rect decisionPanelRect() { return Rect{6, 26, decisionPanelWidth(), 362}; }  // leaves room for the event feed below
+Rect decisionPanelRect() { return Rect{6, 26, decisionPanelWidth(), 362 + std::max(0, gameLayoutH() - 480)}; }  // leaves room for the event feed below
+int& gameLayoutW() {
+    static int w = 0;  // (0: the screen's width, theme::screenW())
+    return w;
+}
+int& gameLayoutH() {
+    static int h = 480;
+    return h;
+}
 int& decisionPanelWidth() {
     static int w = 410;
     return w;
@@ -1829,6 +1837,21 @@ public:
                 if (travelCost(g, p, c.sys, int(s)) + travelCost(g, p, int(s), act) <= c.mv) onRoute = true;
             if (onRoute) addSystemRows(int(s), true);
         }
+        // (0.90.03, owner 2026-11-30: "if a ground unit is in space or on a separate planet, I can't move that unit to an unexplored
+        // planet there") what the player's units already in the active system can do - said under the rows
+        if (act >= 0) {
+            const SystemState& as = g.systems[size_t(act)];
+            const Force& sp = as.space[size_t(p)];
+            if (sp.groundForces() > 0)
+                hereNotes_.push_back(forceWords(sp.count(UnitType::Infantry), sp.count(UnitType::Mech)) + " in space here: they land after the move.");
+            if (carriers.empty())
+                for (int16_t pl : as.planets) {
+                    const Force& pf = g.planets[size_t(pl)].units[size_t(p)];
+                    if (pf.groundForces() > 0)
+                        hereNotes_.push_back(forceWords(pf.count(UnitType::Infantry), pf.count(UnitType::Mech)) + " on " + kPlanets[g.planets[size_t(pl)].def].name +
+                                             ": only a ship moving in can carry them.");
+                }
+        }
         // 0.30.0 (owner, LRR 95.1): ground forces on the active system's planets can be picked up by the
         // ships moving in, then landed on another planet of that system
         if (!carriers.empty() && act >= 0) {
@@ -2279,7 +2302,14 @@ protected:
     std::vector<std::string> summary() override {
         std::vector<std::string> out = summaryCore();
         for (const std::string& l : routeLines()) out.push_back(l);
+        for (const std::string& l : hereNotes_) out.push_back(l);
         return out;
+    }
+    static std::string forceWords(int inf, int mech) {
+        std::string s;
+        if (inf) s = std::to_string(inf) + (inf == 1 ? " infantry" : " infantry");
+        if (mech) s += (s.empty() ? "" : " and ") + std::to_string(mech) + (mech == 1 ? " mech" : " mechs");
+        return s.empty() ? std::string("ground forces") : s;
     }
     std::vector<std::string> summaryCore() {
         Force arriving;
@@ -2288,10 +2318,28 @@ protected:
         Force after = g_.systems[d_.system].space[d_.player];
         for (int t = 0; t < kUnitTypes; ++t) after.n[t] = uint8_t(after.n[t] + arriving.n[t]);
         const int cap = forceCapacity(g_, d_.player, after);  // ships and floating factories
-        return {"Ships arriving: " + std::to_string(arriving.nonFighterShips()) + " (fleet limit " +
-                    std::to_string(fleetLimit(g_, d_.player)) + ")",
-                "Capacity used: " + std::to_string(after.count(UnitType::Fighter) + after.groundForces() + avatarCount(g_, d_.player, after)) + " / " +
-                    std::to_string(cap + dockFighterSlots(g_, d_.player, d_.system))};
+        std::vector<std::string> out = {
+            "Ships arriving: " + std::to_string(arriving.nonFighterShips()) + " (fleet limit " + std::to_string(fleetLimit(g_, d_.player)) + ")",
+            "Capacity used: " + std::to_string(after.count(UnitType::Fighter) + after.groundForces() + avatarCount(g_, d_.player, after)) + " / " +
+                std::to_string(cap + dockFighterSlots(g_, d_.player, d_.system))};
+        // (0.90.03, owner 2026-11-30) picking up ground forces on this system's planets: only the ships moving in carry them (LRR 95.1) -
+        // the capacity above also counts the ships already here, which don't move
+        int pickedHere = 0;
+        for (const Row& r : rows_)
+            if (!r.header && r.value > 0 && r.a == d_.system && r.b >= 0) pickedHere += r.value;
+        if (pickedHere > 0) {
+            Force movingShips;
+            int carried = 0;
+            for (const Row& r : rows_) {
+                if (r.header || r.value <= 0) continue;
+                const UnitType t = UnitType(r.c);
+                if (t == UnitType::Fighter || isGroundForce(t)) carried += r.value;
+                else if (r.b < 0) movingShips.add(t, r.value);
+            }
+            out.push_back("Ships moving in carry: " + std::to_string(carried) + " / " + std::to_string(forceCapacity(g_, d_.player, movingShips)) +
+                          (movingShips.ships() == 0 ? " (move a ship in to pick them up)" : ""));
+        }
+        return out;
     }
     bool hasSuggestion() const override { return true; }
     void suggest() override {
@@ -2312,10 +2360,15 @@ protected:
         return w.empty() ? fleetOverWarning(g_, d_.player, d_.system, answer_.data) : w;  // (0.58.5)
     }
     std::string clearLabel() const override { return "Clear"; }
-    std::string emptyText() const override { return keyText("None of your ships can reach this system. Press START."); }
+    std::string emptyText() const override {
+        std::string t = "None of your ships can reach this system. Press START.";
+        for (const std::string& l : hereNotes_) t += " " + l;  // (0.90.03: what the units already here can do)
+        return keyText(t);
+    }
 
 private:
     Rng rng_{5};
+    std::vector<std::string> hereNotes_;  // (0.90.03) the player's ground forces already in the active system
 };
 
 }  // namespace

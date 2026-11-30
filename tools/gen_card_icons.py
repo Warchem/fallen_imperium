@@ -26,6 +26,7 @@ ICONS = [  # (array name, source icon) - in tfcards::Kind order after the Twilig
     ("secret", "secret"),
     ("stage1", "public1"),
     ("stage2", "public2"),
+    ("promissory", "promissory"),  # (0.91.0: promissory notes shown while choosing one)
 ]
 
 

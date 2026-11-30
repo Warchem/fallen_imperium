@@ -4470,6 +4470,7 @@ Answer aiPick(const Game& g, const Decision& d, Rng& rng) {
             return pickOne(spendable(g, p, false) - objectiveReserve(g, p).resources >= 7 ? 1 : 0);
         case Tag::Custodians: return pickOne(1);
         case Tag::ActivateConfirm: return pickOne(1);
+        case Tag::EndTurn: return pickOne(1);  // (0.91.0) "Let the computer decide" on a person's end-of-turn question: end it
         case Tag::TokenSpend: return pickOne(firstEnabled(d));
         case Tag::CannonTarget: {
             int best = firstEnabled(d), bv = -1;

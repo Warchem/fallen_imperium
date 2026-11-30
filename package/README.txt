@@ -1,7 +1,46 @@
 FALLEN IMPERIUM - Miyoo Mini Plus homebrew
 (an unofficial fan project of Twilight Imperium)
 Not affiliated with or endorsed by Asmodee or Fantasy Flight Games.
-Version 0.90.02 - Pre-Beta
+Version 0.91.0 - Pre-Beta
+
+NEW IN 0.91.0 - Step 1 of the plan after 0.90: your tester's ideas and an
+interface size (Windows and Steam Deck)
+  - An end-of-turn step. After your action the game asks "End your
+    turn?" before the next player goes: End turn, or Negotiate first
+    (trade with your neighbours or make promises - legal during your own
+    turn). Until you choose, B still takes back your last step (a move,
+    a production) - once the next player has moved, it can't. It is on
+    by default; Options > Game > End-of-turn step turns it off. Only
+    people's seats get it; games started before 0.91.0 end turns as
+    they did.
+  - A picture of the card whenever you choose between cards: the
+    highlighted card shows large to the right of the question - secret
+    objectives (to keep, score or discard), public objectives to score,
+    action cards to play or discard, promissory notes to play or give,
+    and an action card's or a relic's action in your action list. In
+    the agenda phase the votes stay on the right; L2 swaps them for
+    the card (the hint bar says so).
+  - Interface size (Options > Picture): Auto, Small, Normal, Large or
+    Extra large - how big the game screen's text and panels are. The
+    smaller sizes show more of the map, longer question lists, bigger
+    card pictures and more room for the held cards. Extra large is the
+    game as you know it (laid out for 480 lines). Auto picks Extra
+    large on the Steam Deck, and on a monitor by its height: Large
+    around 900 lines, Normal at 1080, Small at 1440 and more. The menus
+    and screens you open over the game (the game menu, the faction
+    overview, research, negotiations, the expanded tile) keep their
+    size. A window that is too small for more room stays as Extra large.
+  - Your report: a ground force in space or on another planet of the
+    system you activated. By the rules, ground forces already in space
+    there land on any planet of the system in the invasion step (that
+    always worked: the landing question comes after the move); ground
+    forces on one planet of the active system can only reach another of
+    its planets if a ship moving into the system picks them up on the
+    way (rule 95.1: nothing else moves out of the active system). The
+    move screen now says so - "N infantry in space here: they land
+    after the move", "only a ship moving in can carry them", what the
+    ships moving in carry - and a move that tries anyway says why.
+  - Saved games, your Career progress and your options carry over.
 
 NEW IN 0.90.02 - Twilight's Fall fixes (Windows, Steam Deck and Miyoo)
   - Your report: the kings' voices and lines were missing. The eight

@@ -192,6 +192,13 @@ public:
         return "Backend: headless test runner\nScreen: " + std::to_string(desiredWidth()) + "x480 (virtual)\nScript: " + scriptPath_;
     }
     uint32_t ticks() override { return vt_; }
+    // (0.91.0) TI4_UISIZE=small|normal|large|xl: the interface size Auto picks (none: the screens' own 480 units)
+    int testUiSize() const override {
+        const char* e = std::getenv("TI4_UISIZE");
+        if (!e) return 0;
+        const std::string v = e;
+        return v == "small" ? 1 : v == "normal" ? 2 : v == "large" ? 3 : v == "xl" ? 4 : 0;
+    }
     // tests of the sharp PC picture: TI4_SCALE=2.25 draws everything 1440x1080
     float desiredScale() const override {
         const char* e = std::getenv("TI4_SCALE");

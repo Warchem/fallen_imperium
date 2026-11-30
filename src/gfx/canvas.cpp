@@ -14,6 +14,17 @@ Canvas::Canvas(int w, int h, float scale)
     resetClip();
 }
 
+Canvas::Canvas(int w, int h, float scale, int pw, int ph) : w_(w), h_(h), vw_(w), s_(scale > 0.f ? scale : 1.f), one_(false) {
+    if (std::fabs(s_ - 1.f) < 1e-4f && pw == w && ph == h) {
+        one_ = true;
+        s_ = 1.f;
+    }
+    pw_ = std::max(1, pw);
+    ph_ = std::max(1, ph);
+    px_.assign(size_t(pw_) * size_t(ph_), 0);
+    resetClip();
+}
+
 float& Canvas::screenScale() {
     static float s = 1.f;
     return s;

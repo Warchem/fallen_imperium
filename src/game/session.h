@@ -80,6 +80,10 @@ public:
     // Exploration and relic cards: 0 = every one waits for A, 1 = only the
     // human's own, 2 = shown for a set time like everything else.
     void setCardPause(int mode) { cardPause_ = mode; }
+    // (0.91.0) Options "End-of-turn step": off = a person's "End your turn?" is answered "End turn" by itself (recorded like any
+    // answer, so the game replays the same with the switch either way)
+    void setEndTurnStep(bool on) { endTurnStep_ = on; }
+    bool endTurnStep() const { return endTurnStep_; }
     // A card is on screen waiting for the player to press A (release()).
     bool holding() const { return holding_; }
     ti::EventKind heldKind() const { return heldKind_; }  // what kind of card is held
@@ -128,6 +132,7 @@ private:
     bool hurry_ = false;
     int speed_ = 1;
     int cardPause_ = 0;
+    bool endTurnStep_ = true;
     bool holding_ = false;
     ti::EventKind heldKind_ = ti::EventKind::Log;
     // a combat being shown: after it the screen waits for A (like the cards), unless skipped

@@ -873,9 +873,15 @@ private:
             st.setInt("wide", next == 0 ? 1 : 0);
         } else if (id == "fullscreen") {
             st.setInt("fullscreen", st.getInt("fullscreen", 1) == 1 ? 0 : 1);
+        } else if (id == "uisize") {  // 0.91.0: Auto -> Small -> Normal -> Large -> Extra large -> Auto
+            const int v = std::max(0, std::min(4, st.getInt("ui_size", 0)));
+            st.setInt("ui_size", (v + (dir == -1 ? 4 : 1)) % 5);
+            app.updateUiSize();
         } else if (id == "unlock") {  // 0.80.0: the testing switch - every league, colour and emblem source open
             profile::setUnlockAll(!profile::unlockAll());
             profile::save();
+        } else if (id == "endturn") {  // 0.91.0: the end-of-turn step
+            st.setInt("end_turn_step", st.getInt("end_turn_step", 1) != 0 ? 0 : 1);
         } else if (id == "edge") {  // 0.72.0 (owner: "Keep the edge scrolling off but available in the main menu options")
             st.setInt("edge_scroll", st.getInt("edge_scroll", 0) != 0 ? 0 : 1);
         }
@@ -908,6 +914,9 @@ private:
             c.frameRect(int(cx) - 9, int(cy) - 7, 18, 12, col, 1);
             c.fillRect(int(cx) - 1, int(cy) + 5, 2, 3, col);
             c.fillRect(int(cx) - 5, int(cy) + 8, 10, 1, col);
+        } else if (id == "uisize") {  // a small and a large letter
+            drawText(c, FONT_XS, int(cx) - 10, int(cy) - 3, "A", col);
+            drawText(c, FONT_MDB, int(cx) - 3, int(cy) - 9, "A", col);
         } else if (id == "fullscreen") {  // four corners
             for (int sx : {-1, 1})
                 for (int sy : {-1, 1}) {
@@ -940,6 +949,12 @@ private:
             c.line(cx - 10.f, cy, cx, cy + 6.f, col, 1.4f);
             c.line(cx, cy + 6.f, cx + 10.f, cy, col, 1.4f);
             c.fillCircle(cx, cy, 3.f, col);
+        } else if (id == "endturn") {  // an hourglass: the sand in the top half, the bottom half drawn
+            const float xs[3] = {cx - 6.f, cx + 6.f, cx}, ys[3] = {cy - 8.f, cy - 8.f, cy};
+            c.fillPolygon(xs, ys, 3, col);
+            c.line(cx - 6.f, cy + 8.f, cx + 6.f, cy + 8.f, col, 1.4f);
+            c.line(cx, cy, cx - 6.f, cy + 8.f, col, 1.2f);
+            c.line(cx, cy, cx + 6.f, cy + 8.f, col, 1.2f);
         } else if (id == "unlock") {  // an open padlock
             c.fillRoundRect(int(cx) - 7, int(cy) - 1, 14, 10, 2, col);
             c.line(cx - 4.f, cy - 1.f, cx - 4.f, cy - 6.f, col, 1.6f);
@@ -1033,6 +1048,18 @@ private:
                                          : "Original 640x480: the Miyoo's picture, enlarged."));
             t.rows.push_back(row("fullscreen", "Full screen", st.getInt("fullscreen", 1) == 1 ? "On" : "Off",
                                  "Fill the whole screen, or play in a window. Also F11 or Alt+Enter."));
+            {  // 0.91.0 (owner's plan, Step 1): how big the game screen's text and panels are
+                static const char* kSizes[5] = {"Auto", "Small", "Normal", "Large", "Extra large"};
+                const int set = app.uiSizeSetting(), used = app.uiSize();
+                std::string v = kSizes[set];
+                if (set == 0) v += std::string(" (") + kSizes[used] + ")";
+                const std::string why = !app.sizedOn() && used != 4 ? " Your screen is too small for more room: the game looks as at Extra large." : "";
+                t.rows.push_back(row("uisize", "Interface size", v,
+                                     (set == 0 ? std::string("Auto: Extra large on the Steam Deck; on a monitor by its height - Large (900 lines), Normal (1080), Small (1440 and more). ")
+                                               : std::string()) +
+                                         "Smaller: smaller text and panels and more of the map on the game screen; Extra large: as the game "
+                                         "was made (480 lines tall). The menus over the game keep their size." + why));
+            }
             const bool fu = st.getInt("ground_units", 1) != 0;  // 0.44.0 (owner)
             t.rows.push_back(row("ground", "Ground combat", fu ? "Faction units" : "Default",
                                  fu ? "Faction units: each faction fights with its own soldiers, mechs and effects."
@@ -1056,7 +1083,12 @@ private:
         }
 #endif
         {
-            Tab t{"Game", "How the computer players treat you, and the testing switch.", {}};
+            Tab t{"Game", "Your turns, how the computer players treat you, and the testing switch.", {}};
+            const bool et = st.getInt("end_turn_step", 1) != 0;  // 0.91.0 (owner's plan, Step 1): on by default
+            t.rows.push_back(row("endturn", "End-of-turn step", et ? "On" : "Off",
+                                 et ? "On: your turn ends when you choose End turn - first you can still negotiate, or take back your "
+                                      "last step (B). (Games started before 0.91.0 end turns as they did.)"
+                                    : "Off: your turn ends as soon as your action is done, as before 0.91.0."));
             const bool on = habits::enabled(st);  // 0.54.0 (owner): the bots adapt to how you play
             const int games = habits::load(st).games;
             t.rows.push_back(row("habits", "Bots learn your habits", on ? "On" : "Off",

@@ -38,11 +38,14 @@ const std::vector<Star>& stars() {
 
 static void paintSpace(Canvas& c, bool planet) {
     c.verticalGradient(0, 0, c.width(), c.height(), theme::bgTop, theme::bg);
-    // (widescreen, 0.46.0: the 640-wide star field repeats across a wider screen)
+    // (widescreen, 0.46.0: the 640-wide star field repeats across a wider screen; 0.91.0: and down a taller one)
+    for (int ty = 0; ty < c.height(); ty += theme::kScreenH)
     for (int tx = 0; tx < c.width(); tx += theme::kScreenW)
-        for (const Star& s : stars()) {
+        for (const Star& st : stars()) {
+            Star s = st;
+            s.y += ty;
             const int x = s.x + tx;
-            if (x >= c.width()) continue;
+            if (x >= c.width() || s.y >= c.height()) continue;
             uint32_t col = rgb(s.b, s.b, std::min(255, s.b + 20));
             if (s.big) {
                 c.fillCircle(x + 0.5f, s.y + 0.5f, 1.3f, col);
@@ -64,17 +67,27 @@ static void paintSpace(Canvas& c, bool planet) {
 void drawSpaceBackground(Canvas& c, bool planet) {
     // Painted once, then copied: the gradient and stars never change.
     // (0.27.0: one per scale of the screen)
-    static std::unique_ptr<Canvas> cache[2];
-    int i = planet ? 1 : 0;
-    if (!cache[i] || cache[i]->scale() != c.scale() || cache[i]->width() != c.fullWidth() || cache[i]->height() != c.height()) {
-        cache[i].reset(new Canvas(c.fullWidth(), c.height(), c.scale()));
-        paintSpace(*cache[i], planet);
+    // (0.91.0: the game screen and a menu over it can be drawn at two scales in one frame - two of each are kept, and the
+    // copy is made with the canvas's own real pixels)
+    static std::unique_ptr<Canvas> cache[2][2];
+    static int last[2] = {0, 0};
+    const int i = planet ? 1 : 0;
+    auto fits = [&](const std::unique_ptr<Canvas>& k) {
+        return k && k->scale() == c.scale() && k->width() == c.fullWidth() && k->height() == c.height() && k->pw() == c.pw() && k->ph() == c.ph();
+    };
+    int slot = fits(cache[i][0]) ? 0 : fits(cache[i][1]) ? 1 : -1;
+    if (slot < 0) {
+        slot = 1 - last[i];  // (the one not used last)
+        cache[i][slot].reset(new Canvas(c.fullWidth(), c.height(), c.scale(), c.pw(), c.ph()));
+        paintSpace(*cache[i][slot], planet);
     }
+    last[i] = slot;
+    const std::unique_ptr<Canvas>* hit = &cache[i][slot];
     // (widescreen: an older screen drawn centred still gets the whole background)
     const Rect clip = c.clipIsView() ? Rect{0, 0, c.pw(), c.ph()} : c.pxClip();
     const int W = c.pw();
     for (int y = clip.y; y < clip.y + clip.h; ++y)
-        std::copy(cache[i]->pixels() + size_t(y) * W + clip.x, cache[i]->pixels() + size_t(y) * W + clip.x + clip.w,
+        std::copy((*hit)->pixels() + size_t(y) * W + clip.x, (*hit)->pixels() + size_t(y) * W + clip.x + clip.w,
                   c.pixels() + size_t(y) * W + clip.x);
 }
 

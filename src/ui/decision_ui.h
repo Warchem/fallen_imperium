@@ -80,5 +80,9 @@ Rect decisionPanelRect();
 // (0.89.92, the tester: "During splice the text overlay in the left is rendered over the card, move the card itself to the right so
 // we can see them both side by side") its width, 410; a screen that draws something beside the question narrows it while it does
 int& decisionPanelWidth();
+// (0.91.0, the interface size) the game screen's size in units while it lays out and answers the mouse: 480 tall (and the
+// screen's width) unless a smaller interface size gives it more room. The question panel grows down with it.
+int& gameLayoutW();
+int& gameLayoutH();
 
 std::unique_ptr<DecisionUI> makeDecisionUI(const ti::Game& g, const ti::Decision& d, MapView& map);

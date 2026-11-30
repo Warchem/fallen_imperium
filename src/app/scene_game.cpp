@@ -55,11 +55,14 @@ namespace {
 constexpr int kMapW = 420;  // (the 640-wide layout's; the menu overlay keeps it)
 // Widescreen (0.46.0): the screen's width; the side panel keeps its 220 units at the
 // right edge and the map gets the rest (420 on a 640 screen)
-int W() { return theme::screenW(); }
-int mapW() { return theme::screenW() - 220; }
+// (0.91.0, the interface size) the layout in use: the sized canvas's units, or the screens' own 480-unit canvas while a menu
+// or another screen laid out for it is over the game (gameLayoutW / H, ui/decision_ui)
+int W() { return gameLayoutW() > 0 ? gameLayoutW() : theme::screenW(); }
+int H() { return gameLayoutH(); }
+int mapW() { return W() - 220; }
 constexpr int kSideAlpha = 150;  // 0.20.0 (owner): the side panel is see-through, the map runs on under it
 constexpr int kTopH = 22;
-constexpr int kHintY = 452;
+int hintY() { return H() - 28; }  // the hint bar's top (452 on the 480-unit screen)
 const char* kSpeedNames[4] = {"Slow", "Normal", "Fast", "Instant"};
 // "Music: 6 ||||||...." - a volume as a number and a little bar
 std::string volumeLabel(const char* what, int v) {
@@ -140,17 +143,22 @@ public:
         else map_.setCursor(g, std::max(0, g.mecatol()));
     }
 
+    ~GameScene() override {  // (0.91.0: other screens lay out on the 480-unit screen again)
+        gameLayoutW() = 0;
+        gameLayoutH() = 480;
+    }
     bool animating() const override { return true; }
     bool allowsScreenRescue() const override { return false; }
     bool wide() const override { return true; }  // widescreen (0.46.0): the map and panels use the whole width
     // the map stops above the event feed so nothing important hides under it
     // (widescreen: again whenever the screen's width changes - a window made wider or narrower)
-    int layoutW_ = 0;
+    int layoutW_ = 0, layoutH_ = 0;
     void layoutMap() {
-        if (layoutW_ == W()) return;
+        if (layoutW_ == W() && layoutH_ == H()) return;
         layoutW_ = W();
-        map_.setViewport(Rect{0, kTopH, mapW(), kHintY - kTopH - 64});
-        map_.setDrawArea(Rect{0, kTopH, W(), kHintY - kTopH});  // under the see-through side panel and feed
+        layoutH_ = H();
+        map_.setViewport(Rect{0, kTopH, mapW(), hintY() - kTopH - 64});
+        map_.setDrawArea(Rect{0, kTopH, W(), hintY() - kTopH});  // under the see-through side panel and feed
     }
     // Keyboard & mouse (0.27.0): WASD moves the camera while the map is on screen.
     // 0.28.2 (owner): the wheel over the decision panel (strategy cards, lists) moves through it
@@ -178,7 +186,7 @@ public:
         // 0.29.0: the decision panel itself (move / land / pay lists ...) and the right side (0.58.4: the wheel menus')
         const Rect d = ui_->area();
         const bool inPanel = x >= float(d.x) && x < float(d.x + d.w) && y >= float(d.y) && y < float(d.y + d.h);
-        return inPanel || (x >= float(mapW()) && y >= float(kTopH) && y < float(kHintY));
+        return inPanel || (x >= float(mapW()) && y >= float(kTopH) && y < float(hintY()));
     }
     bool wantsPan() const override {
         return !info_ && overlay_ == Overlay::None && expanded_ < 0 && session_ && session_->passTo() < 0;
@@ -193,6 +201,7 @@ public:
 
     void update(App& app, const Input& in, uint32_t now) override {
         uiFocus_ = false;
+        setLayout(app.sizedCanvas());  // (0.91.0: the game layer's units - the interface size)
         if (intro_) {  // the flood draws back, GAME START!, then the music returns (0.28.0)
             if (!introStart_) introStart_ = now;
             const uint32_t t = now - introStart_;
@@ -210,6 +219,7 @@ public:
         session_->setSpeed(speed_);
         cardPause_ = std::max(0, std::min(2, app.settings().getInt("card_pause", 0)));
         session_->setCardPause(cardPause_);
+        session_->setEndTurnStep(app.settings().getInt("end_turn_step", 1) != 0);  // (0.91.0, Options)
         map_.setBorders(app.settings().getInt("map_borders", 1) != 0);
         map_.setInfoTiles(app.settings().getInt("info_tiles", 1) != 0);
         mapSounds_ = app.settings().getInt("map_sounds", 1) != 0;
@@ -270,7 +280,7 @@ public:
             // a click on a play area opens it (0.43.4) - also while a question is open (it isn't a choice)
             const Mouse& m = in.mouse();
             const Rect vp = map_.viewport();
-            if (m.leftPress && in.pressed(Btn::A) && !clickOnUi(in) && expanded_ < 0 && session_->passTo() < 0 && !g.draft.active && m.x >= float(vp.x) &&
+            if (!legacyShown_ && m.leftPress && in.pressed(Btn::A) && !clickOnUi(in) && expanded_ < 0 && session_->passTo() < 0 && !g.draft.active && m.x >= float(vp.x) &&
                 m.x < float(vp.x + vp.w) && m.y >= float(vp.y) && m.y < float(vp.y + vp.h) && !(ui_ && ui_->fullScreen())) {
                 const int what = map_.hitTest(g, m.x, m.y);
                 if (what >= MapView::kPlayBase && what < MapView::kDecorBase) {
@@ -442,10 +452,45 @@ public:
         }
     }
 
+    // (0.91.0, the interface size) The game screen draws on the app's sized canvas (more units over the same real pixels when
+    // a smaller size is chosen; the very canvas c at Extra large). What is laid out for the 480-unit screen - the menus and
+    // screens over the game, a full-screen question, the cut scenes, the expanded tile, the hand-over screen, the game-start
+    // reveal - goes on c, over a copy of the game layer: the map stays as it was under them.
     void draw(App& app, Canvas& c, uint32_t now) override {
-        drawGame(app, c, now);
-        if (intro_) transition::drawReveal(c, introStart_ ? now - introStart_ : 0);
+        Canvas& s = app.sizedCanvas();
+        const bool sized = &s != &c;
+        popK_ = sized ? kPopK * c.scale() / s.scale() : kPopK;  // (the window keeps its size on the screen)
+        legacyCanvas_ = &c;
+        inLegacy_ = false;
+        setLayout(s);
+        Canvas* out = drawGame(app, s, c, now);
+        if (intro_) transition::drawReveal(toLegacy(s, c, out), introStart_ ? now - introStart_ : 0);
+        if (out == &s && sized) app.showSized();
+        legacyShown_ = sized && out == &c;
+        setLayout(s);  // (the mouse and the next update: the game layer's units)
     }
+    // the layout's size in units (W(), H(), mapW(), hintY() and the question panel follow it)
+    static void setLayout(const Canvas& c) {
+        gameLayoutW() = c.fullWidth();
+        gameLayoutH() = c.height();
+    }
+    // the switch to the 480-unit canvas: the game layer drawn so far copied under what comes next; the rows and buttons
+    // registered on the game layer move into its units (the mouse comes in the shown canvas's units)
+    Canvas& toLegacy(Canvas& s, Canvas& c, Canvas*& out) {
+        if (out == &c) return c;
+        c.resetView();
+        c.resetClip();
+        c.pxCopy(s, 0, 0);
+        hits::rescale(s.scale() / c.scale());
+        setLayout(c);
+        out = &c;
+        inLegacy_ = true;
+        return c;
+    }
+    bool inLegacy_ = false;  // (this frame's upper layer is on the 480-unit canvas: the game layer's own buttons stay off it)
+    float popK_ = 0.75f;
+    Canvas* legacyCanvas_ = nullptr;
+    bool legacyShown_ = false;  // (0.91.0) the last frame showed the 480-unit canvas: the mouse is in its units
     bool fromMenu_ = false;  // the open screen / overlay was opened from the game menu (0.29.0)
     // 0.29.0 (owner: "the game sometimes hangs until I press A"): a card or combat end held for A
     // that nothing on screen shows (e.g. a combat whose tile isn't drawn) is let go after a moment.
@@ -486,13 +531,27 @@ public:
         if (r < kCrimsonBack + kCrimsonFade) return 1.f - float(r - kCrimsonBack) / float(kCrimsonFade);
         return 0.f;
     }
-    void drawGame(App& app, Canvas& c, uint32_t now) {
+    // (0.91.0) whether this frame shows something laid out for the 480-unit screen over the game (see draw())
+    bool legacyFrame(uint32_t now) const {
+        if ((overlay_ != Overlay::None || info_) && !(pop_.on && !pop_.min)) return true;
+        if (expanded_ >= 0 || session_->passTo() >= 0 || intro_) return true;
+        if (ui_ && !peek_ && (ui_->centred() || ui_->fullScreen())) return true;
+        const bool combatHold = session_->holding() && session_->heldKind() == EventKind::CombatEnd;
+        const bool shown = (session_->holding() && !combatHold) || int32_t(now - card_.until) < 0;
+        const int k = card_.kind;
+        return shown && (k == 10 || k == 11 || k == 20 || k == 21 || k == 22 || k == 30);  // (the cut scenes)
+    }
+    // returns the canvas the frame ended on: s (the game layer and all) or lc (something laid out for 480 units over it)
+    Canvas* drawGame(App& app, Canvas& s, Canvas& lc, uint32_t now) {
+        Canvas* out = &s;
+        const bool legacy = &s != &lc && legacyFrame(now);
+        Canvas& c = s;
         // (0.89.88) fog of war: the screens draw what the seat at the device knows - the other players' units and command
         // tokens out of the systems it can't see, the units it last saw there put back; the map the same with them as ghosts
         const fog::View* fv = session_->fogView();
         const Game& g = fv ? fv->known() : session_->game();
         if (!wsPrepared_ && !g.warSunAge && !app.platform().headless()) {  // (the tests make it when they need it)
-            warsun::prepare(c);
+            warsun::prepare(lc);  // (its scene is laid out for 480 units)
             wsPrepared_ = true;
         }
         {  // (test only: TI4_WARSUN_SHOW=MS shows the scene MS after the game screen opens, as if the event had come)
@@ -500,7 +559,7 @@ public:
             static uint32_t opened = 0;
             const char* show = std::getenv("TI4_WARSUN_SHOW");
             if (show && !opened) opened = now ? now : 1u;
-            if (!forced && show && now - opened >= uint32_t(std::atoi(show)) && warsun::ready(c)) {
+            if (!forced && show && now - opened >= uint32_t(std::atoi(show)) && warsun::ready(lc)) {
                 forced = true;
                 cardBanner(22, -1, session_->seat(), "", "", now, warsun::kLength);
                 wsCues_ = 0;
@@ -560,7 +619,21 @@ public:
         // 4:3 screen to make room for it
         const bool spliceSide = !rippling && !combat_.open && ui_ && !peek_ && tfSpliceQuestion(ui_->decision()) && !(agendaPanel && tab_ == 0) &&
                                 ui_->decision().tag != Tag::StrategyPick && leaderInPrompt(ui_->decision()) < 0;
-        decisionPanelWidth() = spliceSide ? spliceListW() : 410;
+        // (0.91.0) the card behind the highlighted choice, beside the question the same way
+        tfcards::Kind choiceKind = tfcards::Kind::ActionCard;
+        tfcards::Face choiceFace;
+        // (in the agenda phase the votes stay on the right: L2 swaps them for the card)
+        const bool choiceHere = !spliceSide && !rippling && !combat_.open && ui_ && !peek_ && !ui_->fullScreen() && !ui_->mapMode() &&
+                                ui_->decision().tag != Tag::StrategyPick &&
+                                choiceCard(g, ui_->decision(), ui_->highlightedValue(), choiceKind, choiceFace);
+        const bool choiceSide = choiceHere && !(agendaPanel && tab_ == 0);
+        decisionPanelWidth() = spliceSide || choiceSide ? spliceListW() : 410;
+        // (0.91.0) a card beside the question: the feed stops short of it (its backing covered the card's foot)
+        feedRight_ = mapW();
+        if (spliceSide || choiceSide) {
+            const Rect q = decisionPanelRect();
+            feedRight_ = std::min(mapW(), q.x + q.w + 2);
+        }
         if (!rippling) {
             TextHalo halo;  // the side panel is see-through: keep its text clear of the map under it
             if (combat_.open) drawCombatPanel(c, g, now);
@@ -574,6 +647,7 @@ public:
                 const auto dc = tfPreviewCard(ui_->decision(), ui_->highlightedValue());
                 if (dc.first >= 0) drawTfCardPreview(c, dc.first, dc.second, now);
             }
+            else if (choiceSide) drawCardBeside(c, choiceKind, choiceFace, now);  // (0.91.0)
             else if (ui_ && !peek_ && ui_->decision().tag == Tag::MonumentAbility && ui_->decision().ability >= 0 &&
                      ui_->decision().ability < kMonumentCount)
                 drawMonumentPreview(c, ui_->decision().ability, now);  // (0.82.0) the monument card whose ability is asked about
@@ -587,19 +661,34 @@ public:
         const bool talking = talk_.active(now) && (tileShown || !combat_.open);
         if (!talking) drawFeed(c, now, showUi);
         if (talking) {
-            talk_.draw(c, Rect{0, kTopH, mapW(), kHintY - kTopH - 64}, kHintY - 4, now);
+            talk_.draw(c, Rect{0, kTopH, mapW(), hintY() - kTopH - 64}, hintY() - 4, now);
             const int v = talk_.voiceDue(now);
             if (v >= 0 && !quietSounds()) audio::play(voiceOf(g, v == 0 ? talkPa_ : talkPb_), 0.75f);
             if (v >= 0 && std::getenv("TI4_TALKLOG"))  // (test only: the voices' times, for the preview clips' sound track)
                 std::fprintf(stderr, "combattalk voice %d %s at %u\n", v, kFactions[g.players[size_t(v == 0 ? talkPa_ : talkPb_)].faction].key,
                              unsigned(now));
         }
+        const bool uiLegacy = showUi && legacy && (ui_->centred() || ui_->fullScreen());
+        if (!uiLegacy) drawQuestion(c, showUi, now);
+        if (legacy) {  // (0.91.0) the rest on the 480-unit canvas, over the game layer
+            Canvas& l = toLegacy(s, lc, out);
+            if (uiLegacy) drawQuestion(l, showUi, now);
+            drawUpperLayer(app, l, g, now, combatHold, choiceHere, agendaPanel);
+        } else {
+            drawUpperLayer(app, c, g, now, combatHold, choiceHere, agendaPanel);
+        }
+        return out;
+    }
+    void drawQuestion(Canvas& c, bool showUi, uint32_t now) {
         if (showUi && ui_->centred()) {  // (widescreen: the research cards, deals etc. are laid out for 640, centred)
             CentredView v(c);
             ui_->draw(c, now);
         } else if (showUi) {
             ui_->draw(c, now);
         }
+    }
+    // the banners, the held cards and cut scenes, the hints, the button panel and the menus and screens over the game
+    void drawUpperLayer(App& app, Canvas& c, const Game& g, uint32_t now, bool combatHold, bool choiceHere, bool agendaPanel) {
         drawCentreBanner(c, now);
         if (mapFx_.on(now) && now - mapFx_.start >= mapFx_.rippleAt)
             ripple::drawLine(c, map_.drawArea(), mapFx_.text, now - mapFx_.start - mapFx_.rippleAt, mapFx_.sub);
@@ -631,6 +720,7 @@ public:
             drawTextShadow(c, FONT_MDB, 10, kTopH + 6, keyText("Looking at the map - press R2 to return"), theme::cyan);
         } else if (ui_) {
             hints = ui_->hints();
+            if (choiceHere && agendaPanel) hints.push_back({"L2", tab_ == 0 ? "Card" : "Votes"});  // (0.91.0)
             if (!ui_->mapMode()) hints.push_back({"R2", "Map"});
             if (!ui_->backAvailable() && session_->canUndo()) hints.push_back({"B", "Undo"});  // (owner 2026-11-15: it undoes your last step)
             hints.push_back({"MENU", "Menu"});
@@ -671,7 +761,9 @@ public:
         const bool cutscene = (card_.kind == 20 || card_.kind == 10 || card_.kind == 11 || card_.kind == 21 || card_.kind == 22) &&
                               (holding || int32_t(now - card_.until) < 0);
         const bool fullUi = ui_ && !peek_ && ui_->centred() && session_->humanToAnswer();
-        if (overlay_ == Overlay::None && !info_) {
+        // (0.91.0: not over a screen laid out for 480 units on the interface size's canvas - their places are in the game layer's
+        // units: a cut scene, a full-screen question or the game-start reveal covers them)
+        if (overlay_ == Overlay::None && !info_ && !inLegacy_) {
             if (!cutscene && !fullUi) {
                 if (strip_.on) drawStrip(c, now);
                 else drawBar(app, c);
@@ -737,7 +829,7 @@ public:
 
     // A space combat played out on the system's tile, over the map (0.20.0, owner).
     void drawCombatTile(Canvas& c, const Game& g, uint32_t now, bool hold) {
-        const Rect area{0, kTopH, mapW(), kHintY - kTopH - 64};
+        const Rect area{0, kTopH, mapW(), hintY() - kTopH - 64};
         if (combat_.space && battle_.active() && battle_.system() == combat_.sys) {  // 0.22.0: the animated fight
             c.fillRect(area.x, area.y, area.w, area.h, rgb(4, 6, 12), 170);
             battle_.draw(c, g, area, now, hold ? keyText("A: Continue") : std::string());
@@ -765,12 +857,12 @@ public:
 
     // The expanded tile (0.20.0): the system under the cursor drawn large.
     void drawExpandedTile(Canvas& c, const Game& g, uint32_t now) {
-        c.fillRect(0, kTopH, 640, kHintY - kTopH, rgb(6, 8, 16), 250);
+        c.fillRect(0, kTopH, 640, hintY() - kTopH, rgb(6, 8, 16), 250);
         const int s = expanded_;
         if (const decor::Tile* t = map_.decorAt(g, s)) {  // a Thunder's Edge placeholder (0.24.0)
             drawTextShadow(c, FONT_LG, 12, kTopH + 4, decor::name(*t), t->kind == decor::ThundersEdge ? rgb(230, 200, 120) : rgb(255, 120, 170));
             drawText(c, FONT_XS, 14, kTopH + 30, decor::subtitle(g, *t), t->kind != decor::ThundersEdge && g.fractureIn ? theme::green : theme::dim);
-            const Rect area{20, kTopH + 46, 600, kHintY - kTopH - 50};
+            const Rect area{20, kTopH + 46, 600, hintY() - kTopH - 50};
             float R = std::min(float(area.w) / 2.f, float(area.h) / 1.7320508f) - 4.f;
             if (t->kind == decor::ThundersEdge) R *= 0.7f;  // (room for the winglets round it)
             decor::paint(c, *t, float(area.x + area.w / 2), float(area.y + area.h / 2), R, now, true);
@@ -827,7 +919,7 @@ public:
             drawTextAligned(c, FONT_XS, 400, y, 232, Align::Right, fitText(FONT_XS, t, 232), pcolours::readable(pcolor(g, q)));
             y += 13;
         }
-        tileview::draw(c, g, s, Rect{20, kTopH + 46, 600, kHintY - kTopH - 50}, now);
+        tileview::draw(c, g, s, Rect{20, kTopH + 46, 600, hintY() - kTopH - 50}, now);
         if (const fog::View* fv = session_->fogView(); fv && !fv->sees(s)) {  // (0.89.88) out of sight (over the tile's corner)
             const int seen = fv->lastSeen(s);
             const std::string t = seen < 0 ? "Fog of war: not seen yet" : fv->remembers(s) ? "Fog of war: as seen in round " + std::to_string(seen)
@@ -871,14 +963,16 @@ private:
     // WASD and a right-button drag move the camera, the wheel zooms smoothly around the
     // mouse, pointing at a tile puts the cursor there without moving the camera.
     void mouseMap(const Input& in, uint32_t now) {
+        // (0.91.0: while a screen laid out for 480 units is shown the mouse isn't in the map's units - it leaves the map alone)
+        const bool mouseOk = !legacyShown_;
         const Game& g = session_->game();
         const Mouse& m = in.mouse();
         const float dt = lastMouseTick_ ? float(std::min<uint32_t>(60u, now - lastMouseTick_)) / 1000.f : 0.016f;
         lastMouseTick_ = now;
         if (in.panX() != 0.f || in.panY() != 0.f) map_.pan(g, -in.panX() * 560.f * dt, -in.panY() * 560.f * dt);
-        if (m.dragging && (m.dragX != 0.f || m.dragY != 0.f)) map_.pan(g, m.dragX, m.dragY);
+        if (mouseOk && m.dragging && (m.dragX != 0.f || m.dragY != 0.f)) map_.pan(g, m.dragX, m.dragY);
         // (0.61.2) not through a panel, row or button drawn over the map
-        const bool overMap = m.active && m.x >= 0.f && m.x < float(mapW()) && m.y >= float(kTopH) && m.y < float(kHintY) && !hits::overUi(m.x, m.y);
+        const bool overMap = mouseOk && m.active && m.x >= 0.f && m.x < float(mapW()) && m.y >= float(kTopH) && m.y < float(hintY()) && !hits::overUi(m.x, m.y);
         if (m.wheel != 0.f && overMap && !wheelScrolls(m.x, m.y)) map_.zoomBy(g, m.wheel, m.x, m.y);
         // pointing only inside the viewport: tiles under the see-through panel / feed would move the camera (0.28.0)
         const Rect vp = map_.viewport();
@@ -1576,7 +1670,7 @@ private:
         std::vector<std::string> subLines = wrapText(FONT_SM, centre_.sub, mapW() - 40);
         if (subLines.size() > 3) subLines.resize(3);
         int h = int(titleLines.size()) * (tf->lineHeight + 4) + (titleLines.empty() ? 0 : 2) + int(subLines.size()) * 16 + 18;
-        int y = kTopH + (kHintY - kTopH - 64) / 2 - h / 2;
+        int y = kTopH + (hintY() - kTopH - 64) / 2 - h / 2;
         c.fillRect(0, y, mapW(), h, rgb(4, 6, 14), a * 215 / 255);
         c.hline(0, mapW() - 1, y, centre_.color, a);
         c.hline(0, mapW() - 1, y + h - 1, centre_.color, a);
@@ -1605,7 +1699,7 @@ private:
             int w, h;
         } lab{300, 50}, *label = &lab;
         const int h = label->h + 38;
-        const int y = kTopH + (kHintY - kTopH - 64) / 2 - h / 2;
+        const int y = kTopH + (hintY() - kTopH - 64) / 2 - h / 2;
         c.fillRect(0, y, mapW(), h, rgb(4, 6, 14), a * 215 / 255);
         c.hline(0, mapW() - 1, y, centre_.color, a);
         c.hline(0, mapW() - 1, y + h - 1, centre_.color, a);
@@ -1661,9 +1755,10 @@ private:
         if (a <= 0) return;
         int age = int(now - card_.start);
         int slide = age < 200 ? (200 - age) * 220 / 200 : 0;
-        Rect r{mapW() + 10 + slide, 300, 204, 142};
+        const int dy = H() - 480;  // (0.91.0: in the lower right however tall the screen is)
+        Rect r{mapW() + 10 + slide, 300 + dy, 204, 142};
         const bool talk = card_.kind == 9 && card_.speaker >= 0 && card_.speaker < g.numPlayers && !card_.line.empty();
-        if (talk) r = Rect{mapW() + 10 + slide, 262, 204, 180};  // (0.57.0: the comms strip - portrait and words)
+        if (talk) r = Rect{mapW() + 10 + slide, 262 + dy, 204, 180};  // (0.57.0: the comms strip - portrait and words)
         bool blinkOn = age < 2000 ? ((age / 250) % 2 == 0) : true;
         static const uint32_t kDeckCol[4] = {rgb(80, 130, 220), rgb(210, 80, 70), rgb(80, 180, 100), rgb(150, 130, 190)};
         uint32_t base = card_.kind == 0 ? strategyCardColor(card_.card)
@@ -1861,8 +1956,8 @@ private:
         if (bot < 0 || bot >= g.numPlayers || t < 0 || t >= g.numPlayers) return;
         const bool broken = card_.kind == 21;
         const bool kingslay = !broken && card_.card == int(Betrayal::Kingslay);  // 0.19.0: Mecatol Rex held too long
-        codec::backdrop(c, now, true, kTopH, kHintY);
-        if (age < 600) c.fillRect(0, kTopH, 640, kHintY - kTopH, rgb(255, 60, 40), (600 - age) * 70 / 600);  // a flash as it lands
+        codec::backdrop(c, now, true, kTopH, hintY());
+        if (age < 600) c.fillRect(0, kTopH, 640, hintY() - kTopH, rgb(255, 60, 40), (600 - age) * 70 / 600);  // a flash as it lands
         // the title, glitching in the red channel
         const std::string title = kingslay ? "KINGSLAY!" : broken ? "PROMISE BROKEN" : "BETRAYAL!";
         const int jit = (now / 110U) % 7U == 0 ? 3 : 1;
@@ -2077,7 +2172,7 @@ private:
         }
         if (holding && t >= warsun::kContinueAt) {
             const int a = std::min(255, int(t - warsun::kContinueAt) * 255 / 400);
-            const int bw = 120, bx = c.fullWidth() - bw - 10, by = 480 - warsun::barHeight(t) + 1;
+            const int bw = 120, bx = c.fullWidth() - bw - 10, by = c.height() - warsun::barHeight(t) + 1;
             continueKey(c, bx, by, bw, a);
         }
     }
@@ -2189,8 +2284,8 @@ private:
             if (isBot(g, q)) bots.push_back(q);
         const int rowH = bots.size() > 6 ? 40 : 46;
         const int h = 62 + int(bots.size()) * rowH + (holding ? 40 : 14);
-        Rect r{12, kTopH + std::max(4, (kHintY - kTopH - h) / 2), 616, h};
-        c.fillRect(0, kTopH, 640, kHintY - kTopH, rgb(0, 0, 0), a * 150 / 255);
+        Rect r{12, kTopH + std::max(4, (hintY() - kTopH - h) / 2), 616, h};
+        c.fillRect(0, kTopH, 640, hintY() - kTopH, rgb(0, 0, 0), a * 150 / 255);
         c.fillRoundRect(r.x - 4, r.y - 4, r.w + 8, r.h + 8, 14, rgb(0, 0, 0), a * 170 / 255);
         c.fillRoundRect(r.x, r.y, r.w, r.h, 12, rgb(28, 10, 14), a);
         c.frameRoundRect(r.x, r.y, r.w, r.h, 12, rgb(220, 70, 60), 3, a);
@@ -2245,8 +2340,8 @@ private:
         if (!revealed(card_.kind) || card_.card < 0 || age >= kExploreReveal) return false;
         const bool action = card_.kind == 3;
         const int w = 150, h = action ? 238 : 225;
-        const Rect r{(mapW() - w) / 2, kTopH + (360 - h) / 2 + 10, w, h};
-        c.fillRect(0, kTopH, mapW(), 480 - kTopH - 28, rgb(0, 0, 0), std::min(110, age * 110 / 200));
+        const Rect r{(mapW() - w) / 2, kTopH + (H() - 120 - h) / 2 + 10, w, h};
+        c.fillRect(0, kTopH, mapW(), H() - kTopH - 28, rgb(0, 0, 0), std::min(110, age * 110 / 200));
         const int deck = action ? 0 : int(kExploreCards[card_.card].type) & 3;
         const int a = std::min(255, 60 + age * 195 / 180);
         // after a moment the back narrows to a line from both sides (a flip)
@@ -2268,7 +2363,7 @@ private:
     void drawMonumentCard(Canvas& c, uint32_t now, bool holding) {
         const int age = int(now - card_.start);
         const int a = std::min(255, 40 + age * 215 / 220);
-        c.fillRect(0, 0, c.width(), 480, rgb(2, 4, 10), std::min(240, a));  // (the whole width, the top bar too: nothing shows through)
+        c.fillRect(0, 0, c.width(), c.height(), rgb(2, 4, 10), std::min(240, a));  // (the whole width, the top bar too: nothing shows through)
         CentredView view(c);
         drawTextAligned(c, FONT_MDB, 0, 24, 640, Align::Center, card_.sub + ".", theme::text, a);
         const int slide = age < 220 ? (220 - age) * 40 / 220 : 0;
@@ -2316,9 +2411,16 @@ private:
     void drawArtDeckCard(Canvas& c, const Game& g, uint32_t now, artcard::Kind k, const std::string& kindLine, bool turn) {
         const int age = int(now - card_.start);
         const int a = std::min(255, 40 + age * 215 / 220);
-        c.fillRect(0, kTopH, mapW(), 480 - kTopH - 28, rgb(0, 0, 0), std::min(150, age * 150 / 220));
-        const int top = kTopH + 6, room = 480 - 28 - top - 22 - 46;
-        const Rect r = artcard::fit(k, Rect{12, top + 22, mapW() - 24, room});
+        c.fillRect(0, kTopH, mapW(), H() - kTopH - 28, rgb(0, 0, 0), std::min(150, age * 150 / 220));
+        int top = kTopH + 6;
+        const int room = H() - 28 - top - 22 - 46;
+        Rect r = artcard::fit(k, Rect{12, top + 22, mapW() - 24, room});
+        {  // (0.91.0: on a taller layout the whole block in the middle of the room)
+            const int lines = int(wrapText(FONT_XS, kindLine, mapW() - 40).size());
+            const int dy = std::max(0, (H() - 28 - top - (22 + r.h + 5 + lines * 13 + 3 + 24)) / 2);
+            top += dy;
+            r.y += dy;
+        }
         const uint32_t who = card_.player >= 0 ? pcolours::readable(pcolor(g, card_.player)) : theme::text;
         {
             TextHalo halo;
@@ -2345,7 +2447,7 @@ private:
         }
         const int cx = mapW() / 2;
         const int pulse = 170 + int(85 * (0.5f + 0.5f * std::sin(float(age) / 260.f)));
-        const int bw = 130, bx = cx - bw / 2, by = std::min(480 - 28 - 26, y + 3);
+        const int bw = 130, bx = cx - bw / 2, by = std::min(H() - 28 - 26, y + 3);
         c.fillRoundRect(bx, by, bw, 24, 8, shade(base, 0.4f), la);
         c.frameRoundRect(bx, by, bw, 24, 8, shade(base, 1.2f), 1, std::min(la, pulse));
         continueKey(c, bx, by, bw, la);
@@ -2421,14 +2523,21 @@ private:
         }
         const int age = int(now - card_.start);
         const int a = std::min(255, 40 + age * 215 / 220);
-        c.fillRect(0, kTopH, mapW(), 480 - kTopH - 28, rgb(0, 0, 0), std::min(150, age * 150 / 220));
+        c.fillRect(0, kTopH, mapW(), H() - kTopH - 28, rgb(0, 0, 0), std::min(150, age * 150 / 220));
         // the card: as large as fits between the line above it and the two under it (a long agenda makes a taller card)
-        const int top = kTopH + 6, room = 480 - 28 - top - 22 - 46;
+        int top = kTopH + 6;
+        const int room = H() - 28 - top - 22 - 46;
         int lw = 250, lh = 350;
         tfcards::faceLayout(k, f, lw, lh);
-        const float s = std::min({228.f / 250.f, float(room) / float(lh), float(mapW() - 24) / float(lw)});
+        const float capW = 228.f * float(H()) / 480.f;  // (0.91.0: on a taller layout the card keeps its share of the screen)
+        const float s = std::min({capW / 250.f, float(room) / float(lh), float(mapW() - 24) / float(lw)});
         const int w = int(float(lw) * s), h = tfcards::faceHeight(k, f, w);
         const int cx = mapW() / 2;
+        {  // (... and the whole block - who, the card, its kind, Continue - in the middle of the room)
+            const int lines = int(wrapText(FONT_XS, kindLine, mapW() - 40).size());
+            const int block = 22 + h + 5 + lines * 13 + 3 + 24;
+            top += std::max(0, (H() - 28 - top - block) / 2);
+        }
         const Rect r{cx - w / 2, top + 22, w, h};
         const uint32_t who = card_.player >= 0 ? pcolours::readable(pcolor(g, card_.player)) : theme::text;
         {
@@ -2450,7 +2559,7 @@ private:
             }
         }
         const int pulse = 170 + int(85 * (0.5f + 0.5f * std::sin(float(age) / 260.f)));
-        const int bw = 130, bx = cx - bw / 2, by = std::min(480 - 28 - 26, y + 3);
+        const int bw = 130, bx = cx - bw / 2, by = std::min(H() - 28 - 26, y + 3);
         c.fillRoundRect(bx, by, bw, 24, 8, shade(base, 0.4f), la);
         c.frameRoundRect(bx, by, bw, 24, 8, shade(base, 1.2f), 1, std::min(la, pulse));
         continueKey(c, bx, by, bw, la);
@@ -2510,7 +2619,7 @@ private:
         };
         wrapAll();
         if (agenda || ruling) {  // the text's room: the screen minus the card's frame, title, notes and button
-            const int budget = 480 - kTopH - 28 - 16 - 175 - (card_.title.size() > 28 ? 26 : 0);
+            const int budget = H() - kTopH - 28 - 16 - 175 - (card_.title.size() > 28 ? 26 : 0);
             auto fits = [&]() { return int(textLines.size()) * (tf->lineHeight + 2) <= budget; };
             if (!fits()) {
                 w = std::max(w, std::min(470, mapW() - 16));
@@ -2563,8 +2672,8 @@ private:
         auto kindLines = wrapText(FONT_XS, kindLine, w - 32);
         int h = 12 + 30 + 10 + int(titleLines.size()) * 26 + 8 + int(textLines.size()) * (tf->lineHeight + 2) + 10 +
                 int(kindLines.size()) * 14 + 8 + int(subLines.size()) * 17 + 34;
-        Rect r{(mapW() - w) / 2, kTopH + std::max(8, (360 - h) / 2), w, h};
-        c.fillRect(0, kTopH, mapW(), 480 - kTopH - 28, rgb(0, 0, 0), a * 110 / 255);
+        Rect r{(mapW() - w) / 2, kTopH + std::max(8, (H() - 120 - h) / 2), w, h};
+        c.fillRect(0, kTopH, mapW(), H() - kTopH - 28, rgb(0, 0, 0), a * 110 / 255);
         c.fillRoundRect(r.x - 4, r.y - 4, r.w + 8, r.h + 8, 14, rgb(0, 0, 0), a * 160 / 255);
         c.fillRoundRect(r.x, r.y, r.w, r.h, 12, shade(base, 0.25f), a);
         c.frameRoundRect(r.x, r.y, r.w, r.h, 12, shade(base, 1.3f), 3, a);
@@ -2643,7 +2752,7 @@ private:
         int a = fadeAlpha(now, toastStart_, toastUntil_);
         auto lines = wrapText(FONT_SM, toast_, 380);
         int h = int(lines.size()) * 16 + 10;
-        int y = kHintY - 70 - h;
+        int y = hintY() - 70 - h;
         c.fillRoundRect(20, y, 390, h, 8, rgb(10, 14, 26), a * 235 / 255);
         c.frameRoundRect(20, y, 390, h, 8, toastColor_, 2, a);
         int ty = y + 5;
@@ -2867,8 +2976,8 @@ private:
         drawPanel(c, tag, rgb(12, 16, 30), theme::gold, 4, 240);
         drawTextAligned(c, FONT_XS, tag.x, tag.y + 1, tag.w, Align::Center, stripName(hover), theme::gold);
     }
-    int popW() const { return int(640.f * kPopK + 0.5f); }
-    int popH() const { return kPopBar + int(480.f * kPopK + 0.5f); }
+    int popW() const { return int(640.f * popK_ + 0.5f); }
+    int popH() const { return kPopBar + int(480.f * popK_ + 0.5f); }
     Rect popRect() const { return pop_.min ? Rect{int(pop_.x), int(pop_.y), kPopMinW, kPopBar} : Rect{int(pop_.x), int(pop_.y), popW(), popH()}; }
     static constexpr int kPopMinW = 200;  // (0.61.2) the folded window's width
     // 0.61.2: fold the window to its strip (the screen kept aside) / open it again
@@ -2917,12 +3026,12 @@ private:
     void clampPop() {
         const Rect r = popRect();  // (0.61.2: the folded strip's own size)
         pop_.x = std::max(0.f, std::min(float(W() - r.w), pop_.x));
-        pop_.y = std::max(float(kTopH), std::min(float(kHintY - r.h), pop_.y));
+        pop_.y = std::max(float(kTopH), std::min(float(hintY() - r.h), pop_.y));
     }
     void clampBar() {
         const Rect r = barRect();
         barX_ = std::max(0.f, std::min(float(W() - r.w), barX_));
-        barY_ = std::max(float(kTopH), std::min(float(kHintY - r.h), barY_));
+        barY_ = std::max(float(kTopH), std::min(float(hintY() - r.h), barY_));
     }
     void saveBar(App& app) {
         app.settings().setInt("bar_x", int(barX_));
@@ -3043,10 +3152,10 @@ private:
             lm.click = false;
         }
         // (info screens take legacyX off the mouse: they are usually drawn centred on a wide screen)
-        lm.x = (m.x - float(r.x)) / kPopK + float(theme::legacyX());
-        lm.y = (m.y - float(r.y + kPopBar)) / kPopK;
-        lm.dragX /= kPopK;
-        lm.dragY /= kPopK;
+        lm.x = (m.x - float(r.x)) / popK_ + float(theme::legacyX());
+        lm.y = (m.y - float(r.y + kPopBar)) / popK_;
+        lm.dragX /= popK_;
+        lm.dragY /= popK_;
         if (!inside) lm.wheel = 0.f;
         if (info_) {
             if (!info_->update(li)) {
@@ -3136,7 +3245,7 @@ private:
     }
     // The window: its title strip (drag it, x closes), the screen drawn at 75% into a canvas of its own and copied in.
     void drawPop(App& app, Canvas& c, const Game& g, uint32_t now) {
-        hits::addBackdrop(Rect{0, 0, W(), kHintY}, [] {});  // (clicks beside the window do nothing; the hint bar still works)
+        hits::addBackdrop(Rect{0, 0, W(), hintY()}, [] {});  // (clicks beside the window do nothing; the hint bar still works)
         clampPop();
         const Rect r = popRect();
         c.fillRect(r.x + 5, r.y + 6, r.w, r.h, rgb(0, 0, 0), 120);  // a shadow
@@ -3148,7 +3257,7 @@ private:
         hits::addBlock(Rect{r.x, r.y, r.w, r.h});
         popButtons(c, r);
         // the screen itself
-        const float s = c.scale() * kPopK;
+        const float s = c.scale() * popK_;
         if (!popCanvas_ || std::fabs(popCanvas_->scale() - s) > 1e-4f) popCanvas_ = std::make_unique<Canvas>(640, 480, s);
         Canvas& pc = *popCanvas_;
         pc.resetClip();
@@ -3157,7 +3266,7 @@ private:
         const float ok = hits::scale();
         hits::origin() = r.x;
         hits::originY() = r.y + kPopBar;
-        hits::scale() = kPopK;
+        hits::scale() = popK_;
         if (info_) info_->draw(pc, now);
         else drawOverlay(app, pc, g);
         hits::origin() = ox;
@@ -3176,7 +3285,7 @@ private:
         wpBtn_ = Rect{};
         if (!ui_ || peek_ || !ui_->waypointsAvailable() || !session_->humanToAnswer()) return;
         constexpr int kB = 26;
-        const int feedTop = kHintY - (3 * 14 + 6) - 2;  // (the game log's top while a question is on screen)
+        const int feedTop = hintY() - (3 * 14 + 6) - 2;  // (the game log's top while a question is on screen)
         wpBtn_ = Rect{mapW() - kB - 6, feedTop - kB - 6, kB, kB};
         // a 4:3 screen: the move list covers the map's width - the button sits at its corner, over the gap to the log
         const Rect dp = decisionPanelRect();
@@ -3231,7 +3340,7 @@ private:
             if (eventOn(g, e)) evs.push_back(e);
         const int rowH = 20, pw = 250, ph = 26 + rowH * int(evs.size()) + 6;
         const int px = std::max(4, std::min(W() - pw - 4, eventsBtn_.x + eventsBtn_.w / 2 - pw / 2)), py = kTopH + 2;
-        hits::addBackdrop(Rect{0, 0, W(), 480}, [this] { eventsOpen_ = false; });  // (a click elsewhere closes it)
+        hits::addBackdrop(Rect{0, 0, W(), H()}, [this] { eventsOpen_ = false; });  // (a click elsewhere closes it)
         hits::addAction(eventsBtn_, [this] { eventsOpen_ = false; });
         const Rect panel{px, py, pw, ph};
         drawPanel(c, panel, rgb(12, 10, 26), rgb(150, 110, 210), 8, 245);
@@ -3290,7 +3399,7 @@ private:
         if (fs.empty()) return;
         if (king && highlighted >= 0 && highlighted < kTfKingCount) highlighted = kTfKings[highlighted].faction;
         // in the side panel, beside the question's list: one card per faction - its home system's tile next to its name
-        const Rect P{mapW() + 6, kTopH + 4, W() - mapW() - 10, kHintY - kTopH - 8};
+        const Rect P{mapW() + 6, kTopH + 4, W() - mapW() - 10, hintY() - kTopH - 8};
         drawPanel(c, P, theme::panel, theme::border, 8, kSideAlpha + 40);
         const char* head = king ? "MAHACT KINGS" : d.ability == int(Ab::TfHome) ? "HOME SYSTEMS" : d.ability == int(Ab::TfPriority) ? "PRIORITY" : "FACTION CARDS";
         drawTextAligned(c, FONT_SMB, P.x, P.y + 5, P.w, Align::Center, head, theme::gold);
@@ -3532,6 +3641,49 @@ private:
         }
     }
     // (0.89.0) Twilight's Fall: the card a splice question's highlighted option is (deck, card), {-1, -1} none
+    // (0.91.0, the plan after 0.90.0 Step 1: "A picture of the card whenever you choose between cards ... Built once as a shared
+    // feature") the card behind the highlighted choice of a question that chooses between cards: action cards (to play, to
+    // discard, in the action list), objectives (to keep, score, discard), relics (in the action list), promissory notes (to give,
+    // to play). False: no card (yes / no questions and the rest stay as they are; splices and research have their own).
+    static bool choiceCard(const Game& g, const Decision& d, int id, tfcards::Kind& k, tfcards::Face& f) {
+        f = tfcards::Face();
+        if (id < 0) return false;
+        auto action = [&](int c) {
+            if (c < 0 || c >= kActionCardCount) return false;
+            if (kActionCards[c].source == Source::TwilightsFall) return tfcards::tfFace(5, c, k, f);
+            return tfcards::baseFace(tfcards::Deck::Action, c, k, f);
+        };
+        auto note = [&](int n) {
+            if (n < 0) return false;
+            k = tfcards::Kind::Promissory;
+            f.title = noteNameOf(g, n);
+            f.text = noteTextOf(g, n);
+            const int owner = noteOwner(n);
+            if (owner >= 0 && owner < g.numPlayers) {
+                f.origin = g.players[size_t(owner)].faction;
+                f.sub = "FROM " + std::string(owner == d.player ? "YOU" : factionShortName(g.players[size_t(owner)].faction));
+                for (char& ch : f.sub) ch = char(std::toupper(static_cast<unsigned char>(ch)));
+            }
+            return !f.title.empty();
+        };
+        switch (d.tag) {
+            case Tag::PlayActionCard:
+            case Tag::DiscardActionCard: return action(id);
+            case Tag::SetupSecret:
+            case Tag::ScoreSecret:
+            case Tag::ScorePublic:
+            case Tag::DiscardSecret:
+            case Tag::ImperialScore: return id < kObjectiveCount && tfcards::baseFace(tfcards::Deck::Objective, id, k, f);
+            case Tag::GiveNote:
+            case Tag::PlayNote:
+            case Tag::AbsolNote: return note(id);
+            case Tag::ActionChoice:  // the action list: an action card's or a relic's component action
+                if (id >= 1000 && id < 2000) return action(id - 1000);
+                if (id >= 4000 && id < 5000) return tfcards::baseFace(tfcards::Deck::Relic, id - 4000, k, f);
+                return false;
+            default: return false;
+        }
+    }
     static std::pair<int, int> tfPreviewCard(const Decision& d, int id) {
         if (d.tag != Tag::Faction || id < 0) return {-1, -1};
         if (d.ability != int(Ab::TfSplicePick) && d.ability != int(Ab::TfSpliceKeep) && d.ability != int(Ab::TfReveal)) return {-1, -1};
@@ -3551,14 +3703,18 @@ private:
         tfcards::Kind k;
         tfcards::Face f;
         if (!tfcards::tfFace(deck, card, k, f)) return;
+        drawCardBeside(c, k, f, now);
+    }
+    // a card beside the question (0.89.92 for splices; 0.91.0 every choice between cards): as large as the room to the right of it
+    void drawCardBeside(Canvas& c, tfcards::Kind k, const tfcards::Face& f, uint32_t now) {
         const Rect q = decisionPanelRect();
         const int x0 = q.x + q.w + 10, x1 = W() - 8;
-        const int w = std::min(400, x1 - x0);
+        const int w = std::min(400 + std::max(0, H() - 480), x1 - x0);  // (0.91.0: larger where the screen has room)
         int h = tfcards::faceHeight(k, f, w);
-        const int room = kHintY - kTopH - 16;
+        const int room = hintY() - kTopH - 16;
         int ww = w;
         while (h > room && ww > 200) h = tfcards::faceHeight(k, f, ww -= 10);  // (a tall card: narrower, so all of it shows)
-        const Rect r{x0 + (x1 - x0 - ww) / 2, std::max(kTopH + 8, (kHintY + kTopH - h) / 2), ww, h};
+        const Rect r{x0 + (x1 - x0 - ww) / 2, std::max(kTopH + 8, (hintY() + kTopH - h) / 2), ww, h};
         c.fillRoundRect(r.x - 6, r.y - 6, r.w + 12, r.h + 12, 12, rgb(0, 0, 0), 150);
         tfcards::face(c, k, f, r, now);
     }
@@ -3581,7 +3737,7 @@ private:
     mutable int leaderPromptHit_ = -1;
     void drawLeaderPreview(Canvas& c, const Game& g, int leader) {
         (void)g;
-        const Rect r{mapW() + 6, kTopH + 4, W() - mapW() - 10, kHintY - kTopH - 8};
+        const Rect r{mapW() + 6, kTopH + 4, W() - mapW() - 10, hintY() - kTopH - 8};
         drawPanel(c, r, theme::panel, theme::border, 8, kSideAlpha + 40);
         const LeaderDef& L = kLeaders[leader];
         static const char* kType[3] = {"AGENT", "COMMANDER", "HERO"};
@@ -3607,7 +3763,7 @@ private:
     }
     // (0.82.0 Monuments+) a monument ability's question: its card in the side panel - the moving picture, the name, the text
     void drawMonumentPreview(Canvas& c, int card, uint32_t now) {
-        const Rect r{mapW() + 6, kTopH + 4, W() - mapW() - 10, kHintY - kTopH - 8};
+        const Rect r{mapW() + 6, kTopH + 4, W() - mapW() - 10, hintY() - kTopH - 8};
         drawPanel(c, r, theme::panel, theme::border, 8, kSideAlpha + 40);
         const MonumentDef& m = kMonuments[card];
         const int aw = r.w - 8, ah = std::min(150, aw * 3 / 4);
@@ -3644,7 +3800,7 @@ private:
         drawTextAligned(c, FONT_XS, r.x, r.y + r.h - 16, r.w, Align::Center, "Read it, then answer on the left.", theme::faint);
     }
     void drawStrategyPreview(Canvas& c, const Game& g, int card) {
-        const Rect r{mapW() + 6, kTopH + 4, W() - mapW() - 10, kHintY - kTopH - 8};
+        const Rect r{mapW() + 6, kTopH + 4, W() - mapW() - 10, hintY() - kTopH - 8};
         drawPanel(c, r, theme::panel, theme::border, 8, kSideAlpha);
         if (card < 0 || card >= kStrategyCards) return;
         const int cw = r.w - 8;
@@ -3672,7 +3828,7 @@ private:
     }
 
     void drawSystemPanel(Canvas& c, const Game& g) {
-        const Rect p{mapW() + 4, kTopH + 4, W() - mapW() - 8, kHintY - kTopH - 8};
+        const Rect p{mapW() + 4, kTopH + 4, W() - mapW() - 8, hintY() - kTopH - 8};
         drawPanel(c, p, theme::panel, theme::border, 8, kSideAlpha);
         if (const int q = map_.infoPlayer(); q >= 0 && q < g.numPlayers) {  // on a faction's info tiles
             const Player& pl = g.players[size_t(q)];
@@ -3902,7 +4058,7 @@ private:
     }
 
     void drawPlayersPanel(Canvas& c, const Game& g) {
-        const Rect p{mapW() + 4, kTopH + 4, W() - mapW() - 8, kHintY - kTopH - 8};
+        const Rect p{mapW() + 4, kTopH + 4, W() - mapW() - 8, hintY() - kTopH - 8};
         drawPanel(c, p, theme::panel, theme::border, 8, kSideAlpha);
         int x = p.x + 8, w = p.w - 16, y = p.y + 6;
         drawText(c, FONT_MDB, x, y, "Players", theme::gold);
@@ -3948,7 +4104,7 @@ private:
 
     // Side panel showing a fight as it happens: both sides, dice, result.
     void drawCombatPanel(Canvas& c, const Game& g, uint32_t now) {
-        const Rect p{mapW() + 4, kTopH + 4, W() - mapW() - 8, kHintY - kTopH - 8};
+        const Rect p{mapW() + 4, kTopH + 4, W() - mapW() - 8, hintY() - kTopH - 8};
         drawPanel(c, p, rgb(26, 14, 18), rgb(150, 50, 50), 8, kSideAlpha + 30);
         int x = p.x + 8, w = p.w - 16, y = p.y + 6;
         std::string title = combat_.title;
@@ -4024,7 +4180,7 @@ private:
 
     // Side panel during the agenda phase: the agenda, its outcomes and the votes so far.
     void drawAgendaPanel(Canvas& c, const Game& g) {
-        const Rect p{mapW() + 4, kTopH + 4, W() - mapW() - 8, kHintY - kTopH - 8};
+        const Rect p{mapW() + 4, kTopH + 4, W() - mapW() - 8, hintY() - kTopH - 8};
         drawPanel(c, p, rgb(14, 20, 40), rgb(80, 120, 210), 8, kSideAlpha + 30);
         int x = p.x + 8, w = p.w - 16, y = p.y + 6;
         int a = g.currentAgenda;
@@ -4153,8 +4309,10 @@ private:
         const Game& g = session_->game();
         int n = std::min<int>(withDecision ? 3 : 4, int(feed.size()));
         int h = n * 14 + 6;
-        int y0 = kHintY - h - 2;
-        c.fillRect(0, y0, mapW(), h + 2, rgb(4, 6, 12), 175);
+        int y0 = hintY() - h - 2;
+        const int fw = feedRight_ > 0 ? std::max(200, feedRight_) : mapW();
+        feedRight_ = 0;  // (set again by the next frame's layout)
+        c.fillRect(0, y0, fw, h + 2, rgb(4, 6, 12), 175);
         int y = y0 + 3;
         for (int i = int(feed.size()) - n; i < int(feed.size()); ++i) {
             const FeedLine& f = feed[i];
@@ -4163,7 +4321,7 @@ private:
             if (f.kind == EventKind::Warning) col = rgb(255, 200, 120);
             int age = int(now - f.time);
             int alpha = (i == int(feed.size()) - 1 && age < 400) ? 255 : 215;
-            drawText(c, FONT_XS, 6, y, fitText(FONT_XS, f.text, mapW() - 12), col, alpha);
+            drawText(c, FONT_XS, 6, y, fitText(FONT_XS, f.text, fw - 12), col, alpha);
             y += 14;
         }
     }
@@ -4416,7 +4574,7 @@ private:
     void drawMenuOverlay(Canvas& c, const Game& g, uint32_t now) {
         // the negotiations web takes the map's place; the side panel and hint bar are covered too
         c.fillRect(0, kTopH, 640, 480 - kTopH, rgb(5, 8, 16));
-        c.vline(kMapW + 1, kTopH, kHintY - 1, theme::border);
+        c.vline(kMapW + 1, kTopH, hintY() - 1, theme::border);
         drawText(c, FONT_LG, 12, kTopH + 6, "Negotiations", menuWeb_ ? theme::gold : theme::dim);
         drawTextAligned(c, FONT_XS, 0, kTopH + 14, kMapW - 12, Align::Right,
                         menuWeb_ ? "choose a faction" : "Negotiations (right) to choose a faction", theme::faint);
@@ -4438,8 +4596,8 @@ private:
                     },
                     hits::Light::Round);
             }
-        drawWebLegend(c, 12, kHintY - 20);
-        const Rect right{kMapW + 6, kTopH + 2, 640 - kMapW - 10, kHintY - kTopH - 6};
+        drawWebLegend(c, 12, hintY() - 20);
+        const Rect right{kMapW + 6, kTopH + 2, 640 - kMapW - 10, hintY() - kTopH - 6};
         if (menuWeb_) {
             Rect pr = right;
             pr.h -= 62;
@@ -4951,6 +5109,7 @@ private:
     bool uiFocus_ = false;  // 0.58.4: the decision editor took the input last frame (see bareClickIsA)
     uint32_t lastMouseTick_ = 0;
     int expanded_ = -1;  // the expanded tile on screen (0.20.0), -1 = none
+    int feedRight_ = 0;  // (0.91.0) where the feed's backing ends (mapW, or short of a card beside the question)
     int menuSel_ = 0, tab_ = 0, speed_ = 1, logScroll_ = 0, cardPause_ = 0;
     bool menuWeb_ = false;         // the menu's focus is on the faction web
     int webSel_ = -1;              // faction chosen on the web

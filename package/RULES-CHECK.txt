@@ -1,5 +1,25 @@
-RULES-CHECK - version 0.90.02 (Twilight's Fall fixes; 1 thing to look at)
+RULES-CHECK - version 0.91.0 (the end-of-turn step; 1 question - R1; T1 from 0.90.02 still open)
 ===========================================================================================================================
+
+0.91.0 - THE END-OF-TURN STEP AND YOUR GROUND-FORCES REPORT (rules level 53 for new games - saved games keep what they did).
+The end-of-turn step: after a person's action, "End your turn?" - End turn, or Negotiate first.
+   Rule 94.1a: "A player can resolve a transaction at any time during their turn, even during a
+   combat." The limits are the same as before the action (94.1: up to one transaction with each
+   neighbour per turn; the game's two offers to each player): a deal made before your action
+   counts. Until End turn, B still takes back your last step.
+Ground forces in the active system (your report): those in its space area land on any of its planets
+   in the invasion step (49.2, commit ground forces); those on one of its planets reach another only
+   aboard a ship that moves into the system (58.4: ships move INTO the active system; 95.1: "it can
+   pick up and transport units from the active system, the system it started its movement in, and
+   each system it moves through"). Nothing else moves a ground force between planets during the
+   tactical action. The game always did this; the move screen now explains it.
+R1 (a question): 58.4e says "The ship can move out of the active system and back into it if its move
+   value is high enough", and 58.4c only stops ships that start in ANOTHER system with your command
+   token. Read together, a ship already in the active system with move 2 or more (a carrier II, a
+   cruiser II, ...) could fly out to a neighbouring system and back in, picking up ground forces on
+   the way - also those on another planet of the active system. The game doesn't allow that yet: ships
+   that start in the active system never move. Do you read it that way? If yes, I'll add it (for new
+   games; the computer players would learn it too).
 
 0.90.02 - TWILIGHT'S FALL FIXES (rules level 52 for new games - saved games keep what they did).
 Galactic Crisis Pact (Prophecy of Kings), Construction elected: each player who uses the secondary

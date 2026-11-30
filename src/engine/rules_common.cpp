@@ -475,7 +475,22 @@ std::string checkMovePlan(const Game& g, int p, int active, const std::vector<in
     }
     if (mendosaUsed > 1) return "Captain Mendosa can only speed up one ship.";
     carried += fighterSlots(g, p, fightersCarried);
-    if (carried > capacity + mechOnly) return "Not enough capacity to carry those fighters and ground forces.";
+    if (carried > capacity + mechOnly) {
+        // (0.90.03, owner 2026-11-30 "I can't move that unit ... on another planet in that tile") ground forces on the active
+        // system's planets with no ship moving in: say why (LRR 95.1 - only a moving ship transports; the ships already there
+        // don't move). The words only: the plan is refused as before
+        bool fromActive = false, shipMoving = false;
+        for (size_t i = 0; i + 3 < data.size(); i += 4) {
+            if (data[i] == active && data[i + 1] >= 0) fromActive = true;
+            if (data[i] != active && data[i + 1] < 0 && data[i + 2] != int(UnitType::Fighter) &&
+                (isShip(UnitType(data[i + 2])) || movesAsShip(g, p, UnitType(data[i + 2]))))
+                shipMoving = true;
+        }
+        if (fromActive && !shipMoving)
+            return "Ground forces on a planet here can only be picked up by a ship moving into this system - the ships already "
+                   "here don't move (rule 95.1). Ground forces in space here can land after the move.";
+        return "Not enough capacity to carry those fighters and ground forces.";
+    }
     if (mechOnly > 0 && carried - (aerie ? 0 : arriving.count(UnitType::Mech)) > capacity)
         return "Ships moving 1 further with Lightning Drives can't carry fighters or infantry.";
     // Ships can pick up units where they start and in each system they pass through (LRR 95.1).

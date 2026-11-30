@@ -51,6 +51,7 @@
 #include "ui/painted.h"
 #include "ui/pcolors.h"
 #include "ui/space_battle.h"
+#include "ui/tf_cards.h"
 #include "ui/speech.h"
 #include "ui/tile_view.h"
 #include "ui/voidfall.h"
@@ -89,7 +90,9 @@ int testW() {
 // as the app draws a screen: the whole width, or laid out for 640 and centred
 void drawTop(Scene& sc, App& app, Canvas& c, uint32_t t) {
     if (sc.wide() || c.width() <= theme::kScreenW) {
+        app.testFrame();  // (0.91.0: TI4_UISIZE - the game screen draws on the interface size's canvas)
         sc.draw(app, c, t);
+        if (app.testShowsSized() && app.sizedCanvas().pw() == c.pw() && app.sizedCanvas().ph() == c.ph()) c.pxCopy(app.sizedCanvas(), 0, 0);
         return;
     }
     c.clear(0);
@@ -116,6 +119,7 @@ std::string screenName(const ti::Game& g, const ti::Decision& d) {
         case Tag::BombardPlan: return "bombard";
         case Tag::RemoveExcess: return "remove_excess";
         case Tag::ActivateConfirm: return "activate_confirm";
+        case Tag::EndTurn: return "end_turn";  // (0.91.0)
         case Tag::TokenSpend: return "token_spend";
         case Tag::CannonTarget: return "cannon_target";
         case Tag::ActionChoice: return d.options.size() >= 4 ? "action_choice" : "";
@@ -446,6 +450,174 @@ static int thinkScreens(const std::string& outDir) {
     std::printf("uitest: %d frames drawn while the A.I. thought\n", frames);
     std::remove(GameSession::savePath().c_str());
     return shots;
+}
+
+// (0.91.0, the plan after 0.90.0 Step 1) the game screen while a person chooses between cards - the highlighted card beside the
+// question (choice_secret, choice_play_card, choice_score) - and the end-of-turn step (choice_end_turn). TI4_UITEST_ONLY=choice
+static int choiceScreens(const std::string& outDir) {
+    std::unique_ptr<Platform> plat = makeHeadlessPlatform("", outDir);
+    Settings settings;
+    settings.setInt("ai_speed", 3);
+    App app(*plat, settings);
+    GameSession::savePath() = outDir + "/choice_save.ti4";
+    std::unique_ptr<GameSession> session(new GameSession());
+    ti::Setup s;
+    s.players = 5;
+    s.human = 0;
+    s.seed = 4711;
+    s.draft = 0;
+    if (!session->startNew(s)) return 0;
+    GameSession* sp = session.get();
+    std::unique_ptr<Scene> scene = makeGameScene(std::move(session));
+    Input in;
+    Canvas c(testW(), 480, testScale());
+    ti::Rng rng(3);
+    std::set<std::string> done;
+    const std::vector<std::pair<ti::Tag, std::string>> want = {{ti::Tag::SetupSecret, "choice_secret"},
+                                                                {ti::Tag::PlayActionCard, "choice_play_card"},
+                                                                {ti::Tag::ScorePublic, "choice_score"},
+                                                                {ti::Tag::ScoreSecret, "choice_score_secret"},
+                                                                {ti::Tag::EndTurn, "choice_end_turn"}};
+    uint32_t t = 1000;
+    auto settle = [&](int frames) {
+        for (int k = 0; k < frames; ++k) {
+            t += 33;
+            in.beginFrame();
+            in.update(t);
+            scene->update(app, in, t);
+        }
+    };
+    auto press = [&](Btn b) {
+        in.beginFrame();
+        in.update(t);
+        in.handle(b, true, t);
+        scene->update(app, in, t);
+        t += 33;
+        in.beginFrame();
+        in.update(t);
+        in.handle(b, false, t);
+        scene->update(app, in, t);
+        t += 33;
+    };
+    auto shot = [&](const std::string& name) {
+        drawTop(*scene, app, c, t);
+        savePpm(c, outDir + "/" + name + ".ppm");
+        std::printf("uitest: %s (round %d)\n", name.c_str(), int(sp->game().round));
+        done.insert(name);
+    };
+    bool component = false;  // (an action card's / relic's component action highlighted in the action list)
+    // (0.91.0, the interface size) the screens laid out for 480 units over the game: the menu, the expanded tile (map view,
+    // A), research, the negotiation web (the action list's Negotiate is answered once)
+    bool overScreens = false, negotiated = false;
+    auto wantsLeft = [&] {
+        for (const auto& w : want)
+            if (!done.count(w.second)) return true;
+        for (const char* n : {"size_research", "size_negotiate"})
+            if (!done.count(n)) return true;
+        return !component || !overScreens;
+    };
+    for (int guard = 0; guard < 400000 && wantsLeft() && !sp->over() && sp->game().round <= 5; ++guard) {
+        t += 33;
+        in.beginFrame();
+        in.update(t);
+        if (sp->holding()) sp->release();
+        scene->update(app, in, t);
+        if (!sp->humanToAnswer()) continue;
+        const ti::Decision& d = sp->engine().decision();
+        std::string name;
+        for (const auto& w : want)
+            if (w.first == d.tag && !done.count(w.second)) name = w.second;
+        if (!name.empty()) {
+            settle(20);  // let the question's screen settle (fades), then the shot
+            shot(name);
+            if (d.tag == ti::Tag::PlayActionCard && sp->game().currentAgenda >= 0) {  // the votes on the right: L2 shows the card
+                press(Btn::L2);
+                settle(3);
+                shot("choice_play_card_l2");
+                press(Btn::L2);
+            }
+        }
+        if ((d.tag == ti::Tag::Research && !done.count("size_research")) || (d.tag == ti::Tag::Negotiate && !done.count("size_negotiate"))) {
+            settle(20);
+            shot(d.tag == ti::Tag::Research ? "size_research" : "size_negotiate");
+        }
+        if (!overScreens && d.tag == ti::Tag::ActionChoice && component) {
+            settle(10);
+            press(Btn::Menu);
+            settle(3);
+            shot("size_menu");
+            press(Btn::B);
+            settle(3);
+            press(Btn::R2);
+            settle(3);
+            press(Btn::A);
+            settle(10);
+            shot("size_expanded");
+            press(Btn::B);
+            settle(3);
+            press(Btn::R2);
+            settle(3);
+            overScreens = true;
+        }
+        if (d.tag == ti::Tag::ActionChoice && component && overScreens && !negotiated) {
+            for (const ti::Option& o : d.options)
+                if (o.id == 650 && o.enabled) {
+                    negotiated = true;
+                    ti::Answer na;
+                    na.picks.push_back(650);
+                    std::string nwhy;
+                    if (sp->submit(na, &nwhy, t)) break;
+                }
+            if (negotiated) continue;
+        }
+        if (!component && d.tag == ti::Tag::ActionChoice) {
+            int first = -1, at = -1;
+            for (size_t i = 0; i < d.options.size(); ++i) {
+                const int id = d.options[i].id;
+                if (first < 0 && d.options[i].enabled) first = int(i);
+                if (at < 0 && d.options[i].enabled && ((id >= 1000 && id < 2000) || (id >= 4000 && id < 5000))) at = int(i);
+            }
+            if (at > first && first >= 0) {
+                settle(20);
+                for (int k = first; k < at; ++k) press(Btn::Down);
+                settle(3);
+                shot("choice_component");
+                component = true;
+                for (int k = first; k < at; ++k) press(Btn::Up);
+            }
+        }
+        ti::Answer a = ti::aiAnswer(sp->game(), d, rng);
+        std::string why;
+        if (!sp->submit(a, &why, t)) {
+            ti::Answer f;
+            if (d.kind == ti::DecisionKind::Pick)
+                for (const ti::Option& o : d.options)
+                    if (o.enabled && int(f.picks.size()) < std::max(1, d.minPick)) f.picks.push_back(o.id);
+            sp->submit(f, &why, t);
+        }
+    }
+    {  // the promissory note face (a deal's or a play's question shows it beside the list): the seat's own notes and the Alliance
+        const ti::Game& g = sp->game();
+        Canvas s(640, 480, testScale());
+        s.clear(rgb(8, 10, 18));
+        const int notes[4] = {ti::makeNote(0, 0), ti::makeNote(1, 3), ti::makeNote(2, 4), ti::makeNote(3, 5)};
+        for (int i = 0; i < 4; ++i) {
+            tfcards::Face f;
+            f.title = ti::noteNameOf(g, notes[i]);
+            f.text = ti::noteTextOf(g, notes[i]);
+            const int owner = ti::noteOwner(notes[i]);
+            f.origin = g.players[size_t(owner)].faction;
+            f.sub = owner == 0 ? "FROM YOU" : "FROM " + std::string(ti::factionShortName(f.origin));
+            for (char& ch : f.sub) ch = char(std::toupper(static_cast<unsigned char>(ch)));
+            const int w = 150;
+            const int h = std::min(460, tfcards::faceHeight(tfcards::Kind::Promissory, f, w));
+            tfcards::face(s, tfcards::Kind::Promissory, f, Rect{8 + i * 158, 10, w, h}, t);
+        }
+        savePpm(s, outDir + "/choice_notes.ppm");
+        std::printf("uitest: choice_notes\n");
+    }
+    std::remove(GameSession::savePath().c_str());
+    return int(done.size());
 }
 
 // Watch the computer players on the real game screen and save frames of the
@@ -7263,6 +7435,213 @@ void muLeader(ti::Game& g, int p, int type, uint8_t status) {
         if (ti::kLeaders[ls.leader].type == type) ls.status = status;
 }
 }  // namespace
+
+// (0.90.03, owner 2026-11-30 11:22: "when I activate a system that has my units in it, on multiplanet tiles, if a ground unit is in
+// space or on a separate planet, I can't move that unit to an unexplored planet there, or even on another planet in that tile")
+// TI4_UITEST_ONLY=landcheck: the activated system X (2 planets) holds the player's carrier and infantry in space and on planet A;
+// planet B is unclaimed. 1: nothing moves in - the infantry in space land on B (LRR 49.2: commit ground forces from the space
+// area). 2: a carrier moves in from home - it picks up the infantry on A (LRR 95.1: units from the active system), which land on B.
+// 3: as 1, but the infantry on A should go to B with nothing able to move in - the rules allow no move (no moving ship); the
+// game says why. 4: as 1 with nothing able to move in - the landing still comes.
+int landCheck(const std::string& outDir) {
+    using namespace ti;
+    int bad = 0, done = 0;
+    auto report = [&](const char* name, bool ok, const std::string& what) {
+        std::printf("landcheck: %s - %s: %s\n", name, what.c_str(), ok ? "OK" : "WRONG");
+        bad += ok ? 0 : 1;
+        ++done;
+    };
+    const int f = 1;
+    for (int kase = 1; kase <= 4; ++kase) {
+        int home = -1, X = -1, A = -1, B = -1;
+        bool activated = false, landAsked = false, moveAsked = false;
+        std::string landWhy, moveWhy, moveRows, landPrompt, confirmWords;
+        MuCase c;
+        c.name = "land";
+        c.fixes = 52;
+        c.act = 0;  // a tactical action
+        c.setup = [&](Game& g) {
+            home = g.players[f].homeSystem;
+            X = muPlainNext(g, home, 2);
+            if (X < 0) return false;
+            A = g.systems[size_t(X)].planets[0];
+            B = g.systems[size_t(X)].planets[1];
+            g.planets[size_t(A)].owner = int8_t(f);
+            g.planets[size_t(A)].units[f].add(UnitType::Infantry, 1);
+            g.systems[size_t(X)].space[f].add(UnitType::Carrier, 1);
+            g.systems[size_t(X)].space[f].add(UnitType::Infantry, kase == 3 ? 0 : 2);
+            if (kase >= 3)  // no other ship of theirs anywhere: nothing can move in
+                for (size_t y = 0; y < g.systems.size(); ++y)
+                    if (int(y) != X) g.systems[y].space[f] = Force();
+            g.players[f].tactic = std::max<int>(g.players[f].tactic, 2);
+            return true;
+        };
+        c.drive = [&](const Game& g, const Decision& d, Answer& a) {
+            if (d.player != f) return false;
+            if (d.tag == Tag::Activate && !activated) {
+                activated = true;
+                a = Answer{};
+                a.picks = {X};
+                return true;
+            }
+            if (d.tag == Tag::ActivateConfirm && activated) {  // (nothing can move in: the warning - and why)
+                confirmWords = d.context;
+                a = Answer{};
+                a.picks = {1};
+                return true;
+            }
+            if (d.kind == DecisionKind::Move && d.tag == Tag::Movement && activated && !moveAsked) {
+                moveAsked = true;
+                if (!outDir.empty() && kase != 2) {  // the move screen: what the units already here can do
+                    MapView map;
+                    map.setViewport(Rect{0, 22, 420, 430});
+                    map.setCursor(g, X);
+                    std::unique_ptr<DecisionUI> ui = makeDecisionUI(g, d, map);
+                    saveUi(g, *ui, map, outDir + "/landcheck_move" + std::to_string(kase) + ".ppm");
+                }
+                a = Answer{};
+                if (kase == 2)  // a carrier from home picks up the infantry on A (from == active, loc = A)
+                    a.data = {home, -1, int(UnitType::Carrier), 1, X, A, int(UnitType::Infantry), 1};
+                if (kase == 3) {  // the infantry on A with no ship moving: refused - say why
+                    const std::vector<int> plan = {X, A, int(UnitType::Infantry), 1};
+                    Answer t;
+                    t.data = plan;
+                    if (d.validate) moveWhy = d.validate(t);
+                }
+                return true;
+            }
+            if (d.tag == Tag::LandForces && activated) {
+                landAsked = true;
+                landPrompt = d.prompt;
+                a = Answer{};
+                const int inSpace = g.systems[size_t(X)].space[f].count(UnitType::Infantry);
+                if (inSpace > 0) a.data = {B, int(UnitType::Infantry), inSpace};
+                if (d.validate) landWhy = d.validate(a);
+                return true;
+            }
+            return false;
+        };
+        MuResult r = muRun(c);
+        const Game& g = r.end;
+        const int onB = B >= 0 ? g.planets[size_t(B)].units[f].count(UnitType::Infantry) : -1;
+        const int onA = A >= 0 ? g.planets[size_t(A)].units[f].count(UnitType::Infantry) : -1;
+        if (kase == 1 || kase == 4)
+            report(kase == 1 ? "1 infantry already in space land on the unclaimed planet" : "4 ... with no ship able to move in", r.setUp && r.acted && landAsked && landWhy.empty() && onB == 2 && g.planets[size_t(B)].owner == f,
+                   std::string(landAsked ? "landing asked" : "landing NOT asked") + (landWhy.empty() ? "" : " (refused: " + landWhy + ")") + ", " +
+                       std::to_string(onB) + " infantry on the other planet, owner " + std::to_string(B >= 0 ? g.planets[size_t(B)].owner : -9) +
+                       (r.refused.empty() ? "" : ", REFUSED: " + r.refused[0]));
+        else if (kase == 2)
+            report("2 a carrier moving in picks up the infantry on one planet, it lands on the other", r.setUp && r.acted && r.refused.empty() && onB == 3 && onA == 0,
+                   std::to_string(onA) + " on the first planet, " + std::to_string(onB) + " on the other" + (r.refused.empty() ? "" : ", REFUSED: " + r.refused[0]));
+        else
+            report("3 with no ship able to move in, infantry on a planet can't move (LRR 95.1) - the game says why",
+                   r.setUp && r.acted && (moveAsked ? !moveWhy.empty() : confirmWords.find("rule 95.1") != std::string::npos),
+                   moveAsked ? (moveWhy.empty() ? std::string("accepted") : "refused: " + moveWhy) : "the activation warning: " + confirmWords);
+    }
+    std::printf("landcheck: %d cases, %d wrong\n", done, bad);
+    return bad == 0 ? done : 0;
+}
+
+// (0.91.0, the plan after 0.90.0 Step 1) the end-of-turn step. TI4_UITEST_ONLY=endturn: a 4-player game through GameSession with
+// seat 0 a person (answered by the computer), to the end of round 2:
+//  1. rules 53, step on: "End your turn?" after each of the person's actions (never after a pass, never for a bot's seat); "Negotiate
+//     first" opens the negotiation and comes back to it; B (undo) on it goes back to the action's last step.
+//  2. rules 53, step off in Options: never shown - answered "End turn" by itself; an undo after it goes back past it.
+//  3. rules 52 (a game from 0.90.x): never asked.
+int endTurnCheck(const std::string& outDir) {
+    using namespace ti;
+    int bad = 0, done = 0;
+    auto report = [&](const char* name, bool ok, const std::string& what) {
+        std::printf("endturn: %s - %s: %s\n", name, what.c_str(), ok ? "OK" : "WRONG");
+        bad += ok ? 0 : 1;
+        ++done;
+    };
+    for (int kase = 1; kase <= 3; ++kase) {
+        GameSession::savePath() = outDir + "/endturn_" + std::to_string(kase) + ".ti4";
+        GameSession ses;
+        Setup s;
+        s.players = 4;
+        s.human = 0;
+        s.seed = 3131;
+        s.draft = 0;
+        s.fixes = kase == 3 ? 52 : 53;
+        ses.setSpeed(3);
+        ses.setEndTurnStep(kase != 2);
+        ses.startNew(s);
+        Rng rng(7);
+        int asked = 0, askedOthers = 0, afterPass = 0, negotiated = 0, undone = 0, undoWrong = 0, personTurns = 0, autoEnded = 0;
+        bool shot = false;
+        uint32_t now = 0;
+        for (int guard = 0; guard < 200000 && !ses.over() && ses.game().round <= 2; ++guard) {
+            now += 50;
+            for (const Event& e : ses.step(now, true)) {
+                if (e.kind == EventKind::TurnEnd && e.player == 0) ++personTurns;
+            }
+            if (ses.holding()) ses.release();
+            if (!ses.humanToAnswer()) continue;
+            const Game& g = ses.game();
+            const Decision& d = ses.engine().decision();
+            if (d.tag == Tag::EndTurn) {
+                ++asked;
+                if (d.player != 0) ++askedOthers;
+                if (g.players[size_t(d.player)].passed) ++afterPass;
+                if (!shot && !outDir.empty()) {  // the question on the game screen's panel
+                    MapView map;
+                    map.setViewport(Rect{0, 22, 420, 430});
+                    std::unique_ptr<DecisionUI> ui = makeDecisionUI(g, d, map);
+                    saveUi(g, *ui, map, outDir + "/endturn_question.ppm");
+                    shot = true;
+                }
+                // the first time: B (undo) - back to the action's last step, then answered the same again; the second time: negotiate
+                // first (if offered); otherwise end the turn
+                if (undone == 0 && ses.canUndo()) {
+                    const int answersBefore = ses.engine().answerCount();
+                    ses.undo();
+                    ++undone;
+                    if (ses.engine().answerCount() >= answersBefore || (ses.engine().waiting() && ses.engine().decision().tag == Tag::EndTurn)) ++undoWrong;
+                    continue;
+                }
+                bool canNeg = false;
+                for (const Option& o : d.options) canNeg = canNeg || o.id == 650;
+                Answer a;
+                a.picks = {canNeg && negotiated == 0 ? 650 : 1};
+                if (a.picks[0] == 650) ++negotiated;
+                std::string why;
+                ses.submit(a, &why, now);
+                continue;
+            }
+            if (kase == 2 && undone == 0 && d.tag == Tag::ActionChoice && personTurns > 0 && ses.canUndo()) {
+                // the step is off: the last answer was the automatic "End turn" - an undo must go back past it to a real step
+                ses.undo();
+                ++undone;
+                if (ses.engine().waiting() && ses.engine().decision().tag == Tag::EndTurn) ++undoWrong;
+                continue;
+            }
+            Answer a = aiAnswer(g, d, rng);
+            std::string why;
+            if (!ses.submit(a, &why, now)) {
+                Answer f;
+                if (d.kind == DecisionKind::Pick)
+                    for (const Option& o : d.options)
+                        if (o.enabled && int(f.picks.size()) < std::max(1, d.minPick)) f.picks.push_back(o.id);
+                ses.submit(f, &why, now);
+            }
+        }
+        (void)autoEnded;
+        const std::string what = std::to_string(asked) + " end-of-turn questions in " + std::to_string(personTurns) + " turns of the person, " +
+                                 std::to_string(askedOthers) + " to others, " + std::to_string(afterPass) + " after a pass, negotiated " +
+                                 std::to_string(negotiated) + ", undo " + std::to_string(undone) + (undoWrong ? " (WENT WRONG)" : "") +
+                                 ", round " + std::to_string(ses.game().round);
+        if (kase == 1)
+            report("1 rules 53, on", asked >= personTurns - 2 && asked > 0 && askedOthers == 0 && afterPass == 0 && undone == 1 && !undoWrong, what);
+        else if (kase == 2)
+            report("2 rules 53, off in Options", asked == 0 && personTurns > 0 && !undoWrong, what);
+        else
+            report("3 rules 52 (an older game)", asked == 0 && personTurns > 0, what);
+    }
+    std::printf("endturn: %d cases, %d wrong\n", done, bad);
+    return bad == 0 ? done : 0;
+}
 
 int muaatCheck(const std::string&) {
     using namespace ti;
@@ -58094,6 +58473,7 @@ int runUiTest(const std::string& outDir) {
         }
         if (std::string(only) == "watch") return watchScreens(outDir) >= 14 ? 0 : 1;
         if (std::string(only) == "think") return thinkScreens(outDir) > 0 ? 0 : 1;  // 0.74.0
+        if (std::string(only) == "choice") return choiceScreens(outDir) >= 11 ? 0 : 1;  // 0.91.0 (every screen came up)
         if (std::string(only) == "editors") return decisionScreens(outDir) > 0 ? 0 : 1;  // 0.58.4
         if (std::string(only) == "art") {
             artScreens(outDir);
@@ -58366,7 +58746,9 @@ int runUiTest(const std::string& outDir) {
         if (std::string(only) == "secretdrawn") return secretDrawnScreen(outDir) > 0 ? 0 : 1;  // (0.89.x: Imperial's secret shown)
         if (std::string(only) == "tfcards") return tfCardDrafts(outDir) > 0 ? 0 : 1;  // (Twilight's Fall card drafts)
         if (std::string(only) == "artcards") return artCardCheck(outDir) > 0 ? 0 : 1;  // (0.89.93) Mobius's cards
-        if (std::string(only) == "tfdebug") return tfDebugCheck(outDir) > 0 ? 0 : 1;  // (0.89.88) the Twilight's Fall debug pass
+        if (std::string(only) == "tfdebug") return tfDebugCheck(outDir) > 0 ? 0 : 1;
+        if (std::string(only) == "landcheck") return landCheck(outDir) > 0 ? 0 : 1;  // (0.90.03) ground forces in the activated system
+        if (std::string(only) == "endturn") return endTurnCheck(outDir) > 0 ? 0 : 1;  // (0.91.0) the end-of-turn step  // (0.89.88) the Twilight's Fall debug pass
         if (std::string(only) == "tfmon") return tfMonCheck(outDir) > 0 ? 0 : 1;      // (0.89.88) Monuments+ in Twilight's Fall
         if (std::string(only) == "tfmonscreens") return tfMonumentScreens(outDir) > 0 ? 0 : 1;  // (0.89.88) ... its screens
         if (std::string(only) == "monumentdrafts") return monumentDrafts(outDir) > 0 ? 0 : 1;  // (Monuments+ drafts, the 0.82.0 plan)

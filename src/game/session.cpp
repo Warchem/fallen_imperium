@@ -147,6 +147,15 @@ bool GameSession::undo() {
     ++version_;
     queue_.clear();
     engine_.takeEvents();
+    // (0.91.0) the end-of-turn step answered by itself (switched off in Options): back past it too, or it would be answered again
+    // at once and the undo would seem to do nothing
+    for (int k = 0; k < 4 && ok && !endTurnStep_ && engine_.waiting() && engine_.decision().tag == ti::Tag::EndTurn &&
+                    isHumanSeat(engine_.decision().player);
+         ++k) {
+        const int m = engine_.canUndo() ? 1 : engine_.undoDepth([this](int q) { return q >= 0 && !isHumanSeat(q); });
+        if (m <= 0 || !engine_.undoSteps(m)) break;
+        engine_.takeEvents();
+    }
     fogCombat_ = 0;
     if (!fogOn()) rebuildFeed();  // (0.89.88: in a fog game the feed stays as it was - the log would tell too much)
     FeedLine f;
@@ -389,6 +398,16 @@ std::vector<ti::Event> GameSession::step(uint32_t now, bool hurry) {
             }
             started.push_back(std::move(e));
             continue;
+        }
+        // (0.91.0) the end-of-turn step switched off in Options: "End turn", answered for the person
+        if (engine_.waiting() && isHumanSeat(engine_.decision().player) && engine_.decision().tag == ti::Tag::EndTurn && !endTurnStep_) {
+            ti::Answer a;
+            a.picks = {1};
+            if (engine_.answer(a)) {
+                ++unsavedAnswers_;
+                absorbEvents();
+                continue;
+            }
         }
         if (!engine_.waiting() || isHumanSeat(engine_.decision().player)) {  // a person answers (hot-seat: any of them)
             if (engine_.waiting())

@@ -60,6 +60,10 @@ public:
     // Widescreen (0.46.0): how many game units wide the picture should be for the
     // window's shape (always 480 tall; 640 = 4:3 as before).
     virtual int desiredWidth() const { return 640; }
+    // (0.91.0) a handheld's small screen (the Steam Deck): the interface size Auto picks Extra large there
+    virtual bool handheld() const { return false; }
+    // (0.91.0) the interface size Auto picks in tests: 0 (none - the screens' own 480 units), else 1-4 (TI4_UISIZE)
+    virtual int testUiSize() const { return 0; }
     // Settings the PC backends follow (0.27.0): "screen" (1 sharp, 0 original
     // 640x480), "controls" (0 keyboard & mouse, 1 controller), "fullscreen".
     // Called at start and whenever the Options screen changes one.

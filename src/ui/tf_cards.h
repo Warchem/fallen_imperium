@@ -25,6 +25,7 @@ enum class Kind {
     Ability, UnitUpgrade, Genome, Paradigm, Edict, Action,                           // Twilight's Fall
     ActionCard, Relic, Cultural, Hazardous, Industrial, Frontier, Agenda, Secret,  // the base game (Prophecy of Kings)
     Stage1, Stage2,                                                                // public objectives (0.89.0)
+    Promissory,                                                                    // (0.91.0) promissory notes, while choosing one
     Count
 };
 

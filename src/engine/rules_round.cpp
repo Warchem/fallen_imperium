@@ -677,6 +677,11 @@ void Rules::actionPhase() {
                 acted = takeTurn(p, true, true);
                 if (G.fixes >= 11 && (G.modules & kModDiscordant)) pilgrimage(p);
             }
+            // (fixes 53, the plan after 0.90.0 Step 1) a person's turn ends when they say so - B undoes the last step instead, and
+            // they may negotiate first (transactions are legal during their own turn, LRR 94). Not after passing or an "End turn"
+            // already chosen for an extra action; the computer's seats never get it
+            if (G.fixes >= 53 && acted && G.players[p].human && !G.players[p].passed && !G.players[p].eliminated && !turnEnded_)
+                endTurnStep(p);
             if (!G.players[p].eliminated) endOfTurn(p);
             if (brOn() && !G.players[p].eliminated) uydaiTurnEnd(p);  // (0.88.0) Harvest, The Starlit Path, Death Commandos, the next plan
             if (monumentsOn() && !G.players[p].eliminated) monTurnEnd(p);  // (0.82.0) N'orr: another structure instead
@@ -695,6 +700,18 @@ void Rules::actionPhase() {
     }
     for (int16_t c : G.skimmer) G.actionDiscard.push_back(c);  // (Data Skimmer: nobody passed to claim them)
     G.skimmer.clear();
+}
+
+// (fixes 53) the end-of-turn step: "End turn" / "Negotiate first" (then asked again); B on it undoes the last step
+void Rules::endTurnStep(int p) {
+    for (int round = 0; round < 12; ++round) {
+        std::vector<Option> opts;
+        opts.push_back({1, "End turn", "The next player goes."});
+        if (canNegotiate(p)) opts.push_back({650, "Negotiate first", "Trade with your neighbours or make promises before your turn ends."});
+        const int c = pick(p, Tag::EndTurn, "End your turn?", opts, "Or undo to take back your last step.");
+        if (c != 650) return;
+        negotiate(p, -1);
+    }
 }
 
 bool Rules::takeTurn(int p, bool second, bool mayPass) {

@@ -236,6 +236,7 @@ Look lookOf(Kind k) {
         case Kind::Secret: return {rgb(110, 8, 22), rgb(22, 2, 5), rgb(255, 80, 95), rgb(255, 110, 120), rgb(255, 80, 95), rgb(255, 255, 255)};
         case Kind::Stage1: return {rgb(110, 76, 8), rgb(22, 14, 2), rgb(255, 200, 60), rgb(255, 215, 110), rgb(255, 200, 70), rgb(255, 255, 255)};
         case Kind::Stage2: return {rgb(14, 48, 110), rgb(2, 8, 24), rgb(90, 170, 255), rgb(130, 190, 255), rgb(110, 180, 255), rgb(255, 255, 255)};
+        case Kind::Promissory: return {rgb(8, 74, 68), rgb(1, 16, 15), rgb(80, 225, 205), rgb(120, 235, 215), rgb(90, 225, 205), rgb(255, 255, 255)};
         default: return {rgb(8, 7, 4), rgb(0, 0, 0), rgb(196, 162, 28), rgb(255, 220, 80), rgb(255, 215, 90), rgb(255, 252, 230)};
     }
 }
@@ -479,6 +480,10 @@ void drawBaseBack(Canvas& k, Kind kind, int w, int h) {
         case Kind::Frontier:  // the dark between the stars: crescent arcs and a brighter field
             for (int i = 0; i < 4; ++i) k.ring(cx + W * 0.08f, cy - W * 0.04f, W * (0.26f + 0.12f * float(i)), u * 0.7f, L.grid, 44 - i * 6);
             specks(k, pr, w * h / 60, 911u, rgb(255, 255, 255));
+            break;
+        case Kind::Promissory:  // (0.91.0) a contract: ruled lines and a seal in the lower corner
+            for (float y = y0 + H * 0.06f; y < y1; y += H * 0.055f) k.line(x0, y, x1, y, L.grid, u * 0.7f, 46);
+            for (int i = 1; i <= 4; ++i) k.ring(x1 - W * 0.2f, y1 - W * 0.22f, W * 0.035f * float(i), u * (i % 2 ? 1.3f : 0.7f), L.grid, 70 - i * 10);
             break;
         case Kind::Agenda:  // the council's chamber: rings of seats and the aisles between them
             for (int i = 1; i <= 6; ++i) k.ring(cx, cy, W * (0.1f + 0.09f * float(i)), u * (i % 2 ? 1.4f : 0.7f), L.grid, 56 - i * 5);
@@ -924,13 +929,14 @@ bool landscape(Kind k) { return int(k) <= int(Kind::Paradigm); }
 bool baseGame(Kind k) { return isBase(k); }
 const char* kindName(Kind k) {
     static const char* n[] = {"ABILITY", "UNIT UPGRADE", "GENOME", "PARADIGM", "EDICT", "ACTION", "ACTION CARD", "RELIC",
-                              "CULTURAL", "HAZARDOUS", "INDUSTRIAL", "FRONTIER", "AGENDA", "SECRET OBJECTIVE", "STAGE I", "STAGE II"};
+                              "CULTURAL", "HAZARDOUS", "INDUSTRIAL", "FRONTIER", "AGENDA", "SECRET OBJECTIVE", "STAGE I", "STAGE II",
+                              "PROMISSORY NOTE"};
     return n[std::max(0, std::min(int(Kind::Count) - 1, int(k)))];
 }
 uint32_t kindColour(Kind k) {
     static const uint32_t c[] = {rgb(140, 64, 220), rgb(110, 60, 150), rgb(235, 120, 30), rgb(225, 40, 160), rgb(225, 185, 40), rgb(225, 185, 40),
                                  rgb(230, 90, 40),  rgb(230, 180, 60), rgb(70, 150, 255),  rgb(235, 70, 55),  rgb(60, 200, 100), rgb(180, 180, 205),
-                                 rgb(90, 140, 255), rgb(220, 40, 60),   rgb(235, 180, 40), rgb(70, 150, 240)};
+                                 rgb(90, 140, 255), rgb(220, 40, 60),   rgb(235, 180, 40), rgb(70, 150, 240), rgb(60, 190, 175)};
     return c[std::max(0, std::min(int(Kind::Count) - 1, int(k)))];
 }
 

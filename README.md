@@ -4,7 +4,7 @@ An unofficial fan-made digital version of **Twilight Imperium 4th Edition** for 
 (Linux) and the Miyoo Mini Plus handheld, played against computer opponents (3 to 8 players, or hot-seat with
 friends).
 
-**Current version: 0.90.02 (Pre-Beta).** Downloads are on the [Releases](../../releases) page.
+**Current version: 0.91.0 (Pre-Beta).** Downloads are on the [Releases](../../releases) page.
 
 > Unofficial fan project. Twilight Imperium is a trademark of Fantasy Flight Games; this project is not
 > affiliated with or endorsed by Fantasy Flight Games or Asmodee. It is free and not for sale.
@@ -44,6 +44,13 @@ friends).
 The full list, version by version, is in `GUIDE.txt` (in the download, and `package/README.txt` here). Games
 started with an older version keep their own rules, so old saves replay exactly as before.
 
+- **0.91.0 - an end-of-turn step, card pictures and an interface size (Windows and Steam Deck).** After your action
+  the game asks "End your turn?" - end it, or negotiate first (B still takes back your last step until then; an
+  Options switch turns it off). Choosing between cards - objectives, action cards, promissory notes, an action card's
+  action - shows the highlighted card large beside the question. Options > Picture > Interface size: Auto, Small,
+  Normal, Large or Extra large - smaller text and panels give the map and the cards more room (Auto: Extra large on the
+  Steam Deck, Normal on a 1080p monitor, Small at 1440p). The move screen now explains what ground forces in the
+  activated system can do.
 - **0.90.02 - Twilight's Fall fixes (all three platforms).** The eight Mahact kings now have their own lines and voices
   in negotiations and combat; captured units show in the faction sheet's play area; the Ravenous Genome offers only
   units really in the other player's reinforcements; the production screen counts Amalgamation's captured units in the

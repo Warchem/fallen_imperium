@@ -192,6 +192,7 @@ public:
     void present(const Canvas& c, bool rotate180) override {
         const int w = c.pw(), h = c.ph();
         unitsW_ = c.fullWidth();
+        unitsH_ = c.height();  // (0.91.0: the interface size - not always 480 units tall)
         if (w != fw_ || h != fh_) {
             fw_ = w;
             fh_ = h;
@@ -634,7 +635,7 @@ private:
     void mouseAt(LPARAM lp, float& x, float& y) const {
         const int mx = short(LOWORD(lp)), my = short(HIWORD(lp));
         x = destW_ > 0 ? float(mx - destX_) * float(unitsW_) / float(destW_) : float(mx);
-        y = destH_ > 0 ? float(my - destY_) * float(kH) / float(destH_) : float(my);
+        y = destH_ > 0 ? float(my - destY_) * float(unitsH_) / float(destH_) : float(my);
     }
     void mouseEvent(int raw, bool down, LPARAM lp) {
         float x, y;
@@ -834,6 +835,7 @@ private:
     mutable float lastScale_ = 1.f;
     mutable int lastWidth_ = kW;
     int unitsW_ = kW;  // the presented picture's width in game units (widescreen)
+    int unitsH_ = kH;  // ... and height (0.91.0: the interface size)
     Settings* settings_ = nullptr;
     WINDOWPLACEMENT placement_{};
     HMODULE xinputLib_ = nullptr;

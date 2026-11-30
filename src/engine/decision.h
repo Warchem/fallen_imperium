@@ -118,6 +118,9 @@ enum class Tag : uint8_t {
     // a monument card's ability (Decision::ability = the kMonuments index of the card whose text is used, Decision::value = what is
     // asked - MonAsk in rules.h)
     MonumentAbility,
+    // (0.91.0, fixes 53 - the plan after 0.90.0, Step 1) a person's turn ends when they say so: 1 end turn, 650 negotiate first
+    // (back to this question after it); B undoes the last step instead
+    EndTurn,
 };
 
 // (0.82.0) Tag::MonumentAbility: what is asked (Decision::value). Option ids as noted (-1 = don't / done).

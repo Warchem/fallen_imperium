@@ -12,7 +12,7 @@
 #include "gfx/canvas.h"
 #include "platform/platform.h"
 
-#define TI4_VERSION "0.90.02"
+#define TI4_VERSION "0.91.0"
 #if defined(_WIN32) || defined(TI4_SDL2)
 #define TI4_STAGE "Stage 12: PC edition \xC2\xB7 Pre-Beta"
 #else
@@ -78,6 +78,28 @@ public:
     void setFlip(bool f);
     bool rotateOutput() const { return platform_.defaultRotate() != flip_; }
 
+    // (0.91.0) The interface size (Options; setting "ui_size": 0 Auto, 1 Small, 2 Normal, 3 Large, 4 Extra large).
+    // Every screen is laid out for 480 units tall and drawn on canvas_, as big as the window allows. A screen that can use
+    // more room (the game screen) draws on sizedCanvas() instead: the same real pixels, more units (smaller text and
+    // panels, more map), and calls showSized() so that canvas is the one shown - its menus and other screens laid out for
+    // 480 units go on canvas_ over a copy of it. Extra large (and a screen too small for more) = no second canvas.
+    Canvas& sizedCanvas() { return sizedOn_ ? sized_ : canvas_; }
+    bool sizedOn() const { return sizedOn_; }
+    void showSized() { showSized_ = true; }
+    bool shownSized() const { return shownSized_; }  // the last frame shown was the sized canvas (the mouse is in its units)
+    int uiSize() const { return uiSize_; }           // the size in use: 1 Small .. 4 Extra large
+    int uiSizeSetting() const;                       // 0 Auto .. 4
+    void updateUiSize() { checkSized(); }            // (the Options screen: the setting changed - at once)
+    static int uiSizeHeight(int size);                // the units tall each size is laid out for
+    // (tests that draw scenes themselves) before a frame: the canvases follow the settings; after it: did the scene draw
+    // on the sized canvas (then that is the picture)
+    void testFrame() {
+        checkScale();
+        checkSized();
+        showSized_ = false;
+    }
+    bool testShowsSized() const { return showSized_ && sizedOn_; }
+
     const std::deque<KeyLogEntry>& keyLog() const { return keyLog_; }
     float fps() const { return fps_; }
     float drawMs() const { return drawMs_; }
@@ -85,6 +107,7 @@ public:
 
 private:
     void checkScale();
+    void checkSized();  // (0.91.0) the interface size's canvas follows canvas_ and the setting
     void mouseAndPan(const KeyEvent& e, uint32_t now);
     std::vector<Btn> injected_;
     Btn leftBtn_ = Btn::None;
@@ -97,6 +120,10 @@ private:
     Platform& platform_;
     Settings& settings_;
     Canvas canvas_;
+    Canvas sized_{1, 1, 1.f};
+    bool sizedOn_ = false, showSized_ = false, shownSized_ = false;
+    int uiSize_ = 4;
+    Canvas& shownCanvas() { return shownSized_ ? sized_ : canvas_; }
     Input input_;
     std::vector<std::unique_ptr<Scene>> stack_;
     std::vector<std::unique_ptr<Scene>> graveyard_;  // popped scenes, freed after the frame

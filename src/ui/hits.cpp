@@ -36,6 +36,15 @@ void clear() {
     list().clear();
     panels().clear();
 }
+void rescale(float k) {
+    auto sc = [k](Rect r) {
+        const int x0 = int(std::floor(float(r.x) * k + 0.5f)), y0 = int(std::floor(float(r.y) * k + 0.5f));
+        const int x1 = int(std::floor(float(r.x + r.w) * k + 0.5f)), y1 = int(std::floor(float(r.y + r.h) * k + 0.5f));
+        return Rect{x0, y0, x1 - x0, y1 - y0};
+    };
+    for (Hit& h : list()) h.r = sc(h.r);
+    for (Rect& r : panels()) r = sc(r);
+}
 int& origin() {
     static int x = 0;
     return x;

@@ -33,6 +33,40 @@ void App::checkScale() {
         double(canvas_.scale()));
 }
 
+int App::uiSizeHeight(int size) {
+    static const int kH[5] = {480, 720, 600, 540, 480};  // (Auto is resolved first; Extra large = the screens' own 480)
+    return kH[size < 0 || size > 4 ? 4 : size];
+}
+
+int App::uiSizeSetting() const { return std::max(0, std::min(4, settings_.getInt("ui_size", 0))); }
+
+void App::checkSized() {
+    int size = uiSizeSetting();
+    if (size == 0) {  // Auto: a handheld's small screen as the screens were made; a monitor by how tall the picture is
+        if (platform_.headless()) size = platform_.testUiSize() ? platform_.testUiSize() : 4;
+        else if (platform_.handheld()) size = 4;
+        else size = canvas_.ph() >= 1300 ? 1 : canvas_.ph() >= 1000 ? 2 : canvas_.ph() >= 760 ? 3 : 4;  // (1440p, 1080p, 900p)
+    }
+    const int pw = canvas_.pw(), ph = canvas_.ph();
+    int h = uiSizeHeight(size);
+    if (h > ph) h = ph;  // (at least a real pixel per unit)
+    const bool on = h > theme::kScreenH;
+    if (on == sizedOn_ && size == uiSize_ && (!on || (sized_.pw() == pw && sized_.ph() == ph && sized_.height() == h))) return;
+    uiSize_ = size;
+    sizedOn_ = on;
+    if (on) {
+        const float s = float(ph) / float(h);
+        const int w = int(std::ceil(float(pw) / s - 1e-3f));
+        sized_ = Canvas(w, h, s, pw, ph);
+        LOG("app: interface size %d - the game screen %dx%d units (scale %.3f)", size, w, h, double(s));
+    } else {
+        sized_ = Canvas(1, 1, 1.f);
+        LOG("app: interface size %d - the screens' own size", size);
+    }
+    shownSized_ = false;
+    dirty_ = true;
+}
+
 void App::setFlip(bool f) {
     flip_ = f;
     settings_.setBool("flip", f);
@@ -176,7 +210,7 @@ void App::drawPointerLight(const Scene& top) {
     if (!m.active || !m.inside || m.dragging || top.wantsAllButtons() || int32_t(pointerAt_ - keyAt_) < 0) return;
     Rect r;
     hits::Light l = hits::Light::None;
-    if (hits::lit(m.x, m.y, r, l)) drawHoverLight(canvas_, r, l == hits::Light::Round);
+    if (hits::lit(m.x, m.y, r, l)) drawHoverLight(shownCanvas(), r, l == hits::Light::Round);
 }
 
 int App::run() {
@@ -215,7 +249,8 @@ int App::run() {
                 // the edge of the window moves the camera that way, while no mouse button is held
                 const Mouse& m = input_.mouse();
                 if (m.active && m.inside && !m.left && !m.right && settings_.getInt("edge_scroll", 0) != 0) {
-                    const float mg = std::max(2.f, 8.f / canvas_.scale()), w = float(canvas_.width()), h = float(canvas_.height());
+                    const Canvas& sc = shownCanvas();
+                    const float mg = std::max(2.f, 8.f / sc.scale()), w = float(sc.fullWidth()), h = float(sc.height());
                     const float ex = m.x < mg ? -1.f : m.x > w - mg ? 1.f : 0.f, ey = m.y < mg ? -1.f : m.y > h - mg ? 1.f : 0.f;
                     const bool edge = ex != 0.f || ey != 0.f;
                     if (edge != edging_) LOG("app: edge scrolling %s", edge ? "starts" : "stops");
@@ -266,6 +301,7 @@ int App::run() {
         }
 
         checkScale();
+        checkSized();
         Scene* top = stack_.back().get();
         top->update(*this, input_, frameStart);
         if (stack_.empty() || quit_) break;
@@ -276,6 +312,7 @@ int App::run() {
             uint32_t t0 = monotonicMs();
             pcolours::setNow(frameStart);  // (0.62.0: the clock the new colours' finishes run on)
             hits::clear();  // the screen says again where its rows and buttons are
+            showSized_ = false;
             if (top->wide() || canvas_.width() <= theme::kScreenW) {
                 top->draw(*this, canvas_, frameStart);
             } else {  // widescreen (0.46.0): a screen laid out for 640 units, centred
@@ -285,9 +322,10 @@ int App::run() {
                 CentredView view(canvas_);
                 top->draw(*this, canvas_, frameStart);
             }
+            shownSized_ = showSized_ && sizedOn_;  // (0.91.0) the screen drew on the interface size's canvas
             drawPointerLight(*top);
             uint32_t t1 = monotonicMs();
-            platform_.present(canvas_, rotateOutput());
+            platform_.present(shownCanvas(), rotateOutput());
             uint32_t t2 = monotonicMs();
             drawMs_ = drawMs_ * 0.8f + float(t1 - t0) * 0.2f;
             presentMs_ = presentMs_ * 0.8f + float(t2 - t1) * 0.2f;

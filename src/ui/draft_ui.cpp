@@ -22,9 +22,13 @@ using namespace ti;
 
 namespace {
 
-constexpr Rect kHandRect{6, 300, 408, 84};
+constexpr Rect kHandRect0{6, 300, 408, 84};
+// (0.91.0, the interface size: the hand stays above the feed and the information panel runs down the right edge)
+int layW() { return gameLayoutW() > 0 ? gameLayoutW() : theme::screenW(); }
+int layDy() { return std::max(0, gameLayoutH() - 480); }
+Rect handRect() { return Rect{kHandRect0.x, kHandRect0.y + layDy(), kHandRect0.w, kHandRect0.h}; }
 // (widescreen, 0.46.0: the tile's panel stays at the right edge of the screen)
-Rect infoRect() { return Rect{theme::screenW() - 216, 26, 212, 422}; }
+Rect infoRect() { return Rect{layW() - 216, 26, 212, 422 + layDy()}; }
 
 const char* skipName(TechColor t) {
     switch (t) {
@@ -78,7 +82,7 @@ public:
                 break;
             }
         Rect v = savedView_;
-        v.h = kHandRect.y - v.y - 2;  // the hand sits below the map
+        v.h = handRect().y - v.y - 2;  // the hand sits below the map
         map_.setViewport(v);
         savedArea_ = map_.drawArea();
         map_.setDrawArea(Rect{savedArea_.x, v.y, savedArea_.w, v.h});  // not under the hand strip
@@ -113,8 +117,8 @@ public:
         const Mouse& m = in.mouse();
         // (0.44.1, owner: after choosing a second tile its preview no longer showed under the pointer) pointing at a
         // marked space always shows the tile there, whether the tile was chosen with a click, the keys or not yet
-        const bool onHand = m.x >= float(kHandRect.x) && m.x < float(kHandRect.x + kHandRect.w) && m.y >= float(kHandRect.y) &&
-                            m.y < float(kHandRect.y + kHandRect.h);
+        const bool onHand = m.x >= float(handRect().x) && m.x < float(handRect().x + handRect().w) && m.y >= float(handRect().y) &&
+                            m.y < float(handRect().y + handRect().h);
         const Rect vp = map_.viewport();
         const bool onMap = m.active && m.x >= float(vp.x) && m.x < float(vp.x + vp.w) && m.y >= float(vp.y) && m.y < float(vp.y + vp.h) && !onHand &&
                            m.x < float(infoRect().x);
@@ -189,7 +193,7 @@ public:
         if (mode_ == Mode::Confirm) drawConfirm(c);
         if (!error_.empty()) {
             auto lines = wrapText(FONT_SM, error_, 380);
-            int h = int(lines.size()) * 15 + 8, y = kHandRect.y - h - 4;
+            int h = int(lines.size()) * 15 + 8, y = handRect().y - h - 4;
             c.fillRoundRect(16, y, 388, h, 6, rgb(70, 18, 18), 235);
             for (const std::string& l : lines) {
                 drawText(c, FONT_SM, 24, y + 4, l, rgb(255, 200, 190));
@@ -259,19 +263,19 @@ private:
     }
 
     void drawHand(Canvas& c, uint32_t now) {
-        drawPanel(c, kHandRect, rgb(10, 14, 26), mode_ == Mode::Hand ? theme::gold : theme::border, 8);
-        drawText(c, FONT_XS, kHandRect.x + 8, kHandRect.y + 3, "YOUR TILES", theme::faint);
+        drawPanel(c, handRect(), rgb(10, 14, 26), mode_ == Mode::Hand ? theme::gold : theme::border, 8);
+        drawText(c, FONT_XS, handRect().x + 8, handRect().y + 3, "YOUR TILES", theme::faint);
         const int n = int(tiles_.size());
         if (!n) return;
         const float pulse = 0.5f + 0.5f * std::sin(float(now % 1000) / 1000.f * 6.2831853f);
-        const int slotW = std::min(78, (kHandRect.w - 16) / n);
-        const int x0 = kHandRect.x + (kHandRect.w - slotW * n) / 2;
+        const int slotW = std::min(78, (handRect().w - 16) / n);
+        const int x0 = handRect().x + (handRect().w - slotW * n) / 2;
         for (int i = 0; i < n; ++i) {
             const bool sel = i == sel_, can = !cells_[size_t(i)].empty();
-            const float cx = float(x0 + slotW * i + slotW / 2), cy = float(kHandRect.y + 36 - (sel ? 3 : 0));
+            const float cx = float(x0 + slotW * i + slotW / 2), cy = float(handRect().y + 36 - (sel ? 3 : 0));
             // the mouse: a click chooses the tile (0.44.1 - pointing at the tiles used to choose them, so the pointer's
             // way up to the map could change the tile, and pointing at the chosen one dropped the preview)
-            const Rect slot{x0 + slotW * i, kHandRect.y + 4, slotW, kHandRect.h - 8};
+            const Rect slot{x0 + slotW * i, handRect().y + 4, slotW, handRect().h - 8};
             if (mode_ != Mode::Confirm)
                 hits::addAction(slot, [this, i]() {
                     if (sel_ == i) return;
@@ -304,7 +308,7 @@ private:
                     c.line(xs[k], ys[k], xs[(k + 1) % 6], ys[(k + 1) % 6], theme::gold, 2.f, mode_ == Mode::Hand ? 160 + int(pulse * 95) : 200);
             }
             const std::string name = kSystems[tiles_[size_t(i)]].name;
-            drawTextAligned(c, FONT_XS, x0 + slotW * i, kHandRect.y + kHandRect.h - 16, slotW, Align::Center, fitText(FONT_XS, name, slotW - 4),
+            drawTextAligned(c, FONT_XS, x0 + slotW * i, handRect().y + handRect().h - 16, slotW, Align::Center, fitText(FONT_XS, name, slotW - 4),
                             sel ? theme::text : can ? theme::dim : theme::faint);
         }
     }
@@ -373,7 +377,7 @@ private:
     // "Place the tile here?" with Yes / No buttons (0.44.1, owner: he clicked the "no" text thinking it was a button). While it
     // is open a click anywhere else on the map does nothing (a click used to mean "yes").
     void drawConfirm(Canvas& c) {
-        hits::addBackdrop(Rect{0, 0, theme::screenW(), kHandRect.y + kHandRect.h}, []() {});
+        hits::addBackdrop(Rect{0, 0, layW(), handRect().y + handRect().h}, []() {});
         // the box sits above (or below) the space, so the tile it asks about stays in view
         Rect r{80, 140, 260, 104};
         float tx, ty, ts;

@@ -42,6 +42,8 @@ struct Rect {
 class Canvas {
 public:
     Canvas(int w, int h, float scale = 1.f);
+    // (0.91.0, interface size) w x h units over exactly pw x ph real pixels (units past the edge are clipped)
+    Canvas(int w, int h, float scale, int pw, int ph);
     // size in the game's units (640 x 480 for the screen; wider on a widescreen PC, 0.46.0)
     int width() const { return vw_; }
     int height() const { return h_; }

@@ -358,6 +358,7 @@ public:
         int ow = kW, oh = kH;
         api_.GetRendererOutputSize(ren_, &ow, &oh);
         unitsW_ = c.fullWidth();
+        unitsH_ = c.height();  // (0.91.0: the interface size - not always 480 units tall)
         int dw, dh;
         if (w > kW && w <= ow && h <= oh) {
             dw = w;
@@ -394,6 +395,8 @@ public:
         if (ow < kW / 2 || oh < kH / 2) return kW;
         return std::max(kW, std::min(kMaxW, int(float(kH) * float(ow) / float(oh))));
     }
+
+    bool handheld() const override { return deck_; }
 
     void configure(Settings& st) override {
         settings_ = &st;
@@ -466,7 +469,7 @@ private:
         api_.GetRendererOutputSize(ren_, &ow, &oh);
         const float px = float(wx) * float(ow) / float(std::max(1, ww)), py = float(wy) * float(oh) / float(std::max(1, wh));
         x = dest_.w > 0 ? (px - float(dest_.x)) * float(unitsW_) / float(dest_.w) : px;
-        y = dest_.h > 0 ? (py - float(dest_.y)) * float(kH) / float(dest_.h) : py;
+        y = dest_.h > 0 ? (py - float(dest_.y)) * float(unitsH_) / float(dest_.h) : py;
     }
 
     void toggleFullscreen() {
@@ -565,6 +568,7 @@ private:
     SDL_Rect dest_{0, 0, kW, kH};
     bool sharp_ = true, controller_ = false, preciseWheel_ = false, deck_ = false, wide_ = true;
     int unitsW_ = kW;  // the presented picture's width in game units (widescreen)
+    int unitsH_ = kH;  // ... and height (0.91.0: the interface size)
     std::map<SDL_Keycode, int> keyMapped_;
     int dispW_ = 1280, dispH_ = 800, winW_ = kW, winH_ = kH;
     Settings* settings_ = nullptr;

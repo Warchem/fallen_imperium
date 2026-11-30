@@ -12,6 +12,9 @@
 namespace hits {
 
 void clear();
+// (0.91.0, the interface size) everything registered so far, from one canvas's units into another's (k = old scale / new
+// scale): the game screen's rows and buttons kept under a screen laid out for 480 units drawn over it
+void rescale(float k);
 // Widescreen (0.46.0): added to every rect from here on - a screen laid out for 640
 // units drawn centred on a wider one says where its rows are (set by CentredView).
 int& origin();

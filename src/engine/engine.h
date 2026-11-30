@@ -95,7 +95,7 @@ struct Setup {
     // Rule fixes (0.33.0) that change what happened in older games, so they only apply to games started
     // with them: 1 = Lucky Shot destroys the ship that was picked (it misread odd-numbered systems).
     // Saves without the line load as 0.
-    int fixes = 52;  // 1 Lucky Shot target (0.33.0), 2 the 0.43.0 fixes, 3 the Fracture's planets at its ends (0.43.2),
+    int fixes = 53;  // 1 Lucky Shot target (0.33.0), 2 the 0.43.0 fixes, 3 the Fracture's planets at its ends (0.43.2),
                     // 4 a token gained in a tactical action no longer gives another action (0.43.3),
                     // 5 the 0.43.4 fixes (entropic scars at the start of the status phase, ...),
                     // 6 the Veldyr start with all 4 Branch Offices (0.44.1: Tax Haven was missing),
@@ -399,6 +399,8 @@ struct Setup {
                     //    exhausting the genome for nothing) - the base game's Vuil'raith agent too (the same card text)
                     // 52 a player's report (0.90.02): Galactic Crisis Pact (Prophecy of Kings) - Construction's secondary places a
                     //    command token from the reinforcements in the chosen system (it placed none, as with Acquiescence)
+                    // 53 the plan after 0.90.0, Step 1 (0.91.0): a person's turn ends with "End turn" / "Negotiate first"
+                    //    (Tag::EndTurn - only people's seats; Options can answer it by itself)
     // 0.54.0: the human players' habits from their earlier games (the bots adapt to them); saved as "habits" when known
     HabitProfile habits;
     // The Council Keleres (0.21.0): per seat, the faction whose home system a

@@ -186,6 +186,14 @@ test: build/host/ti4
 	  || { echo "FAILED: fog of war"; grep -E "FAILED|fog:" build/test/fog/stdout.txt | tail -8; exit 1; }; echo "ok   fog of war (the same game with and without it; nothing leaks; the screens)"
 	@mkdir -p build/test/artcards && TI4_UITEST_ONLY=artcards ./build/host/ti4 --uitest build/test/artcards > build/test/artcards/stdout.txt 2>&1 \
 	  || { echo "FAILED: Mobius's cards"; tail -3 build/test/artcards/stdout.txt; exit 1; }; echo "ok   Mobius's cards (every objective and relic has its picture; every text fits)"
+	@mkdir -p build/test/landcheck && TI4_UITEST_ONLY=landcheck ./build/host/ti4 --uitest build/test/landcheck > build/test/landcheck/stdout.txt 2>&1 \
+	  || { echo "FAILED: ground forces in the activated system"; grep "landcheck" build/test/landcheck/stdout.txt | tail -5; exit 1; }; echo "ok   ground forces in the activated system (land from space; picked up by a ship moving in)"
+	@mkdir -p build/test/endturn && TI4_UITEST_ONLY=endturn ./build/host/ti4 --uitest build/test/endturn > build/test/endturn/stdout.txt 2>&1 \
+	  && grep -q "endturn: 3 cases, 0 wrong" build/test/endturn/stdout.txt \
+	  || { echo "FAILED: the end-of-turn step"; grep "endturn" build/test/endturn/stdout.txt | tail -5; exit 1; }; echo "ok   the end-of-turn step (end turn, negotiate first, undo; off in Options)"
+	@mkdir -p build/test/uisize && TI4_UISIZE=normal TI4_SCALE=2.25 TI4_SCREENW=854 TI4_UITEST_ONLY=choice ./build/host/ti4 --uitest build/test/uisize > build/test/uisize/stdout.txt 2>&1 \
+	  && grep -q "interface size 2 - the game screen 1068x600" build/test/uisize/stdout.txt \
+	  || { echo "FAILED: interface size"; tail -5 build/test/uisize/stdout.txt; exit 1; }; echo "ok   interface size (Normal at 1080p: the game screen, cards beside the questions, the menus over it)"
 	@TI4_SIMWAYPOINTS=1 ./build/host/ti4 --simulate 8 6 77 2>/dev/null | grep -E "waypoints|simulated"
 	@./build/host/ti4 --simulate 30 0 1 2>/dev/null | tail -1
 	@python3 tools/ppm2png.py build/test

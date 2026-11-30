@@ -1579,6 +1579,7 @@ private:
     void strategyPhase();
     void actionPhase();
     bool takeTurn(int p, bool secondAction, bool mayPass = false);  // mayPass: an extra action in their own turn (0.46.1)
+    void endTurnStep(int p);  // (fixes 53) a person's turn ends when they say so
     void endOfTurn(int p);
     void statusPhase();
     void agendaPhase();

@@ -99,11 +99,19 @@ void Rules::tacticalAction(int p) {
                 }
             }
         }
+        // (0.90.03, owner 2026-11-30 "I can't move that unit ... on another planet in that tile") the words only: ground forces on a
+        // planet here move only on a ship that moves in (LRR 95.1) - with none that can, they stay
+        bool onPlanets = false;
+        for (int16_t x : G.systems[sys].planets)
+            if (G.planets[size_t(x)].units[size_t(p)].groundForces() > 0) onPlanets = true;
         int c = pick(p, Tag::ActivateConfirm, "None of your ships can reach " + sysName(sys) + ", and you can't produce there",
                      {{0, "Back", "Choose another system or action."},
                       {1, "Activate it anyway", "Spends a tactic token. The system stays activated until the status phase."}},
                      mendosa ? "Only with Captain Mendosa: after the activation, 1 ship can move as fast as the fastest ship on the board."
-                             : "Activating it would do nothing this turn.");
+                     : onPlanets
+                         ? "Activating it would do nothing this turn: your ground forces on its planets can only go to another planet here "
+                           "aboard a ship that moves in (rule 95.1) - your ships already here don't move."
+                         : "Activating it would do nothing this turn.");
         if (c == 0) return;
     }
 
