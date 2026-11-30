@@ -43,7 +43,7 @@ bool anyShipCanReach(const Game& g, int p, int sys) {
             for (int t : kShipIdx) {
                 if (!f.n[t] || UnitType(t) == UnitType::Fighter) continue;
                 const int mv = moveValue(g, p, int(s), UnitType(t));
-                if (mv > 0 && mv < top && shipReach(g, p, int(s), sys, UnitType(t), top - mv + moveBonusMax(g, p)).ok) return true;
+                if ((mv > 0 || zeroMoveShip(g, p, UnitType(t))) && mv < top && shipReach(g, p, int(s), sys, UnitType(t), top - mv + moveBonusMax(g, p)).ok) return true;
             }
         }
         // Floating factories move like ships
@@ -95,7 +95,7 @@ void Rules::tacticalAction(int p) {
                 for (int t : kShipIdx) {
                     if (!G.systems[s].space[p].n[t] || UnitType(t) == UnitType::Fighter) continue;
                     const int mv = moveValue(G, p, int(s), UnitType(t));
-                    if (mv > 0 && mv < top && shipReach(G, p, int(s), sys, UnitType(t), top - mv + moveBonusMax(G, p)).ok) mendosa = true;
+                    if ((mv > 0 || zeroMoveShip(G, p, UnitType(t))) && mv < top && shipReach(G, p, int(s), sys, UnitType(t), top - mv + moveBonusMax(G, p)).ok) mendosa = true;
                 }
             }
         }

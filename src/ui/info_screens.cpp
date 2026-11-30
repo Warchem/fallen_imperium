@@ -478,7 +478,7 @@ protected:
                 if (kUnits[u].tech != t) continue;
                 const UnitDef& ud = kUnits[u];
                 std::string s = std::string(ud.name) + ": cost " + costText(ud) + ", combat " + rollText(ud.combat, ud.combatDice) +
-                                ", move " + (ud.move ? std::to_string(ud.move) : "-") + ", capacity " + std::to_string(ud.capacity);
+                                ", move " + unitMoveText(ud) + ", capacity " + std::to_string(ud.capacity);
                 if (ud.afb) s += ", anti-fighter barrage " + rollText(ud.afb, ud.afbDice);
                 if (ud.cannon) s += ", space cannon " + rollText(ud.cannon, ud.cannonDice);
                 if (ud.production) s += ", production " + std::to_string(ud.production);
@@ -523,7 +523,7 @@ protected:
                 if (kUnits[u].tech != t) continue;
                 const UnitDef& ud = kUnits[u];
                 std::string s = std::string(ud.name) + ": cost " + costText(ud) + ", combat " + rollText(ud.combat, ud.combatDice) +
-                                ", move " + (ud.move ? std::to_string(ud.move) : "-") + ", capacity " + std::to_string(ud.capacity);
+                                ", move " + unitMoveText(ud) + ", capacity " + std::to_string(ud.capacity);
                 if (ud.afb) s += ", anti-fighter barrage " + rollText(ud.afb, ud.afbDice);
                 if (ud.cannon) s += ", space cannon " + rollText(ud.cannon, ud.cannonDice);
                 if (ud.production) s += ", production " + std::to_string(ud.production);
@@ -871,7 +871,7 @@ protected:
         };
         stat(0, 0, "Cost", costText(u));
         stat(1, 0, "Hit", rollText(u.combat, u.combatDice));
-        stat(0, 1, "Move", u.move ? std::to_string(u.move) : "-");
+        stat(0, 1, "Move", unitMoveText(u));
         stat(1, 1, "Cap", u.capacity ? std::to_string(u.capacity) : "-");
         std::string ab;
         if (u.sustain) ab += "Sustain ";
@@ -905,7 +905,7 @@ protected:
         y += 22;
         // stat row
         const char* labels[4] = {"Cost", "Combat", "Move", "Capacity"};
-        std::string vals[4] = {costText(u), rollText(u.combat, u.combatDice), u.move ? std::to_string(u.move) : "-",
+        std::string vals[4] = {costText(u), rollText(u.combat, u.combatDice), unitMoveText(u),
                                u.capacity && !(t == UnitType::SpaceDock && !u.spaceOnly) ? std::to_string(u.capacity) : "-"};  // (a dock carries nothing)
         for (int k = 0; k < 4; ++k) {
             int bx = x + k * (w / 4);
@@ -962,7 +962,7 @@ protected:
             const UnitDef& v = kUnits[k];
             std::string techName = v.tech >= 0 ? kTechs[v.tech].name : v.name;
             up = "Upgrade: " + techName + " - cost " + costText(v) + ", combat " + rollText(v.combat, v.combatDice) + ", move " +
-                 (v.move ? std::to_string(v.move) : "-") + ", capacity " + std::to_string(v.capacity);
+                 unitMoveText(v) + ", capacity " + std::to_string(v.capacity);
             if (v.production) up += ", production " + std::to_string(v.production);
             break;
         }

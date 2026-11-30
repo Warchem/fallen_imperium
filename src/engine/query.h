@@ -312,6 +312,11 @@ bool teNaalu(const Game& g);  // (fixes 27) Thunder's Edge's Z'eu and Iconoclast
 // Does a step between these two systems go through the ion storm's wormhole?
 bool ionStormStep(const Game& g, int a, int b);
 int moveValue(const Game& g, int p, int sys, UnitType t);
+// (fixes 50, the tester's 0.89.96 report) Twilight's Fall's starting war sun: its card says move 0 (a value, not "-" like a fighter's),
+// so effects that add to a ship's move (Command, Flank Speed, Captain Mendosa, ...) count for it
+bool zeroMoveShip(const Game& g, int p, UnitType t);
+// A unit's move value as its card prints it: "-" for none (fighters, ground forces, structures), "0" for Twilight's Fall's war sun
+std::string unitMoveText(const UnitDef& u);
 // Can a ship of this type move from 'from' into 'to' (the active system)?
 Reach shipReach(const Game& g, int p, int from, int to, UnitType t, int bonus = 0);
 Reach shipReachNoColish(const Game& g, int p, int from, int to, UnitType t, int bonus);  // without Hil Colish moving first

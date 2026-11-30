@@ -988,7 +988,7 @@ void Rules::mendosa27(int p, int sys) {
         for (int t : kShipIdx) {
             if (!G.systems[f].space[p].n[t] || UnitType(t) == UnitType::Fighter) continue;
             const int mv = moveValue(G, p, int(f), UnitType(t));
-            if (mv <= 0 || mv >= top) continue;
+            if ((mv <= 0 && !zeroMoveShip(G, p, UnitType(t))) || mv >= top) continue;  // (fixes 50: the move-0 war sun too)
             faster = true;
             if (!shipReach(G, p, int(f), sys, UnitType(t), owns(p, "gd") ? 1 : 0).ok &&
                 shipReach(G, p, int(f), sys, UnitType(t), top - mv + (owns(p, "gd") ? 1 : 0)).ok)

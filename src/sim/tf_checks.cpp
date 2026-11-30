@@ -895,6 +895,88 @@ int tfDebugCheck(const std::string&) {
                    (r.refused.empty() ? "" : ", REFUSED: " + r.refused[0]));
     }
 
+    // ---- 23. (0.90.0, rules 50) the Investment Genome + Temporal Command Suite: f plays Scarab, puts the trade goods on the Investment
+    // Genome as it is exhausted, Temporal Command Suite readies it at once - and pays them out (49: they stayed on the card)
+    for (int fx : {50, 49}) {
+        TfCase c;
+        c.name = "investment";
+        c.fixes = fx;
+        c.actor = f;
+        c.seed = 8400;
+        c.act = 1000 + findActionCard("tf-scarab");
+        bool artuno = false, tcs = false;
+        int tg0 = 0;
+        c.setup = [&](Game& g) {
+            card(g, f, "tf-scarab");
+            give(g, f, TfDeck::Genome, tfg::Investment);
+            give(g, f, TfDeck::Ability, tfa::Tcs);
+            for (int q = 0; q < g.numPlayers; ++q) g.players[size_t(q)].agentTG = 0;
+            tg0 = g.players[f].tradeGoods;
+            return true;
+        };
+        c.drive = [&](const Game&, const Decision& d, Answer& a) {
+            if (d.player != f) return false;
+            if (d.ability == int(Ab::NomadArtuno)) return artuno = true, a = Answer{}, a.picks = {1}, true;
+            if (d.ability == int(Ab::TemporalCommand)) return tcs = true, a = Answer{}, a.picks = {1}, true;
+            return false;
+        };
+        c.until = [&](const Game& g) { return artuno && g.players[f].tf.genExhausted.has(tfg::Investment) == false && tcs; };
+        TfResult r = tfRun(c);
+        const int left = r.end.players[f].agentTG, gained = r.end.players[f].tradeGoods - tg0;
+        report(fx == 50 ? "23a Investment Genome readied by Temporal Command Suite pays out (rules 50)" : "23b ... (rules 49)",
+               r.setUp && r.acted && r.refused.empty() && artuno && tcs && (fx == 50 ? left == 0 && logHas(r, "collects") : left > 0),
+               std::string(artuno ? "genome used" : "genome NOT offered") + ", " + (tcs ? "TCS used" : "TCS NOT offered") + ", " +
+                   std::to_string(left) + " trade goods left on the card, +" + std::to_string(gained) + " in the pool" +
+                   (r.refused.empty() ? "" : ", REFUSED: " + r.refused[0]));
+    }
+
+    // ---- 24. (0.90.0, rules 50) Twilight's Fall's starting war sun has a printed move of 0: Command (+1 to every ship) lets it move 1
+    // (49: "no movement" - the +1 skipped it). f's only ship: a war sun at home; f plays Command and moves it next door
+    for (int fx : {50, 49}) {
+        TfCase c;
+        c.name = "warsun0";
+        c.fixes = fx;
+        c.actor = f;
+        c.seed = 8500;
+        int home = -1, target = -1;
+        bool cmd = false, moveAsked = false;
+        c.setup = [&](Game& g) {
+            home = g.players[f].homeSystem;
+            target = plainNext(g, home);
+            if (target < 0 || std::strcmp(unitDef(g, f, UnitType::WarSun).key, "tf_warsun")) return false;
+            clearSystem(g, target);
+            for (size_t s = 0; s < g.systems.size(); ++s) {
+                Force& sp = g.systems[s].space[f];
+                for (int t : kShipIdx) sp.n[t] = 0, sp.dmg[t] = 0;
+                sp.n[int(UnitType::Infantry)] = sp.n[int(UnitType::Mech)] = 0;
+            }
+            g.systems[size_t(home)].space[f].add(UnitType::WarSun, 1);
+            card(g, f, "tf-command");
+            return true;
+        };
+        c.drive = [&](const Game&, const Decision& d, Answer& a) {
+            if (d.player != f) return false;
+            if (d.tag == Tag::Activate) return a = Answer{}, a.picks = {target}, true;
+            if (d.tag == Tag::ActivateConfirm) return a = Answer{}, a.picks = {1}, true;
+            for (const Option& op : d.options)  // the Command card, when offered (after the activation)
+                if (!cmd && op.id >= 0 && op.id < kActionCardCount && !std::strcmp(kActionCards[op.id].key, "tf-command"))
+                    return cmd = true, a = Answer{}, a.picks = {op.id}, true;
+            if (d.kind == DecisionKind::Move) {
+                moveAsked = true;
+                a = Answer{};
+                if (cmd) a.data = {home, -1, int(UnitType::WarSun), 1};
+                return true;
+            }
+            return false;
+        };
+        TfResult r = tfRun(c);
+        const int there = target >= 0 ? r.end.systems[size_t(target)].space[f].count(UnitType::WarSun) : -1;
+        report(fx == 50 ? "24a the move-0 war sun moves with Command (rules 50)" : "24b ... (rules 49)",
+               r.setUp && r.acted && cmd && (fx == 50 ? moveAsked && r.refused.empty() && there == 1 : there == 0),
+               std::string(cmd ? "Command played" : "Command NOT played") + ", movement " + (moveAsked ? "asked" : "skipped") + ", " +
+                   std::to_string(there) + " war sun in the active system" + (r.refused.empty() ? "" : ", REFUSED: " + r.refused[0]));
+    }
+
     std::printf("tfdebug: %d cases, %d wrong\n", done, bad);
     return bad == 0 ? 1 : 0;
 }

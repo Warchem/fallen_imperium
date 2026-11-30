@@ -4,7 +4,7 @@ An unofficial fan-made digital version of **Twilight Imperium 4th Edition** for 
 (Linux) and the Miyoo Mini Plus handheld, played against computer opponents (3 to 8 players, or hot-seat with
 friends).
 
-**Current version: 0.89.96 (Pre-Beta).** Downloads are on the [Releases](../../releases) page.
+**Current version: 0.90.0 (Pre-Beta).** Downloads are on the [Releases](../../releases) page.
 
 > Unofficial fan project. Twilight Imperium is a trademark of Fantasy Flight Games; this project is not
 > affiliated with or endorsed by Fantasy Flight Games or Asmodee. It is free and not for sale.
@@ -44,10 +44,14 @@ friends).
 The full list, version by version, is in `GUIDE.txt` (in the download, and `package/README.txt` here). Games
 started with an older version keep their own rules, so old saves replay exactly as before.
 
-- **0.89.96 - the last Miyoo Mini build.** From here on the game is made for Windows and the Steam Deck only; the
-  Miyoo version is complete as it stands. Fixes from a tester's Twilight's Fall games: no Thunder's Edge
-  expedition in Twilight's Fall; a ship sped up by Captain's Genome (or Captain Mendosa) now gets to move;
-  Lakoe's Roots also for a mech made by an exploration card; every starting-draft card shows its home's total.
+- **0.90.0 - Twilight's Fall complete, and the last Miyoo Mini build.** From here on the game is made for Windows
+  and the Steam Deck only; the Miyoo version is complete as it stands. Two more fixes from a tester: the
+  Investment Genome (Artuno) readied by Temporal Command Suite now pays out its trade goods, and Twilight's Fall's
+  starting war sun (move 0) now moves with +1 move effects such as Command. Next: faster drawing, a bigger and
+  clearer interface, and sharper pictures on large screens.
+- **0.89.96:** fixes from a tester's Twilight's Fall games - no Thunder's Edge expedition in Twilight's Fall; a
+  ship sped up by Captain's Genome (or Captain Mendosa) now gets to move; Lakoe's Roots also for a mech made by an
+  exploration card; every starting-draft card shows its home's total.
 - **0.89.93 - 0.89.95: Mobius's cards** - all 40 public objectives and all 30 relics as animated pixel cards
   (his frames and pictures, the words in English), turned over when an objective is revealed and shown in every
   play area; sharper card text; the Credits screen rearranged, with a Card Art Design section.
@@ -70,8 +74,8 @@ printed text.
 - **Windows:** unzip `TI4-Windows-<version>.zip` and run `TwilightImperium.exe`.
 - **Steam Deck / Linux:** unpack `TI4-SteamDeck-<version>.tar.gz` and run `TwilightImperium.sh` (on the Deck you
   can add it to Steam as a non-Steam game). See `README.txt` inside the download.
-- **Miyoo Mini Plus (OnionOS):** unzip `TI4-Miyoo-0.89.96.zip` onto the SD card (it goes into
-  `App/TwilightImperium`) and start it from the Apps list. 0.89.96 is the last Miyoo build: later versions are
+- **Miyoo Mini Plus (OnionOS):** unzip `TI4-Miyoo-0.90.0.zip` onto the SD card (it goes into
+  `App/TwilightImperium`) and start it from the Apps list. 0.90.0 is the last Miyoo build: later versions are
   for Windows and the Steam Deck only.
 - `GUIDE.txt` (in the download, and `package/README.txt` here) explains the controls and lists what is new in
   each version.

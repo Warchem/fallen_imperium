@@ -1,7 +1,30 @@
 FALLEN IMPERIUM - Miyoo Mini Plus homebrew
 (an unofficial fan project of Twilight Imperium)
 Not affiliated with or endorsed by Asmodee or Fantasy Flight Games.
-Version 0.89.96 - Pre-Beta
+Version 0.90.0 - Pre-Beta
+
+NEW IN 0.90.0 - Twilight's Fall complete; the last Miyoo Mini build
+  - 0.90.0 closes the Twilight's Fall stretch: the campaign game, its
+    kings, cards and fixes from your reports are all in (the game itself
+    is 0.89.96's, plus the two fixes below).
+  - This is the LAST build for the Miyoo Mini Plus: the handheld version
+    is complete as it stands. From here on the game is made for Windows
+    and the Steam Deck only - next: faster drawing, a bigger and clearer
+    interface, sharper pictures on large screens.
+  - Your tester's report: the Investment Genome (Artuno the Betrayer in
+    the base game) with Temporal Command Suite. Putting trade goods on
+    the genome exhausts it; when Temporal Command Suite readied it at
+    once, the card paid out nothing and the trade goods stayed on it. Now
+    they are on the card as it is exhausted, so readying it pays them
+    into your pool. (New games; a game already started keeps what it
+    did.)
+  - Your tester's report: Twilight's Fall's starting war sun has a move
+    of 0 on its card - a value that effects can add to, not "no move"
+    like a fighter's. Command (+1 to every ship) and the other move
+    bonuses now count for it, so it can move 1; its card shows "0"
+    instead of "-". (New games.)
+  - Saved games, your Career progress and your options carry over as
+    before.
 
 NEW IN 0.89.96 - Your tester's Twilight's Fall reports
   - Twilight's Fall has no Thunder's Edge expedition: with Thunder's

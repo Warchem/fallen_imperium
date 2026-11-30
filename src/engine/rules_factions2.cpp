@@ -132,7 +132,16 @@ void Rules::gainTG(int p, int n) {
                                                 " on it too?",
                         leaderText(findLeader("nomadagentartuno")));
         curValue_ = 0;
-        if (use && spendNomadAgent(p, 2))  // (0.89.1: Shatter - exhausted without effect)
+        if (use && G.fixes >= 50) {
+            // (fixes 50, the tester's 0.89.96 report) "exhaust this card to place an equal number of trade goods on this card":
+            // the trade goods are on the card once it is exhausted, so Temporal Command Suite ("After ... becomes exhausted: ...
+            // ready that genome / agent") readying it at once pays them out ("When this card readies, gain the trade goods on
+            // this card") - they used to be placed only after that, on a card already ready again
+            const int before = pl.agentTG;
+            pl.agentTG = int8_t(std::min(99, pl.agentTG + n));
+            if (!spendNomadAgent(p, 2) && pl.agentTG > before)  // (Shatter: exhausted without effect - the trade goods come off)
+                pl.agentTG = int8_t(before);
+        } else if (use && spendNomadAgent(p, 2))  // (0.89.1: Shatter - exhausted without effect)
             pl.agentTG = int8_t(std::min(99, pl.agentTG + n));
     }
     if (dealInProgress_) return;  // checked once the deal is done

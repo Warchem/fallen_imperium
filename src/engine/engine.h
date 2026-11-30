@@ -95,7 +95,7 @@ struct Setup {
     // Rule fixes (0.33.0) that change what happened in older games, so they only apply to games started
     // with them: 1 = Lucky Shot destroys the ship that was picked (it misread odd-numbered systems).
     // Saves without the line load as 0.
-    int fixes = 49;  // 1 Lucky Shot target (0.33.0), 2 the 0.43.0 fixes, 3 the Fracture's planets at its ends (0.43.2),
+    int fixes = 50;  // 1 Lucky Shot target (0.33.0), 2 the 0.43.0 fixes, 3 the Fracture's planets at its ends (0.43.2),
                     // 4 a token gained in a tactical action no longer gives another action (0.43.3),
                     // 5 the 0.43.4 fixes (entropic scars at the start of the status phase, ...),
                     // 6 the Veldyr start with all 4 Branch Offices (0.44.1: Tax Haven was missing),
@@ -391,6 +391,9 @@ struct Setup {
                     // 49 the tester's 0.89.94 reports (0.89.96): Twilight's Fall has no Thunder's Edge expedition; Captain
                     //    Mendosa / Captain's Genome counted when deciding whether any ship can reach the active system; Lakoe's Roots
                     //    also for a mech produced by Freelancers or Integrated Economy
+                    // 50 the tester's 0.89.96 report (0.90.0): Artuno the Betrayer / the Investment Genome - the trade goods go on
+                    //    the card as it is exhausted, so a Temporal Command Suite that readies it right away pays them out;
+                    //    Twilight's Fall's starting war sun has a printed move of 0 (zeroMoveShip): move bonuses count for it
     // 0.54.0: the human players' habits from their earlier games (the bots adapt to them); saved as "habits" when known
     HabitProfile habits;
     // The Council Keleres (0.21.0): per seat, the faction whose home system a

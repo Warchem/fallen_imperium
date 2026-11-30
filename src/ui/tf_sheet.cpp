@@ -165,7 +165,7 @@ public:
             std::string st;
             if (u.cost2 > 0) st += "cost " + std::to_string(u.cost2 / 2) + "  ";
             if (u.combat > 0) st += "combat " + std::to_string(u.combat) + (u.combatDice > 1 ? "x" + std::to_string(u.combatDice) : "") + "  ";
-            if (u.move > 0) st += "move " + std::to_string(u.move) + "  ";
+            if (u.move > 0 || unitMoveText(u) == "0") st += "move " + unitMoveText(u) + "  ";  // (0.90.0: the war sun's printed 0)
             if (u.capacity > 0) st += "cap " + std::to_string(u.capacity);
             drawText(c, FONT_XS, L.x + 18, y, fitText(FONT_XS, st, L.w - 26), theme::dim);
             y += 12;

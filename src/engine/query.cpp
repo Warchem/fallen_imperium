@@ -2108,8 +2108,20 @@ int colishOrigin(const Game& g, int p) {
 }
 const std::map<int, Force>* g_movingShips = nullptr;
 const std::map<int, int>* g_movingFromPlanets = nullptr;
+bool zeroMoveShip(const Game& g, int p, UnitType t) {
+    if (g.fixes < 50 || t != UnitType::WarSun || !tfOn(g) || p < 0 || p >= g.numPlayers) return false;
+    const UnitDef& u = unitDef(g, p, t);
+    return u.move == 0 && !std::strcmp(u.key, "tf_warsun");
+}
+
+std::string unitMoveText(const UnitDef& u) {
+    if (u.move) return std::to_string(u.move);
+    return !std::strcmp(u.key, "tf_warsun") ? "0" : "-";
+}
+
 int moveValue(const Game& g, int p, int sys, UnitType t) {
     int mv = unitDef(g, p, t).move;
+    const bool zero = zeroMoveShip(g, p, t);  // (fixes 50) a printed 0 the bonuses below add to
     // (0.85.0) Sedtra (Pharad'n flagship, move 0): "During movement, apply +1 to this unit's move value for each ground force it
     // transports." - while a plan is checked, the ground forces moving out of its system with it (up to its capacity); otherwise
     // the ones it could take there
@@ -2164,13 +2176,13 @@ int moveValue(const Game& g, int p, int sys, UnitType t) {
         }
     }
     // Al'Raith Ix Ianovar (Vuil'raith breakthrough): +1 for ships starting in the Fracture
-    if (mv > 0 && sys >= 0 && g.systems[size_t(sys)].fracture && breakthroughIs(g, p, "cabal")) ++mv;
+    if ((mv > 0 || zero) && sys >= 0 && g.systems[size_t(sys)].fracture && breakthroughIs(g, p, "cabal")) ++mv;
     // Resonance Generator (Crimson breakthrough): +1 from your home system or a system with an active breach
-    if (mv > 0 && sys >= 0 && breakthroughIs(g, p, "crimson") && (sys == g.players[size_t(p)].homeSystem || g.systems[size_t(sys)].breach == 2) &&
+    if ((mv > 0 || zero) && sys >= 0 && breakthroughIs(g, p, "crimson") && (sys == g.players[size_t(p)].homeSystem || g.systems[size_t(sys)].breach == 2) &&
         (g.fixes < 8 || p == g.activePlayer))  // (0.44.4: during their tactical actions)
         ++mv;
     // Heaven's Eye (Firmament flagship): +1 with a player whose token is on one of our plots in the active system
-    if (t == UnitType::Flagship && mv > 0 && p == g.activePlayer && g.activeSystem >= 0 && flagshipText(g, p, "firmament"))
+    if (t == UnitType::Flagship && (mv > 0 || zero) && p == g.activePlayer && g.activeSystem >= 0 && flagshipText(g, p, "firmament"))
         for (int q = 0; q < g.numPlayers; ++q)
             if (anyPuppet(g, p, q) && hasUnits(g, q, g.activeSystem)) {
                 ++mv;
@@ -2178,11 +2190,11 @@ int moveValue(const Game& g, int p, int sys, UnitType t) {
             }
     if (mv > 0 && (anomaliesFor(g, p, sys) & kNebula)) mv = 1;
     // Call of the Void (galactic event): +1 when the active system is in the Fracture
-    if (mv > 0 && p == g.activePlayer && g.activeSystem >= 0 && g.systems[size_t(g.activeSystem)].fracture && eventOn(g, kEvVoid)) ++mv;
-    if (mv > 0 && g.fx.flankSpeed && p == g.activePlayer) mv += eventOn(g, kEvWild) ? 2 : 1;  // Flank Speed (Wild, Wild Galaxy: +2)
+    if ((mv > 0 || zero) && p == g.activePlayer && g.activeSystem >= 0 && g.systems[size_t(g.activeSystem)].fracture && eventOn(g, kEvVoid)) ++mv;
+    if ((mv > 0 || zero) && g.fx.flankSpeed && p == g.activePlayer) mv += eventOn(g, kEvWild) ? 2 : 1;  // Flank Speed (Wild, Wild Galaxy: +2)
     // Spear of Vaylar (Vaylerian hero, Discordant Stars): +1 to every ship this tactical action
-    if (mv > 0 && p == g.activePlayer && p < g.numPlayers && g.players[size_t(p)].dsHeroSys >= 0 && isShip(t)) ++mv;
-    if (mv > 0 && p == g.activePlayer && (g.modules & kModDiscordant)) {
+    if ((mv > 0 || zero) && p == g.activePlayer && p < g.numPlayers && g.players[size_t(p)].dsHeroSys >= 0 && isShip(t)) ++mv;
+    if ((mv > 0 || zero) && p == g.activePlayer && (g.modules & kModDiscordant)) {
         mv += g.fx.dsMove;  // Geosympathic Impeller (Olradin)
         // Rallypoint (Olradin flagship): the other ships move 1 further when it can come along this action
         // (fixes 29, the Olradin review: "When you move this ship" - while a move plan is checked, only when the plan moves it)
@@ -2199,15 +2211,15 @@ int moveValue(const Game& g, int p, int sys, UnitType t) {
                     break;
                 }
     }
-    if (mv > 0 && (g.modules & kModDiscordant) && p >= 0 && p < g.numPlayers) {
+    if ((mv > 0 || zero) && (g.modules & kModDiscordant) && p >= 0 && p < g.numPlayers) {
         // Desperados (Nokar): their destroyers move 1 further when they aren't the active player
         if (t == UnitType::Destroyer && p != g.activePlayer && isFaction(g, p, "nokar")) ++mv;
         // Rift Engines (Axis): 2 further for the ship that went through the rift
         if (g.fx.dsRiftOwner == p && int(t) == g.fx.dsRiftType && sys == g.fx.dsRiftSys && !g_noRiftBonus) mv += 2;
     }
     // (0.82.3) Flotilla Cyclotron (Dih-Mohn monument): +1 for the ships in its system until the end of this tactical action
-    if (mv > 0 && p == g.activePlayer && sys >= 0 && sys == g.fx.monCyclotron && isShip(t)) ++mv;
-    if (mv > 0 && p == g.activePlayer && g.activeSystem >= 0) {
+    if ((mv > 0 || zero) && p == g.activePlayer && sys >= 0 && sys == g.fx.monCyclotron && isShip(t)) ++mv;
+    if ((mv > 0 || zero) && p == g.activePlayer && g.activeSystem >= 0) {
         if (g.fx.aetherstream) ++mv;  // Aetherstream
         // Slipstream (Creuss): ships starting at home or at an alpha / beta wormhole
         // (fixes 24: what the system really contains - Nexus Sovereignty doesn't hide the active nexus's; qeWormholes
@@ -2785,7 +2797,7 @@ Reach shipReachCore(const Game& g, int p, int from, int to, UnitType t, int bonu
     if (from == to) return r;
     if (mawBlocks(g, p, from)) return r;  // (0.82.3) The Maw (Nivyn monument): other players' ships can't move out of it
     int mv = moveValue(g, p, from, t);
-    if (mv <= 0 || !canEnter(g, p, to)) return r;
+    if ((mv <= 0 && !(bonus > 0 && zeroMoveShip(g, p, t))) || !canEnter(g, p, to)) return r;  // (fixes 50: a printed 0 + a bonus)
     // Spatial Conduit Cylinder: the active system is adjacent to every system with the active player's units.
     // (0.44.7, fixes 11: routeNeighbors has it - the routing below rolls for rifts)
     if (g.fixes < 11 && g.fx.conduit && p == g.activePlayer && to == g.activeSystem && hasUnits(g, p, from)) {
@@ -2881,7 +2893,7 @@ namespace {
 Reach shipReachViaCore(const Game& g, int p, int from, const std::vector<int>& via, int to, UnitType t, int bonus, std::string* why) {
     Reach r;
     const int mv = moveValue(g, p, from, t);
-    if (mv <= 0) {
+    if (mv <= 0 && !(bonus > 0 && zeroMoveShip(g, p, t))) {  // (fixes 50: a printed 0 + a bonus)
         if (why) *why = "It can't move.";
         return r;
     }

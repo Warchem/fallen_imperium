@@ -342,7 +342,7 @@ void unitCard(Canvas& c, Rect r, const Game& g, int p, UnitType t, uint32_t pc, 
         statBox(c, r.x + 7, statsY, r.w - 14, bh, textWidth(FONT_XS, "PRODUCTION " + v) <= r.w - 18 ? "PRODUCTION " + v : "PROD " + v, kStatCol[0], false);
     } else {
         const std::string v[4] = {costText(u) == "1 for 2" ? "1:2" : costText(u), rollShort(u.combat, u.combatDice),
-                                  u.move ? std::to_string(u.move) : "-", u.capacity ? std::to_string(u.capacity) : "-"};
+                                  unitMoveText(u), u.capacity ? std::to_string(u.capacity) : "-"};
         for (int k = 0; k < 4; ++k) statBox(c, r.x + mx + k * (bw + gap), statsY, bw, bh, v[k], kStatCol[k], true);
     }
 }
@@ -1770,7 +1770,7 @@ private:
         const UnitDef& u = shownUnit(g_, p, t);
         if (t == UnitType::PDS || t == UnitType::SpaceDock) return std::string(unitTypeName(t)) + " \xC2\xB7 structure";
         return std::string(unitTypeName(t)) + " \xC2\xB7 cost " + costText(u) + " \xC2\xB7 combat " + rollText(u.combat, u.combatDice) + " \xC2\xB7 move " +
-               (u.move ? std::to_string(u.move) : std::string("-")) + " \xC2\xB7 capacity " + std::to_string(u.capacity);
+               unitMoveText(u) + " \xC2\xB7 capacity " + std::to_string(u.capacity);
     }
     std::string forcesText(int p) const {
         std::string s;
@@ -1925,7 +1925,7 @@ private:
                         if (kUnits[u].tech == it.id) {
                             const UnitDef& ud = kUnits[u];
                             std::string st = std::string(ud.name) + ": cost " + costText(ud) + ", combat " + rollText(ud.combat, ud.combatDice) +
-                                             ", move " + (ud.move ? std::to_string(ud.move) : "-") + ", capacity " + std::to_string(ud.capacity);
+                                             ", move " + unitMoveText(ud) + ", capacity " + std::to_string(ud.capacity);
                             wrapped(c, FONT_SM, r.x + 18, r.y + 26 + ch, cw - 4, st, theme::cyan, 6);
                             break;
                         }

@@ -1,5 +1,15 @@
-RULES-CHECK - version 0.89.96 (your tester's Twilight's Fall reports; nothing new to answer)
+RULES-CHECK - version 0.90.0 (Twilight's Fall complete; the last Miyoo build; nothing new to answer)
 ===========================================================================================================================
+
+0.90.0 - TWILIGHT'S FALL COMPLETE; THE LAST MIYOO BUILD (nothing to answer; rules level 50
+   for new games - saved games keep what they did).
+Artuno the Betrayer / the Investment Genome: "exhaust this card to place an equal number of
+   trade goods on this card" - the trade goods are on the card once it is exhausted, so a
+   Temporal Command Suite that readies it right away ("After ... becomes exhausted") pays them
+   out ("When this card readies, gain the trade goods on this card").
+Twilight's Fall's starting war sun: its card prints move 0 - a value (fighters have none), so
+   effects that add to a ship's move (Command, Flank Speed, Captain Mendosa / Captain's
+   Genome) count for it.
 
 0.89.96 - YOUR TESTER'S TWILIGHT'S FALL REPORTS (nothing to answer; rules level 49 for new
    games - saved games keep what they did).

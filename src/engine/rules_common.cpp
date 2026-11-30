@@ -318,7 +318,7 @@ std::string checkMovePlan(const Game& g, int p, int active, const std::vector<in
             Reach r = route ? shipReachVia(g, p, sys, *route, active, ut, bmax, &routeWhy) : shipReach(g, p, sys, active, ut, bmax);
             if (!r.ok && topMove > 0 && ut != UnitType::Fighter) {
                 int mv = moveValue(g, p, sys, ut);
-                if (mv > 0 && mv < topMove) {
+                if ((mv > 0 || zeroMoveShip(g, p, ut)) && mv < topMove) {  // (fixes 50: Twilight's Fall's move-0 war sun too)
                     r = route ? shipReachVia(g, p, sys, *route, active, ut, topMove - mv + bmax) : shipReach(g, p, sys, active, ut, topMove - mv + bmax);
                     if (r.ok) {
                         mendosaUsed += k;
