@@ -12,7 +12,10 @@ import pix  # noqa: E402
 import portraits_all as pa  # noqa: E402
 
 # the game's faction key -> the portrait's key (icon names)
-GAME_KEY = {'lastbastion': 'bastion', 'ilyxum': 'augers', 'ltokk': 'khrask', 'myko': 'mykomentori', 'rhodun': 'zealots'}
+GAME_KEY = {'lastbastion': 'bastion', 'ilyxum': 'augers', 'ltokk': 'khrask', 'myko': 'mykomentori', 'rhodun': 'zealots',
+            # (0.90.01) the Mahact kings of Twilight's Fall
+            'ruby': 'redtf', 'aur': 'orangetf', 'avarice': 'yellowtf', 'lakoe': 'greentf', 'saint': 'bluetf', 'viroset': 'purpletf',
+            'janovet': 'pinktf', 'lurch': 'blacktf'}
 
 
 def main(out_png, out_inc):

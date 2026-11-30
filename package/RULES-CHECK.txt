@@ -10,6 +10,8 @@ Artuno the Betrayer / the Investment Genome: "exhaust this card to place an equa
 Twilight's Fall's starting war sun: its card prints move 0 - a value (fighters have none), so
    effects that add to a ship's move (Command, Flank Speed, Captain Mendosa / Captain's
    Genome) count for it.
+(Windows / Steam Deck update of 0.90.0, pictures and sounds only: the kings' negotiation heads
+   and voices, the unit upgrade cards' abilities, smooth strategy cards.)
 
 0.89.96 - YOUR TESTER'S TWILIGHT'S FALL REPORTS (nothing to answer; rules level 49 for new
    games - saved games keep what they did).

@@ -16,6 +16,8 @@
 #include "gfx/canvas.h"
 #include "gfx/font.h"
 #include "ui/cards.h"
+#include "ui/codec.h"
+#include "ui/portraits.h"
 #include "ui/deal_ui.h"
 #include "ui/info_screens.h"
 #include "ui/tf_cards.h"
@@ -367,6 +369,51 @@ int tfCardDrafts(const std::string& outDir) {
     const char* set = std::getenv("TI4_TFCARD_SET");
     const std::string only = set ? set : "";
     const bool tf = only.empty() || only == "tf", base = only.empty() || only == "base";
+    if (only == "kingheads") {  // (0.90.01) the eight Mahact kings' negotiation heads, as the codec shows them
+        Canvas c(640, 480, sc);
+        codec::backdrop(c, 2000, false, 0, 480);
+        for (int i = 0; i < 8; ++i) {
+            const int f = 70 + i;
+            const Rect r{16 + (i % 4) * 156, 20 + (i / 4) * 230, 140, 140};
+            codec::window(c, f, r, rgb(110, 240, 210), 2000 + uint32_t(i) * 300, 5000, 255, i * 400);
+            codec::plate(c, f, Rect{r.x, r.y + r.h + 8, r.w, 30}, kFactions[f].name, portraits::has(f) ? "head" : "NO HEAD",
+                         rgb(110, 240, 210));
+        }
+        savePpm(c, outDir + "/king_heads.ppm");
+        return 1;
+    }
+    if (only == "ingamestrat") {  // (0.90.01) the in-game Twilight's Fall strategy cards (cards::strategy) at the sizes the game uses
+        setStrategyTexts(false, false, true);
+        Canvas c(640, 480, sc);
+        backdrop(c);
+        const int ws[4] = {60, 120, 200, 300};
+        int y = 8;
+        for (int i = 0; i < 4; ++i) {
+            int x = 8;
+            for (int k = 0; k < (i == 3 ? 2 : i == 2 ? 3 : 4); ++k) {
+                cards::strategy(c, (i * 3 + k) % 8, x, y, ws[i], 255);
+                x += ws[i] + 10;
+            }
+            y += cards::strategyHeight(ws[i]) + 10;
+        }
+        savePpm(c, outDir + "/strat_ingame.ppm");
+        setStrategyTexts(false, false, false);
+        return 1;
+    }
+    if (only == "upgrades") {  // (0.90.1) all 31 unit upgrade cards, 8 to a sheet - their unit abilities printed above the text
+        for (int s = 0; s * 8 < kTfUpgradeCount; ++s) {
+            Canvas c(640, 480, sc);
+            backdrop(c);
+            for (int i = 0; i < 8 && s * 8 + i < kTfUpgradeCount; ++i) {
+                Kind k;
+                tfcards::Face f;
+                if (!tfcards::tfFace(1, s * 8 + i, k, f)) continue;
+                tfcards::face(c, k, f, Rect{8 + (i % 4) * 158, 8 + (i / 4) * 236, 150, 228}, 1000);
+            }
+            savePpm(c, outDir + "/tf_upgrades_" + std::to_string(s) + ".ppm");
+        }
+        return 1;
+    }
     if (only == "check") {  // every base card's face height (350 = the usual; 560 = the most a long text gets)
         std::map<int, int> hist;
         for (int d = 0; d < 5; ++d) {

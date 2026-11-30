@@ -2,6 +2,7 @@
 #include "ui/tf_cards.h"
 
 #include <algorithm>
+#include <cstring>
 #include <cmath>
 #include <functional>
 #include <map>
@@ -1443,6 +1444,24 @@ bool tfFace(int deck, int card, Kind& k, Face& f) {
             f.origin = u.origin;
             if (u.unit >= 0 && u.unit < kUnitCount) {
                 const UnitDef& d = kUnits[u.unit];
+                // (0.90.1, owner 2026-11-29: "Its showing no production on the card during the inaugural splice") the unit's own
+                // abilities, listed under the card's text as the printed card does ("+ PRODUCTION 2") - Letani Warrior, Saggitaria and
+                // Advanced Carrier have no other words, so their cards looked blank. One line of bullets, so long cards still fit.
+                const std::string own = u.text ? u.text : "";
+                std::string kw;
+                auto roll = [](int v, int dice) { return std::to_string(v) + (dice > 1 ? " (x" + std::to_string(dice) + ")" : ""); };
+                auto add = [&](const std::string& word) { kw += (kw.empty() ? "" : "   ") + std::string("\xE2\x80\xA2 ") + word; };
+                if (d.afb > 0) add("ANTI-FIGHTER BARRAGE " + roll(d.afb, d.afbDice));
+                if (d.bombard > 0) add("BOMBARDMENT " + roll(d.bombard, d.bombardDice));
+                if (d.shield) add("PLANETARY SHIELD");
+                if (d.cannon > 0) add("SPACE CANNON " + roll(d.cannon, d.cannonDice));
+                if (d.sustain) add("SUSTAIN DAMAGE");
+                // (Helios Entity: "This unit's PRODUCTION value is equal to 2 more than the resource value of this planet" - the game
+                // adds the resources in unitDef; its data says 2)
+                if (!std::strcmp(u.key, "tf-heliosentity") || d.productionPlusResources) add("PRODUCTION X");
+                else if (d.production > 0) add("PRODUCTION " + std::to_string(d.production));
+                // (the mech / flagship cards that only adjust the king's own unit - "Keep this card in your play area; ..." - list none)
+                if (!kw.empty() && own.rfind("Keep this card in your play area", 0) != 0) f.text = (own.empty() ? "" : own + "\n") + "**" + kw + "**";
                 if (d.combat > 0) f.stats[0] = std::to_string(d.combat) + (d.combatDice > 1 ? " x" + std::to_string(d.combatDice) : "");
                 if (d.move > 0) f.stats[1] = std::to_string(d.move);
                 if (d.capacity > 0) f.stats[2] = std::to_string(d.capacity);

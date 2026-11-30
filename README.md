@@ -47,8 +47,9 @@ started with an older version keep their own rules, so old saves replay exactly 
 - **0.90.0 - Twilight's Fall complete, and the last Miyoo Mini build.** From here on the game is made for Windows
   and the Steam Deck only; the Miyoo version is complete as it stands. Two more fixes from a tester: the
   Investment Genome (Artuno) readied by Temporal Command Suite now pays out its trade goods, and Twilight's Fall's
-  starting war sun (move 0) now moves with +1 move effects such as Command. Next: faster drawing, a bigger and
-  clearer interface, and sharper pictures on large screens.
+  starting war sun (move 0) now moves with +1 move effects such as Command. On Windows and the Steam Deck also: the
+  Mahact kings' negotiation heads and voices, unit upgrade cards that list their unit abilities, and smooth Twilight's
+  Fall strategy cards. Next: faster drawing, a bigger and clearer interface, and sharper pictures on large screens.
 - **0.89.96:** fixes from a tester's Twilight's Fall games - no Thunder's Edge expedition in Twilight's Fall; a
   ship sped up by Captain's Genome (or Captain Mendosa) now gets to move; Lakoe's Roots also for a mech made by an
   exploration card; every starting-draft card shows its home's total.

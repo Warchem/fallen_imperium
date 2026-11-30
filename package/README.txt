@@ -6,7 +6,7 @@ Version 0.90.0 - Pre-Beta
 NEW IN 0.90.0 - Twilight's Fall complete; the last Miyoo Mini build
   - 0.90.0 closes the Twilight's Fall stretch: the campaign game, its
     kings, cards and fixes from your reports are all in (the game itself
-    is 0.89.96's, plus the two fixes below).
+    is 0.89.96's, plus the fixes below).
   - This is the LAST build for the Miyoo Mini Plus: the handheld version
     is complete as it stands. From here on the game is made for Windows
     and the Steam Deck only - next: faster drawing, a bigger and clearer
@@ -23,6 +23,12 @@ NEW IN 0.90.0 - Twilight's Fall complete; the last Miyoo Mini build
     like a fighter's. Command (+1 to every ship) and the other move
     bonuses now count for it, so it can move 1; its card shows "0"
     instead of "-". (New games.)
+  - Twilight's Fall: the eight Mahact kings have their animated heads
+    and their voices in negotiations and combat talk.
+  - Twilight's Fall unit upgrade cards list their unit abilities under
+    the text, as the printed cards do ("PRODUCTION 2" on Letani Warrior,
+    SUSTAIN DAMAGE, BOMBARDMENT, SPACE CANNON, ...); smooth edges on the
+    Twilight's Fall strategy cards. (Windows and Steam Deck.)
   - Saved games, your Career progress and your options carry over as
     before.
 

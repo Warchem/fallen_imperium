@@ -121,9 +121,10 @@ enum class Sfx : uint8_t {
     CodecThreat,      // a threat: a slow pulse, a weapons lock beeping faster
     CodecAlert,       // the red alert (a promise broken): a low starship klaxon
     // ...and a voice for every faction (a made-up tongue over the codec): VoiceFirst + faction (0.86.0: + the Blue Reverie,
-    // kFactions 65-69 - audio/brvoices.inc; the Uydai and the Qhet silent until their factions come in)
+    // kFactions 65-69 - audio/brvoices.inc; the Uydai and the Qhet silent until their factions come in; 0.90.01: + the eight Mahact
+    // kings of Twilight's Fall, kFactions 70-77 - the same file)
     VoiceFirst,
-    VoiceLast = VoiceFirst + 69,
+    VoiceLast = VoiceFirst + 77,
     // 0.73.0 (owner 2026-11-19): the War Sun scene - "sound effects of the two main spaceships moving, followed by a thundering
     // wardrum-like drone that builds to a crescendo as the warsun pans into scene"
     ShipPassA,    // the first ship: comes from behind the camera with a jet roar and a turbine whine, then falls away into the distance
@@ -145,7 +146,7 @@ constexpr int kMoveSounds = int(Sfx::MoveLast) - int(Sfx::MoveFirst) + 1;  // on
 // The movement sound of faction f (a kFactions index); Count when there is none.
 inline Sfx moveSound(int f) { return f >= 0 && f < kMoveSounds ? Sfx(int(Sfx::MoveFirst) + f) : Sfx::Count; }
 const char* moveSoundKey(int f);  // the faction key its recipe was made for (the tests check it against kFactions)
-constexpr int kVoiceSounds = int(Sfx::VoiceLast) - int(Sfx::VoiceFirst) + 1;  // one per faction (70)
+constexpr int kVoiceSounds = int(Sfx::VoiceLast) - int(Sfx::VoiceFirst) + 1;  // one per faction (78)
 // (0.70.0) faction f's voice (Count when there is none)
 inline Sfx voiceSound(int f) { return f >= 0 && f < kVoiceSounds ? Sfx(int(Sfx::VoiceFirst) + f) : Sfx::Count; }
 const char* voiceSoundKey(int f);  // (0.86.0) the faction key its voice was made for (the tests check it against kFactions)

@@ -1,7 +1,7 @@
 """Every faction's codec portrait: key -> (display name, set, function(t))."""
 import sys
 sys.path.insert(0, __import__('os').path.dirname(__import__('os').path.abspath(__file__)))
-import faces, faces_b1, faces_b2, faces_b3, faces_b4, faces_b5, faces_b6, faces_b7, faces_v2, faces_br  # noqa: E402
+import faces, faces_b1, faces_b2, faces_b3, faces_b4, faces_b5, faces_b6, faces_b7, faces_v2, faces_br, faces_tf  # noqa: E402
 
 ORDER = [
     ('Base game', [('arborec', 'The Arborec', faces_b1), ('letnev', 'The Barony of Letnev', faces_b1),
@@ -43,6 +43,12 @@ ORDER = [
     ('Blue Reverie', [('atokera', 'The Atokera Legacy', faces_br), ('belkosea', 'The Belkosea Allied States', faces_br),
                       ('pharadn', "The Pharad'n Order", faces_br), ('qhet', 'The Qhet Republic', faces_br),
                       ('uydai', 'The Uydai Conclave', faces_br)]),
+    # (0.90.01) Twilight's Fall: the eight Mahact kings (faces_tf.py, approved 2026-11-26 - "The negotiation heads look great!";
+    # the crowns redone in drafts 2-3); the game's keys are the colour factions (bake_atlas GAME_KEY)
+    ("Twilight's Fall", [('ruby', 'The Ruby Monarch', faces_tf), ('aur', 'Radiant Aur', faces_tf), ('avarice', 'Avarice Rex', faces_tf),
+                         ('lakoe', 'Il Sai Lakoe', faces_tf), ('saint', 'Saint of Swords', faces_tf),
+                         ('viroset', 'Il Na Viroset', faces_tf), ('janovet', "El'Nen Janovet", faces_tf),
+                         ('lurch', 'The Sickening Lurch', faces_tf)]),
 ]
 
 

@@ -476,17 +476,32 @@ void strategyTf(Canvas& c, int card, int x, int y, int w, int alpha) {
     const float t = std::max(0.9f, w / 170.f);
     const std::string key = "tfstratS" + std::to_string(card) + "_" + std::to_string(w);
     const float rcx = w * .30f, rcy = h * .37f, rr = w * .135f;
-    auto paper = [&](Canvas& k, bool rightToo) {  // the tinted paper in both panels, deeper toward the foot
-        const float H = float(h), W = float(w);
-        for (int yy = int(H * .02f) + 1; yy < int(H * .98f); ++yy) {
-            const float fy = float(yy);
-            const uint32_t pc = mix(rgb(255, 255, 255), col, 85 + 90 * yy / std::max(1, h));
+    // the tinted paper in both panels, deeper toward the foot. (0.90.01, owner 2026-11-29: "they look jagged on the edges of the art")
+    // It was filled a game unit at a time (2.25 screen pixels on PC) and stopped short of the slanted edges, so a black sawtooth showed
+    // between the paper and the border; now it is filled per screen pixel row up to the panel's edge, the edge pixels blended
+    auto paper = [&](Canvas& k, bool rightToo) {
+        const float H = float(h), W = float(w), s = k.fx(1.f);
+        auto span = [&](float x0, float x1, int py, uint32_t pc) {  // [x0, x1) in screen pixels, partly covered ends blended
+            if (x1 <= x0) return;
+            const int a = int(std::ceil(x0)), b = int(std::floor(x1));
+            if (b < a) {
+                k.pxPixel(b, py, pc, int(255.f * (x1 - x0)));
+                return;
+            }
+            k.pxSpan(a, b, py, pc);
+            if (float(a) > x0) k.pxPixel(a - 1, py, pc, int(255.f * (float(a) - x0)));
+            if (x1 > float(b)) k.pxPixel(b, py, pc, int(255.f * (x1 - float(b))));
+        };
+        const int py0 = int(std::ceil(H * .02f * s)), py1 = int(H * .98f * s);
+        for (int py = py0; py < py1; ++py) {
+            const float fy = (float(py) + 0.5f) / s;
+            const uint32_t pc = mix(rgb(255, 255, 255), col, 85 + int(90.f * fy / std::max(1.f, H)));
             // the panels' edges at this row (the left one slants in toward the foot; the right one has its corner cut, then slants)
             const float lx0 = W * .01f + W * .19f * (fy - H * .02f) / (H * .96f);
             const float rx1 = fy < H * .12f ? std::min(W * .99f, W * .93f + W * .06f * (fy - H * .02f) / (H * .10f))
                                             : W * .99f - W * .17f * (fy - H * .12f) / (H * .86f);
-            k.fillRect(int(lx0) + 2, yy, int(W * (rightToo ? .49f : .52f) - lx0) - 2, 1, pc);
-            if (rightToo) k.fillRect(int(W * .51f) + 1, yy, int(rx1 - W * .51f) - 2, 1, pc);
+            span(lx0 * s, W * (rightToo ? .49f : .52f) * s, py, pc);
+            if (rightToo) span(W * .51f * s, rx1 * s, py, pc);
         }
     };
     if (w < 70) {  // a mini card: the shape, the colour and a big number
