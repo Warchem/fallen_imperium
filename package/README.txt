@@ -28,7 +28,7 @@ NEW IN 0.90.0 - Twilight's Fall complete; the last Miyoo Mini build
   - Twilight's Fall unit upgrade cards list their unit abilities under
     the text, as the printed cards do ("PRODUCTION 2" on Letani Warrior,
     SUSTAIN DAMAGE, BOMBARDMENT, SPACE CANNON, ...); smooth edges on the
-    Twilight's Fall strategy cards. (Windows and Steam Deck.)
+    Twilight's Fall strategy cards.
   - Saved games, your Career progress and your options carry over as
     before.
 
