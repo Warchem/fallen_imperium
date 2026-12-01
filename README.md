@@ -120,7 +120,7 @@ printed text.
   can add it to Steam as a non-Steam game). See `README.txt` inside the download.
 - **Miyoo Mini Plus (OnionOS):** unzip `TI4-Miyoo-0.91.6.zip` onto the SD card (it goes into
   `App/TwilightImperium`) and start it from the Apps list. 0.91.6 (with the Twilight's Fall fixes) is the last Miyoo
-  build, for good: later versions are for Windows and the Steam Deck only. Git tag `miyoo-last` rebuilds it.
+  build, for good: later versions are for Windows and the Steam Deck only. Commit `adf7642` rebuilds it.
 - `GUIDE.txt` (in the download, and `package/README.txt` here) explains the controls and lists what is new in
   each version.
 
