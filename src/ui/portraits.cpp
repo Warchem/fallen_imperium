@@ -2,6 +2,7 @@
 
 #include <cstring>
 #include <map>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -28,7 +29,8 @@ struct Atlas {
 
 Atlas& atlas() {
     static Atlas a;
-    if (!a.tried) {
+    static std::once_flag once;  // (0.91.x: loaded ahead on another thread when the game screen opens - preload)
+    std::call_once(once, [] {
         a.tried = true;
         a.rowOf.assign(size_t(kFactionCount), -1);
         for (int f = 0; f < kFactionCount; ++f) {
@@ -43,7 +45,7 @@ Atlas& atlas() {
             a.ok = a.rows;
         }
         LOG("portraits: %s (%dx%d)", a.ok ? (a.rows ? "strips" : "loaded") : "missing", a.img.w, a.img.h);
-    }
+    });
     return a;
 }
 
@@ -162,5 +164,8 @@ uint32_t backdrop(int faction) {
     const uint32_t p = src.img->px[size_t(src.y0 + kPortraitSize - 1) * size_t(src.img->w)];  // bottom-left corner
     return p & 0xFFFFFF;
 }
+
+// (0.91.x, Step 2) the atlas read ahead (on the preload thread): the first comms line or betrayal doesn't wait for it
+void preload() { (void)atlas(); }
 
 }  // namespace portraits

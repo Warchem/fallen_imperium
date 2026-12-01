@@ -96,10 +96,10 @@ float aiReach(const Game& g, int q, int viewer) {
 }
 
 const Endgame& aiEndgame(const Game& g, int p) {
-    static Endgame cache[8];
-    static uint64_t key[8] = {};
-    static const Game* owner[8] = {};
-    static Endgame none;
+    static thread_local Endgame cache[8];
+    static thread_local uint64_t key[8] = {};
+    static thread_local const Game* owner[8] = {};
+    static thread_local Endgame none;
     if (p < 0 || p >= 8 || p >= g.numPlayers) return none;
     uint64_t k = 1469598103934665603ull;
     auto mixIn = [&](uint64_t v) { k = (k ^ v) * 1099511628211ull; };

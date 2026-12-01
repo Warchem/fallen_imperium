@@ -2390,9 +2390,9 @@ bool ours(const Game& g, int p, int sys) {
     return false;
 }
 const std::vector<Threat>& aiThreats(const Game& g, int p) {
-    static std::vector<Threat> cache[8], none;
-    static uint64_t key[8] = {};
-    static const Game* owner[8] = {};
+    static thread_local std::vector<Threat> cache[8], none;
+    static thread_local uint64_t key[8] = {};
+    static thread_local const Game* owner[8] = {};
     if (g_inThreats || p < 0 || p >= 8 || p >= g.numPlayers || g.phase != Phase::Action || guardWeight(g) <= 0.f) return none;
     if (g.activePlayer != p) return none;  // (only for its own turn: what others' plans say about p doesn't need p's guard)
     uint64_t k = 1469598103934665603ull;

@@ -6,6 +6,7 @@
 // the player can follow what the computer players are doing. The engine only
 // moves on when the queue is empty.
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <deque>
 #include <memory>
@@ -25,8 +26,12 @@ struct FeedLine {
     int system = -1;
 };
 
+class BotThread;  // (0.91.x) the computer players think on a core of their own (session.cpp)
+
 class GameSession {
 public:
+    GameSession();
+    ~GameSession();
     static std::string& savePath();  // defaults to "savegame.ti4" in the app folder
 
     bool startNew(const ti::Setup& s);
@@ -106,7 +111,11 @@ public:
     bool skippingCombat() const { return skipCombat_; }
     bool hurrying() const { return hurry_; }  // (0.69.0) A held: the events fly by
     // (0.74.0) An A.I. seat is playing its options out (the look-ahead): which seat, or -1
-    int thinking() const { return think_ ? engine_.decision().player : -1; }
+    int thinking() const { return thinkingSeat_.load(); }
+    // (0.91.x) the computer players' answers are worked out on another core while the screen goes on. How long step() waits
+    // for one each frame before drawing goes on (ms; the tests: -1 = until it is there, so they play out the same every time)
+    void setBotWait(int ms) { botWaitMs_ = ms; }
+    bool botBusy() const;
     // (0.89.88) Fog of war (New Game > Game options): on for this game, a person at the device, the game not over
     bool fogOn() const;
     // what the seat at the device sees and remembers (nullptr: no fog) - brought up to date when asked
@@ -139,11 +148,17 @@ private:
     bool inCombat_ = false, combatSpace_ = false, skipCombat_ = false;
     int combatSides_[2] = {-1, -1};
     int unsavedAnswers_ = 0;
-    std::unique_ptr<ti::AiThinkJob> think_;  // (0.74.0) the A.I.'s look-ahead, run a little each frame
+    // (0.91.x) a bot's answer being worked out on the bot thread: for which answer count (-1 none); the A.I.'s look-ahead
+    // (0.74.0) runs there too, all at once; the seat that thinks (for the screen)
+    void stopBot();  // wait for (or call off) the answer being worked out: before anything changes the game
+    int botFor_ = -1;
+    int botWaitMs_ = -1;  // (the game screen sets a few ms; -1 by default: sessions driven by tests wait for every answer)
+    std::atomic<int> thinkingSeat_{-1};
     // (0.89.88) fog of war: one memory per seat (hot-seat: each person their own), the state counter, a combat out of sight
     // (1) or in sight (2) - all its dice and losses go the same way - and the log as the seat saw it
     uint64_t version_ = 1;
     fog::View fogs_[ti::kMaxPlayers];
     int fogCombat_ = 0;
     std::deque<std::string> fogLog_;
+    std::unique_ptr<BotThread> bot_;  // (last: stopped before the engine goes)
 };

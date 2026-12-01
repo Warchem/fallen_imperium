@@ -14,10 +14,10 @@ namespace ti {
 namespace {
 bool keyIs(int obj, const char* k) { return !std::strcmp(kObjectives[obj].key, k); }
 int techByKey(const char* k) {
-    static std::vector<std::pair<const char*, int>> byPointer;  // keys are mostly string literals
+    static thread_local std::vector<std::pair<const char*, int>> byPointer;  // keys are mostly string literals
     for (auto& c : byPointer)
         if (c.first == k) return c.second;
-    static std::vector<std::pair<std::string, int>> cache;
+    static thread_local std::vector<std::pair<std::string, int>> cache;  // (0.91.x: per thread - the bots think on another core)
     for (auto& c : cache)
         if (c.first == k) {
             if (byPointer.size() < 512) byPointer.push_back({k, c.second});
@@ -546,7 +546,7 @@ int homeOwner(const Game& g, int sys) { return g.systems[sys].home; }
 static thread_local int tlAroz = -1;
 // 0.43.0 (T22): while an objective is checked, planets where p's units coexist count as p's (Thunder's Edge)
 namespace {
-int g_objCoexist = 0;
+thread_local int g_objCoexist = 0;
 struct ObjCoexist {
     ObjCoexist() { ++g_objCoexist; }
     ~ObjCoexist() { --g_objCoexist; }
@@ -664,8 +664,8 @@ bool mechAbilities(const Game& g) {
 
 // Thunder's Edge (0.34.0): neutral units' stats, from the neutral unit reference card
 const UnitDef& neutralUnitDef(UnitType t) {
-    static UnitDef d[kUnitTypes];
-    static bool made = false;
+    static thread_local UnitDef d[kUnitTypes];
+    static thread_local bool made = false;
     if (!made) {
         static const char* names[kUnitTypes] = {};
         for (int i = 0; i < kUnitTypes; ++i) {
@@ -716,8 +716,8 @@ std::string unitLabel(const Game& g, int p, UnitType t, bool plural) {
 const UnitDef& unitDef(const Game& g, int p, UnitType t) {
     if (p == kNeutral) return neutralUnitDef(t);
     if (g.players[p].unit[int(t)] < 0) {  // (0.52.0) no unit of the type: the second flagship for all but the Ghemina
-        static UnitDef none[kUnitTypes];
-        static bool made = false;
+        static thread_local UnitDef none[kUnitTypes];
+        static thread_local bool made = false;
         if (!made) {
             for (int i = 0; i < kUnitTypes; ++i) {
                 none[i] = UnitDef{};
@@ -739,8 +739,8 @@ const UnitDef& unitDef(const Game& g, int p, UnitType t) {
     // ... and both it and Production Biomes: "Up to 3 fighters in this system do not count against your ships' capacity" (the dock's
     // capacity is its fighter slots here)
     if (tfOn(g) && t == UnitType::SpaceDock && (!std::strcmp(d.key, "tf-heliosentity") || !std::strcmp(d.key, "tf-productionbiomes"))) {
-        static UnitDef docks[2];
-        static bool madeD[2] = {false, false};
+        static thread_local UnitDef docks[2];
+        static thread_local bool madeD[2] = {false, false};
         const int i = !std::strcmp(d.key, "tf-heliosentity") ? 0 : 1;
         if (!madeD[i]) {
             docks[i] = d;
@@ -768,7 +768,7 @@ const UnitDef& unitDef(const Game& g, int p, UnitType t) {
                                          kTfUpgrades[u].type == UnitType::Dreadnought))
                     faces |= uint64_t(1) << u;
         if (faces) {
-            static std::map<uint64_t, UnitDef> madeF;
+            static thread_local std::map<uint64_t, UnitDef> madeF;
             const uint64_t key = (uint64_t(g.players[p].unit[int(t)]) << 40) | (uint64_t(bits) << 32) | faces;
             auto it = madeF.find(key);
             if (it == madeF.end()) {
@@ -792,7 +792,7 @@ const UnitDef& unitDef(const Game& g, int p, UnitType t) {
             return it->second;
         }
         if (bits) {
-            static std::map<int, UnitDef> made;
+            static thread_local std::map<int, UnitDef> made;
             const int key = g.players[p].unit[int(t)] * 16 + bits;
             auto it = made.find(key);
             if (it == made.end()) {
@@ -833,8 +833,8 @@ const UnitDef& unitDef(const Game& g, int p, UnitType t) {
         int c[3];
         const int n = monumentCards(g, p, c);
         if (n > 1) {
-            static UnitDef merged[kMonumentMax + 1][kMonumentMax + 1];
-            static bool made[kMonumentMax + 1][kMonumentMax + 1] = {};
+            static thread_local UnitDef merged[kMonumentMax + 1][kMonumentMax + 1];
+            static thread_local bool made[kMonumentMax + 1][kMonumentMax + 1] = {};
             const int a = c[1] + 1, b = n > 2 ? c[2] + 1 : 0;
             if (!made[a][b]) {
                 UnitDef x = d;
@@ -874,8 +874,8 @@ const UnitDef& unitDef(const Game& g, int p, UnitType t) {
     }
     // The Table's Grace (Mentak breakthrough): with Cruiser II, the cruisers are Corsairs (capacity 2, cost 2)
     if (t == UnitType::Cruiser && d.tech >= 0 && breakthroughIs(g, p, "mentak")) {
-        static UnitDef corsair;
-        static bool made = false;
+        static thread_local UnitDef corsair;
+        static thread_local bool made = false;
         if (!made) {
             corsair = d;
             corsair.name = "Corsair";
@@ -889,8 +889,8 @@ const UnitDef& unitDef(const Game& g, int p, UnitType t) {
     }
     // Absolute Synergy (Naaz-Rokha breakthrough): the mech card flipped - Eidolon Maximum
     if (t == UnitType::Mech && g.players[size_t(p)].eidolonMax && breakthroughIs(g, p, "naaz")) {
-        static UnitDef em;
-        static bool made = false;
+        static thread_local UnitDef em;
+        static thread_local bool made = false;
         if (!made) {
             em = d;
             em.name = "Eidolon Maximum";
@@ -2042,7 +2042,7 @@ bool adjacentSystems(const Game& g, int a, int b) {
 }
 
 namespace {
-int g_dsAnomalyIgnore = 0;  // Star Dragon (Kjalengard carriers) while their reach is worked out: 1 = all but supernovas, 2 = all
+thread_local int g_dsAnomalyIgnore = 0;  // Star Dragon (Kjalengard carriers) while their reach is worked out: 1 = all but supernovas, 2 = all
 }  // namespace
 // Nav Suite: the active player ignores anomalies while moving. Voidborn (Empyrean): nebulae don't affect their movement.
 uint8_t anomaliesFor(const Game& g, int p, int s) {
@@ -2094,11 +2094,11 @@ bool riftRollsLeaving(const Game& g, int p, int s) {
     return s >= 0 && s < int(g.systems.size()) && (anomaliesFor(g, p, s) & kRift) && riftRolls(g, p, s);
 }
 
-namespace { int g_noRiftBonus = 0, g_noMyru = 0; }  // shipReachNoRift (also without the Wraith Engine), shipReachNoMyru
+namespace { thread_local int g_noRiftBonus = 0, g_noMyru = 0; }  // shipReachNoRift (also without the Wraith Engine), shipReachNoMyru
 // Hil Colish (Creuss flagship, fixes 24 - owner's faction debug pass: "this ship may move before or after your other
 // ships"): while a reach is worked out for one of p's other ships, the active system it heads for (when the flagship
 // can get there itself) - its delta wormhole is there once it has moved first; -1 = no such link
-namespace { int g_colishTo = -1, g_colishOff = 0; }
+namespace { thread_local int g_colishTo = -1, g_colishOff = 0; }
 int colishOrigin(const Game& g, int p) {
     if (g.fixes < 24 || p < 0 || p >= g.numPlayers) return -1;
     if (!isFaction(g, p, "ghost") && !(g.fixes >= 13 && flagshipAbility(g, p, "ghost"))) return -1;
@@ -2106,8 +2106,8 @@ int colishOrigin(const Game& g, int p) {
         if (g.systems[s].space[size_t(p)].count(UnitType::Flagship)) return int(s);
     return -1;
 }
-const std::map<int, Force>* g_movingShips = nullptr;
-const std::map<int, int>* g_movingFromPlanets = nullptr;
+thread_local const std::map<int, Force>* g_movingShips = nullptr;
+thread_local const std::map<int, int>* g_movingFromPlanets = nullptr;
 bool zeroMoveShip(const Game& g, int p, UnitType t) {
     if (g.fixes < 50 || t != UnitType::WarSun || !tfOn(g) || p < 0 || p >= g.numPlayers) return false;
     const UnitDef& u = unitDef(g, p, t);
@@ -2260,7 +2260,7 @@ uint8_t moveAnomalies(const Game& g, int p, int s) {
 }
 // (0.89.1) Prototype War Sun (Twilight's Fall unit upgrade): "This unit and other units moving at the same time can move into and through
 // supernovas." - the war sun's own reach, or a move whose ships include a war sun (checkMovePlan's g_movingShips)
-int g_reachType = -1;  // the unit type whose reach shipReach is working out (-1 none)
+thread_local int g_reachType = -1;  // the unit type whose reach shipReach is working out (-1 none)
 struct ReachTypeScope {
     int was;
     explicit ReachTypeScope(int t) : was(g_reachType) { g_reachType = t; }
@@ -2291,7 +2291,7 @@ bool canStep(const Game& g, int p, int s) {
     return (an & kSupernova) && (isFaction(g, p, "muaat") || (tfOn(g) && tfAbility(g, p, tfa::MagmusReactor)) || pwsSupernova(g, p));
 }
 // (0.87.0) Battlecruiser II (Qhet): while its route is worked out, the players whose ships still block it (bit 8: neutral ships)
-int g_bcBlock = -1;
+thread_local int g_bcBlock = -1;
 struct BcScope {
     int was;
     explicit BcScope(int m) : was(g_bcBlock) { g_bcBlock = m; }
@@ -3874,7 +3874,7 @@ bool meetsObjective(const Game& g, int p, int obj) {
     return false;
 }
 
-static bool g_progressAroz = false;  // (the bots' objective planning sees Captain Aroz - AI only; set by the AI)
+static thread_local bool g_progressAroz = false;  // (the bots' objective planning sees Captain Aroz - AI only; set by the AI)
 void setProgressAroz(bool on) { g_progressAroz = on; }
 ObjProgress objectiveProgress(const Game& g, int p, int obj) {
     if (g_progressAroz && kObjectives[obj].kind == 3 && (g.modules & kModThundersEdge) && tlAroz != p && commanderUsable(g, p, "firmament")) {

@@ -37,7 +37,7 @@ int tfAbilityOfCommander(const char* k) {
 }
 
 void tfRename(std::string& s) {
-    static std::vector<std::pair<std::string, std::string>> table;
+    static thread_local std::vector<std::pair<std::string, std::string>> table;
     if (table.empty()) {
         auto add = [&](const std::string& from, const std::string& to) {
             if (!from.empty() && from != to) table.push_back({from, to});

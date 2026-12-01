@@ -14,6 +14,7 @@
 
 #include "engine/data.h"
 #include "gfx/canvas.h"
+#include "gfx/image_cache.h"
 #include "gfx/font.h"
 #include "ui/cards.h"
 #include "ui/codec.h"
@@ -32,6 +33,7 @@ float testScale() {
     return v > 1.f ? v : 1.f;
 }
 void savePpm(const Canvas& c, const std::string& path) {
+    imgcache::nextFrame();  // (0.91.x: what was drawn for the last picture may go from the caches now)
     FILE* f = std::fopen(path.c_str(), "wb");
     if (!f) return;
     std::fprintf(f, "P6\n%d %d\n255\n", c.pw(), c.ph());

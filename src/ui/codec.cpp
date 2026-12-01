@@ -1,6 +1,7 @@
 #include "ui/codec.h"
 
 #include <cmath>
+#include <mutex>
 #include <cstdio>
 
 #include "gfx/font.h"
@@ -14,19 +15,20 @@ namespace codec {
 namespace {
 
 struct Back {
-    bool tried = false;
+    std::once_flag once;  // (0.91.x: read ahead on the preload thread when the game screen opens)
     Image src;
     Image scaled;
     int pw = 0, ph = 0, gen = -1;
 };
-
-const Image* backImage(Canvas& c, bool alert, int ph) {
+Back& backOf(bool alert) {
     static Back b[2];
     Back& k = b[alert ? 1 : 0];
-    if (!k.tried) {
-        k.tried = true;
-        loadPicture(alert ? "codec_alert" : "codec_space", k.src);
-    }
+    std::call_once(k.once, [&k, alert] { loadPicture(alert ? "codec_alert" : "codec_space", k.src); });
+    return k;
+}
+
+const Image* backImage(Canvas& c, bool alert, int ph) {
+    Back& k = backOf(alert);
     if (k.src.empty()) return nullptr;
     const int pw = c.pw();
     if (k.pw != pw || k.ph != ph || k.gen != Canvas::scaleGeneration()) {
@@ -75,17 +77,23 @@ void backdrop(Canvas& c, uint32_t now, bool alert, int y0, int y1) {
         c.fillRect(0, y0, c.width(), y1 - y0, alert ? rgb(26, 4, 10) : rgb(10, 8, 24));
         return;
     }
-    // crop the middle of the scaled picture into the band
-    const int ox = (img->w - c.pw()) / 2, oy = (img->h - (py1 - py0)) / 2;
-    Image band;
-    band.w = c.pw();
-    band.h = py1 - py0;
-    band.px.resize(size_t(band.w) * size_t(band.h));
-    for (int y = 0; y < band.h; ++y)
-        std::copy(img->px.begin() + ptrdiff_t(size_t(y + oy) * size_t(img->w) + size_t(ox)),
-                  img->px.begin() + ptrdiff_t(size_t(y + oy) * size_t(img->w) + size_t(ox) + size_t(band.w)),
-                  band.px.begin() + ptrdiff_t(size_t(y) * size_t(band.w)));
-    c.pxBlit(band, 0, py0);
+    // crop the middle of the scaled picture straight into the canvas rows (0.91.1: the picture is opaque, so no
+    // per-frame copy of the band and no blending - this was ~40 ms a frame at 1080p)
+    const int bandH = py1 - py0;
+    const int ox = (img->w - c.pw()) / 2, oy = (img->h - bandH) / 2;
+    if (ox < 0 || oy < 0) {
+        c.fillRect(0, y0, c.width(), y1 - y0, alert ? rgb(26, 4, 10) : rgb(10, 8, 24));
+        return;
+    }
+    const Rect clip = c.pxClip();
+    const int xa = std::max(0, clip.x), xb = std::min(c.pw(), clip.x + clip.w);
+    const int ya = std::max(py0, clip.y), yb = std::min(py1, clip.y + clip.h);
+    uint32_t* dst = c.pixels();
+    for (int y = ya; y < yb && xa < xb; ++y) {
+        const uint32_t* s = img->px.data() + size_t(y - py0 + oy) * size_t(img->w) + size_t(ox + xa);
+        uint32_t* d = dst + size_t(y) * size_t(c.pw()) + size_t(xa);
+        for (int x = 0, n = xb - xa; x < n; ++x) d[x] = s[x] & 0xFFFFFFu;
+    }
     // a few stars twinkle
     for (uint32_t i = 0; i < 26; ++i) {
         const uint32_t h = hash32(i * 2654435761U + (alert ? 77U : 5U));
@@ -192,6 +200,12 @@ std::string frequency(uint32_t seed) {
     char b[16];
     std::snprintf(b, sizeof(b), "%u.%02u", 6U + (seed % 3U), (seed / 3U) % 100U);
     return b;
+}
+
+// (0.91.x, Step 2) the comms pictures read ahead (the preload thread)
+void preload() {
+    (void)backOf(false);
+    (void)backOf(true);
 }
 
 }  // namespace codec

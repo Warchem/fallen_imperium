@@ -13,6 +13,7 @@ namespace codec {
 // The space backdrop (nebula, stars, a planet horizon with a neon rim) across the whole width between y0 and y1
 // (game units); alert = the red betrayal one. Falls back to a dark fill without the art files.
 void backdrop(Canvas& c, uint32_t now, bool alert, int y0, int y1);
+void preload();  // (0.91.x) the backgrounds read now (thread-safe: the preload thread calls it)
 // A neon frame: a soft glow and a bright line.
 void glowFrame(Canvas& c, Rect r, uint32_t col, int radius = 8, int alpha = 255);
 // A portrait window: the faction's animated portrait (its emblem without the art), switching on during its first

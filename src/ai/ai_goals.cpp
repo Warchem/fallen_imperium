@@ -19,7 +19,7 @@
 
 namespace ti {
 
-extern int g_aiSeat;
+extern thread_local int g_aiSeat;
 float aiTune(const char* name, float def);
 // (the Winnu review, checkpoint 2 - test knob bloodties) the influence the custodians cost this bot: none for the Winnu
 // (Blood Ties) - every custodians plan, staging and reserve asked for 6. Tested (90 games): custodians 0.14 VP a game vs
@@ -27,9 +27,9 @@ float aiTune(const char* name, float def);
 // fresh 13 / 7.14 (14 / 7.11), plain 13 / 6.84 (13 / 6.81) - no measurable effect. Owner 2026-11-12 21:46: ON
 int aiCustodiansInf(const Game& g, int p) { return aiTune("bloodties", 1.f) > 0.f && isFaction(g, p, "winnu") ? 0 : 6; }
 float aiTune(const char* name, float def) {
-    static std::vector<std::pair<std::string, float>> table, seatTable;
-    static int seatMask = 0;
-    static bool loaded = false;
+    static thread_local std::vector<std::pair<std::string, float>> table, seatTable;
+    static thread_local int seatMask = 0;
+    static thread_local bool loaded = false;
     if (!loaded) {
         loaded = true;
         auto parse = [](const char* e, std::vector<std::pair<std::string, float>>& t) {
@@ -94,7 +94,7 @@ uint64_t fingerprint(const Game& g, int p) {
 
 }  // namespace
 
-int g_aiSeat = -1;  // the player the AI is answering for (set by aiAnswer)
+thread_local int g_aiSeat = -1;  // the player the AI is answering for (set by aiAnswer; per thread: 0.91.x)
 // Difficulty of the computer player being answered for (0.19.0: per seat from the
 // New Game faction menu), else the game's.
 int aiLevelOf(const Game& g) {
@@ -135,11 +135,11 @@ bool aiCompetitiveSeat(const Game& g, int p) {
 float aiUrgency(const Game& g, int p) { return urgency(g, p); }
 
 const Goals& aiGoals(const Game& g, int p) {
-    static Goals cache[8];
-    static uint64_t key[8] = {};
-    static const Game* owner[8] = {};
+    static thread_local Goals cache[8];
+    static thread_local uint64_t key[8] = {};
+    static thread_local const Game* owner[8] = {};
     if (p < 0 || p >= 8) {
-        static Goals none;
+        static thread_local Goals none;
         return none;
     }
     uint64_t k = fingerprint(g, p);

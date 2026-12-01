@@ -4,7 +4,7 @@ An unofficial fan-made digital version of **Twilight Imperium 4th Edition** for 
 (Linux) and the Miyoo Mini Plus handheld, played against computer opponents (3 to 8 players, or hot-seat with
 friends).
 
-**Current version: 0.91.0 (Pre-Beta).** Downloads are on the [Releases](../../releases) page.
+**Current version: 0.91.1 (Pre-Beta).** Downloads are on the [Releases](../../releases) page.
 
 > Unofficial fan project. Twilight Imperium is a trademark of Fantasy Flight Games; this project is not
 > affiliated with or endorsed by Fantasy Flight Games or Asmodee. It is free and not for sale.
@@ -44,6 +44,11 @@ friends).
 The full list, version by version, is in `GUIDE.txt` (in the download, and `package/README.txt` here). Games
 started with an older version keep their own rules, so old saves replay exactly as before.
 
+- **0.91.1 - every processor core (Windows and Steam Deck).** The computer players think on a core of their own, so
+  the map, the battles and the music keep moving while a bot decides (in a six-seat A.I. game the slowest frame went
+  from 1.4 seconds to 0.04); the A.I. difficulty plays its look-ahead copies side by side on the spare cores (the same
+  choices, in less time); portraits, comms backgrounds and card backs load in the background as the game starts; bigger
+  picture caches. No rule changes: saved games replay exactly as before.
 - **0.91.0 - an end-of-turn step, card pictures and an interface size (Windows and Steam Deck).** After your action
   the game asks "End your turn?" - end it, or negotiate first (B still takes back your last step until then; an
   Options switch turns it off). Choosing between cards - objectives, action cards, promissory notes, an action card's

@@ -52,6 +52,7 @@ void commandToken(Canvas& c, int faction, uint32_t colour, int cx, int cy, int w
 // An exploration card back: deck 0 cultural, 1 hazardous, 2 industrial, 3 frontier.
 void exploreBack(Canvas& c, int deck, Rect r, int alpha = 255);
 // The back of an action card (0.33.1: the owner's picture, art/action_back-*.png; drawn in its place if missing)
+void preloadPictures();  // (0.91.x) the card back pictures read now (thread-safe: the preload thread calls it)
 void actionBack(Canvas& c, Rect r, int alpha = 255);
 
 // A faction's label (turn banners): a slanted space banner with the faction's

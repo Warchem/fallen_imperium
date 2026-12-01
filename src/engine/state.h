@@ -792,11 +792,12 @@ struct Game {
     }
     int mecatol() const {
         if (mecatolCache_ >= -1 && mecatolSystems_ == systems.size()) return mecatolCache_;
-        mecatolCache_ = -1;
+        int m = -1;  // (0.91.x: worked out first, then stored - the screen and a thinking bot can ask at once)
         for (size_t i = 0; i < systems.size(); ++i)
-            if (!std::strcmp(kSystems[systems[i].def].key, "18")) mecatolCache_ = int(i);
+            if (!std::strcmp(kSystems[systems[i].def].key, "18")) m = int(i);
+        mecatolCache_ = m;
         mecatolSystems_ = systems.size();
-        return mecatolCache_;
+        return m;
     }
     mutable int mecatolCache_ = -2;
     mutable size_t mecatolSystems_ = 0;

@@ -186,7 +186,7 @@ struct AiSeat {                     // answer as player p for a while (their dif
 // toned down where they would cost the game, objectives and Mecatol Rex pushed harder.
 bool aiCompetitive(const Game& g);
 bool aiCompetitiveSeat(const Game& g, int p);  // the same, for player p (head-to-head tests)
-extern int g_aiSeat;
+extern thread_local int g_aiSeat;
 float aiUrgency(const Game& g, int p);  // close to winning, every point counts more
 int controlledCountTrait(const Game& g, int p, Trait t);
 // Value of getting units (ships if withShips) into a system for presence objectives.

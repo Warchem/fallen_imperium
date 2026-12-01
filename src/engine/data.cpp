@@ -83,8 +83,8 @@ int findPlanet(const char* key) {
 }
 
 int genericUnit(UnitType t) {
-    static int cache[kUnitTypes];
-    static bool ready = false;
+    static thread_local int cache[kUnitTypes];  // (0.91.x: per thread - the bots think on other cores)
+    static thread_local bool ready = false;
     if (!ready) {
         for (int k = 0; k < kUnitTypes; ++k) {
             cache[k] = -1;
@@ -616,9 +616,10 @@ const char* strategyName(int c) {
     return (c >= 0 && c < kStrategyCards) ? n[c] : "?";
 }
 void setStrategyTexts(bool thundersEdge, bool monuments, bool twilight) {
-    g_teStrategy = thundersEdge;
-    g_monStrategy = monuments;
-    g_tfStrategy = twilight;
+    // (0.91.x) written only when they change: the look-ahead's copies set them up again from other threads, with the same values
+    if (g_teStrategy != thundersEdge) g_teStrategy = thundersEdge;
+    if (g_monStrategy != monuments) g_monStrategy = monuments;
+    if (g_tfStrategy != twilight) g_tfStrategy = twilight;
 }
 bool twilightStrategy() { return g_tfStrategy; }
 
@@ -629,7 +630,7 @@ const char* strategyPrimary(int c) {
         return "Either place 1 structure on a planet you control or use the PRODUCTION ability of 1 of your space docks. Place 1 "
                "structure on a planet you control. If your monument is not on the board, you may place it.";
     if (g_tfStrategy && c >= 0 && c < kStrategyCards) {  // (0.89.0) the Twilight's Fall cards' words, clauses in one line
-        static std::string t[kStrategyCards];
+        static thread_local std::string t[kStrategyCards];
         if (t[c].empty())
             for (const char* x : kTfStrategy[c].primary)
                 if (x && *x) t[c] += (t[c].empty() ? "" : " ") + std::string(x);

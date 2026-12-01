@@ -1,6 +1,8 @@
 // Twilight's Fall cards - see tf_cards.h.
 #include "ui/tf_cards.h"
 
+#include "gfx/image_cache.h"
+
 #include <algorithm>
 #include <cstring>
 #include <cmath>
@@ -26,24 +28,16 @@ constexpr float kPi = 3.14159265f;
 
 // ------------------------------------------------------------------ caches (as cards.cpp: drawn on black and on white, the
 // difference gives the coverage, so a design can be laid over anything and faded)
-std::map<std::string, Image>& cache() {
-    static std::map<std::string, Image> m;
+// (0.91.x, Step 2: 40 MB filled up and everything was made again - 192 MB on a PC, the least recently drawn going first)
+imgcache::Cache& cache() {
+    static imgcache::Cache m(192u * 1024 * 1024);
     return m;
-}
-size_t& cacheBytes() {
-    static size_t n = 0;
-    return n;
 }
 // w x h in layout units, drawn at `scale` real pixels a unit; round > 0: everything outside a rounded rectangle of that radius
 // (in units) cut away, so the bands can run off the card's edges
 const Image* bakeAt(const std::string& key, int w, int h, float scale, const std::function<void(Canvas&)>& draw, float round = 0.f) {
-    auto& m = cache();
-    auto it = m.find(key);
-    if (it != m.end()) return &it->second;
-    if (cacheBytes() > 40u * 1024 * 1024) {
-        m.clear();
-        cacheBytes() = 0;
-    }
+    imgcache::Cache& m = cache();
+    if (const Image* hit = m.find(key)) return hit;
     w = std::max(1, w);
     h = std::max(1, h);
     // (0.89.95, owner: the card text "looks difficult to read. Is there a way to clean the font to match the cleanliness of the card's
@@ -55,8 +49,7 @@ const Image* bakeAt(const std::string& key, int w, int h, float scale, const std
     if (!hdfont::available() && std::fabs(scale - 1.f) > 0.01f) {
         const Image* one = bakeAt(key + "@1x", w, h, 1.f, draw, round);
         Image img = resizeImage(*one, std::max(1, int(float(w) * scale + 0.5f)), std::max(1, int(float(h) * scale + 0.5f)));
-        cacheBytes() += img.px.size() * 4;
-        return &(m[key] = std::move(img));
+        return m.put(key, std::move(img));
     }
     Canvas blk(w, h, scale), wht(w, h, scale);
     blk.clear(0);
@@ -98,8 +91,7 @@ const Image* bakeAt(const std::string& key, int w, int h, float scale, const std
             }
         }
     }
-    cacheBytes() += img.px.size() * 4;
-    return &(m[key] = std::move(img));
+    return m.put(key, std::move(img));
 }
 const Image* bake(const Canvas& target, const std::string& key0, int w, int h, const std::function<void(Canvas&)>& draw) {
     return bakeAt(key0 + "@" + std::to_string(int(target.scale() * 1000.f)), w, h, target.scale(), draw);
@@ -1047,25 +1039,40 @@ const Image* backImage(const Canvas& c, Kind k, Rect r) {
 }
 // img drawn kx as wide and ky as tall, centred on (cx, cy) (game units), its colours times shade (a card turning away darkens)
 void squeezed(Canvas& c, const Image& img, float cx, float cy, float kx, float ky, float shade, int alpha) {
-    Image out;
+    // (0.91.x, Step 2: per pixel it was float maths - 8-11 ms a frame at 1080p) the columns' sources worked out once, the
+    // pixels mixed two channels at a time in integers
+    static thread_local Image out;
     out.w = std::max(1, int(float(img.w) * kx + 0.5f));
     out.h = std::max(1, int(float(img.h) * ky + 0.5f));
     out.px.resize(size_t(out.w) * size_t(out.h));
     const uint32_t sh = uint32_t(std::max(0.f, std::min(1.f, shade)) * 256.f);
+    std::vector<int> x0s(size_t(out.w)), x1s(size_t(out.w));
+    std::vector<uint32_t> ts(size_t(out.w));
+    for (int x = 0; x < out.w; ++x) {
+        const float fx = std::max(0.f, (float(x) + 0.5f) / kx - 0.5f);
+        x0s[size_t(x)] = std::min(img.w - 1, int(fx));
+        x1s[size_t(x)] = std::min(img.w - 1, x0s[size_t(x)] + 1);
+        ts[size_t(x)] = uint32_t((fx - float(int(fx))) * 256.f);
+    }
     for (int y = 0; y < out.h; ++y) {
         const int sy = std::min(img.h - 1, int((float(y) + 0.5f) / ky));
         const uint32_t* row = &img.px[size_t(sy) * img.w];
+        uint32_t* o = &out.px[size_t(y) * out.w];
         for (int x = 0; x < out.w; ++x) {
-            const float fx = std::max(0.f, (float(x) + 0.5f) / kx - 0.5f);
-            const int x0 = std::min(img.w - 1, int(fx)), x1 = std::min(img.w - 1, x0 + 1);
-            const uint32_t t = uint32_t((fx - float(int(fx))) * 256.f), p = row[x0], q = row[x1];
-            uint32_t o = 0;
-            for (int ch = 0; ch < 32; ch += 8) {
-                uint32_t v = (((p >> ch) & 255) * (256 - t) + ((q >> ch) & 255) * t) >> 8;
-                if (ch < 24) v = v * sh >> 8;
-                o |= std::min<uint32_t>(255, v) << ch;
+            const uint32_t p = row[x0s[size_t(x)]], q = row[x1s[size_t(x)]];
+            if (((p | q) >> 24) == 0) {
+                o[x] = 0;
+                continue;
             }
-            out.px[size_t(y) * out.w + x] = o;
+            const uint32_t t = ts[size_t(x)], u = 256 - t;
+            const uint32_t rb = (((p & 0x00FF00FFu) * u + (q & 0x00FF00FFu) * t) >> 8) & 0x00FF00FFu;
+            const uint32_t ag = ((((p >> 8) & 0x00FF00FFu) * u + ((q >> 8) & 0x00FF00FFu) * t)) & 0xFF00FF00u;
+            uint32_t v = ag | rb;
+            if (sh < 256) {  // (darkening as it turns away: the colour, not the coverage)
+                const uint32_t crb = (((v & 0x00FF00FFu) * sh) >> 8) & 0x00FF00FFu, cg = (((v & 0x0000FF00u) * sh) >> 8) & 0x0000FF00u;
+                v = (v & 0xFF000000u) | crb | cg;
+            }
+            o[x] = v;
         }
     }
     const float s = std::max(0.01f, c.scale());
@@ -1078,23 +1085,34 @@ void reveal(Canvas& c, Kind k, const Face& f, Rect r, int age, uint32_t now) {
     // turns over (squeezed to its edge, lifted a little, darkening as it turns away) and the face turns toward you; then the face.
     const int tIn = 260, tTurn = 680, tFace = 1040;
     const float cx = float(r.x) + float(r.w) * 0.5f, cy = float(r.y) + float(r.h) * 0.5f;
-    if (age < tTurn) {
+    if (age < tIn) {  // (0.91.x: the back made once at its full size and drawn smaller - not made again at every size)
         const float a = ease(float(age) / float(tIn));
         const float s = 0.9f + 0.1f * a;
-        const Rect rr{int(std::lround(cx - float(r.w) * s * 0.5f)), int(std::lround(float(r.y) + float(r.h) * (1.f - s) * 0.5f)), int(float(r.w) * s), int(float(r.h) * s)};
-        back(c, k, rr, now, int(255.f * a));
-        if (age > tIn) {  // the flare: the icon brightens, a band of light crosses the card
+        squeezed(c, *backImage(c, k, r), cx, float(r.y) + float(r.h) * 0.5f, s, s, 1.f, int(255.f * a));
+        return;
+    }
+    if (age < tTurn) {
+        const Rect rr = r;
+        back(c, k, rr, now, 255);
+        {  // the flare: the icon brightens, a band of light crosses the card
             const float u = float(age - tIn) / float(tTurn - tIn);
             const Look L = lookOf(k);
             const float size = iconSize(k, rr);
             drawIcon(c, k, float(rr.x) + float(rr.w) * 0.5f, float(rr.y) + float(rr.h) * (landscape(k) ? 0.5f : 0.49f), size, L.core, L.glow,
                      1.f + 0.9f * std::sin(u * kPi), int(160.f * std::sin(u * kPi)));
-            const Rect old = c.clip();
-            c.setClip(rr);
-            const float bx = float(rr.x) - float(rr.w) * 0.3f + u * float(rr.w) * 1.6f;
-            for (int i = 0; i < 6; ++i)
-                c.line(bx + float(i) * 2.f, float(rr.y + rr.h), bx + float(i) * 2.f + float(rr.h) * 0.5f, float(rr.y), rgb(255, 255, 255), 2.f, 26 + i * 4);
-            c.setClip(old);
+            // (0.91.x) the band as spans in real pixels, row by row (lines across the whole card tested every pixel of it)
+            const Rect pr = c.toPx(rr);
+            const float s = c.scale();
+            const float bx = (float(rr.x) - float(rr.w) * 0.3f + u * float(rr.w) * 1.6f + float(c.viewX())) * s;  // at the bottom edge
+            const float slope = 0.5f;  // (across per down: the band leans right going up)
+            for (int y = 0; y < pr.h; ++y) {
+                const float x0 = bx + float(pr.h - y) * slope;
+                for (int i = 0; i < 6; ++i) {
+                    const int xa = int(x0 + float(i) * 2.f * s), xb = int(x0 + float(i) * 2.f * s + 2.f * s + 0.5f);
+                    const int l = std::max(pr.x, xa), rgt = std::min(pr.x + pr.w, xb);
+                    if (rgt > l) c.pxSpan(l, rgt, pr.y + y, rgb(255, 255, 255), 26 + i * 4);
+                }
+            }
         }
         return;
     }

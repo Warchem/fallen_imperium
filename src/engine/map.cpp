@@ -25,7 +25,7 @@ Hex layoutPosToHex(int pos) {
     int ring = pos / 100, idx = pos % 100;
     if (ring == 0) return {0, 0};
     // the rings are computed once (map building calls this very often)
-    static std::vector<std::vector<Hex>> rings;
+    static thread_local std::vector<std::vector<Hex>> rings;
     if (ring < 0 || ring > 12) return {99, 99};
     if (rings.empty())
         for (int r = 0; r <= 12; ++r) rings.push_back(hexRing(r));

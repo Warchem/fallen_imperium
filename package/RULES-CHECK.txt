@@ -1,4 +1,4 @@
-RULES-CHECK - version 0.91.0 (the end-of-turn step; 1 question - R1; T1 from 0.90.02 still open)
+RULES-CHECK - version 0.91.1 (no new questions: 0.91.1 changes no rules; R1 from 0.91.0 and T1 from 0.90.02 still open)
 ===========================================================================================================================
 
 0.91.0 - THE END-OF-TURN STEP AND YOUR GROUND-FORCES REPORT (rules level 53 for new games - saved games keep what they did).

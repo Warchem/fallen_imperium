@@ -15,7 +15,12 @@
 // the simulator), never inside a copy. Every other level answers exactly as before.
 // Test only: TI4_THINK="options,samples,ms" (default 3,2,4000; "0" = off), TI4_THINKDEBUG=1 prints every choice.
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <condition_variable>
+#include <functional>
+#include <mutex>
+#include <thread>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
@@ -32,7 +37,7 @@ namespace ti {
 
 namespace {
 const Engine* g_engine = nullptr;  // the real game's engine (null: no look-ahead)
-int g_depth = 0;                   // > 0 while a copy is being played out (nobody thinks in there)
+thread_local int g_depth = 0;  // > 0 while a copy is being played out (nobody thinks in there; per thread)
 
 struct ThinkConf {
     int options = 3, samples = 2, budgetMs = 4000;
@@ -224,7 +229,71 @@ Answer fallback(const Game& g, const Decision& d) {
 
 }  // namespace
 
+namespace {
+// (0.91.x, Step 2) the threads that play the look-ahead's copies side by side: made on first use, kept for the rest of the
+// program (their caches stay warm - the rules and the bots keep theirs per thread); the caller works through the tasks too
+class PlayoutPool {
+public:
+    static PlayoutPool& get() {
+        static PlayoutPool* p = new PlayoutPool();  // (never destroyed: the threads wait until the program ends)
+        return *p;
+    }
+    int size() const { return int(threads_.size()); }
+    void run(std::vector<std::function<void()>>& tasks) {
+        if (tasks.empty()) return;
+        std::lock_guard<std::mutex> one(callers_);  // (one batch at a time)
+        std::unique_lock<std::mutex> l(m_);
+        tasks_ = &tasks;
+        next_ = 0;
+        left_ = tasks.size();
+        ++gen_;
+        cv_.notify_all();
+        while (next_ < tasks_->size()) {  // (the caller helps)
+            const size_t i = next_++;
+            l.unlock();
+            (*tasks_)[i]();
+            l.lock();
+            --left_;
+        }
+        done_.wait(l, [this] { return left_ == 0; });
+        tasks_ = nullptr;
+    }
+
+private:
+    PlayoutPool() {
+        int n = int(std::thread::hardware_concurrency()) - 2;  // (the screen's core and the sound's)
+        if (const char* e = std::getenv("TI4_THINKTHREADS")) n = std::atoi(e);
+        n = std::max(0, std::min(6, n));
+        for (int k = 0; k < n; ++k) threads_.emplace_back([this] { loop(); });
+        for (std::thread& t : threads_) t.detach();
+    }
+    void loop() {
+        std::unique_lock<std::mutex> l(m_);
+        uint64_t seen = 0;
+        while (true) {
+            cv_.wait(l, [&] { return gen_ != seen && tasks_ && next_ < tasks_->size(); });
+            seen = gen_;
+            while (tasks_ && next_ < tasks_->size()) {
+                const size_t i = next_++;
+                std::vector<std::function<void()>>* t = tasks_;
+                l.unlock();
+                (*t)[i]();
+                l.lock();
+                if (--left_ == 0) done_.notify_all();
+            }
+        }
+    }
+    std::mutex m_, callers_;
+    std::condition_variable cv_, done_;
+    std::vector<std::function<void()>>* tasks_ = nullptr;
+    size_t next_ = 0, left_ = 0;
+    uint64_t gen_ = 0;
+    std::vector<std::thread> threads_;
+};
+}  // namespace
+
 void aiSetEngine(const Engine* e) { g_engine = e; }
+int aiThinkThreads() { return PlayoutPool::get().size(); }
 bool aiInLookAhead() { return g_depth > 0; }
 
 // ------------------------------------------------------------------ the thinking, a little at a time
@@ -401,12 +470,100 @@ bool AiThinkJob::step(uint32_t budgetMs) {
     }
 }
 
+// (0.91.x) one copy played out: the option answered, every seat by the usual bots to the end of the round (as step() does);
+// NAN when the copy can't be made or answered (the look-ahead then ends with what it has)
+namespace {
+float playOne(const Engine& real, int player, int pick, uint64_t seed, int lastRound, const std::atomic<bool>* cancel, int* answers) {
+    std::unique_ptr<Engine> copy(new Engine());
+    std::string err;
+    if (!copy->copyFrom(real, &err)) return NAN;
+    copy->takeEvents();
+    Rng r(seed);
+    determinize(copy->g(), player, r);
+    copy->rng().reseed(seed ^ 0xD1CEull);
+    Answer a;
+    a.picks = {pick};
+    if (!copy->waiting() || !copy->answer(a, &err)) return NAN;
+    copy->takeEvents();
+    Rng botRng(seed ^ 0xB07ull);
+    Engine& e = *copy;
+    int steps = 0;
+    ++g_depth;
+    while (true) {
+        if (!e.waiting() || e.finished() || steps >= 6000) break;
+        const Game& h = e.game();
+        if (h.round > lastRound || (h.round == lastRound && h.phase == Phase::Agenda) || h.phase == Phase::GameOver) break;
+        if ((steps & 7) == 0 && cancel && cancel->load()) {
+            --g_depth;
+            return NAN;
+        }
+        const Decision& d = e.decision();
+        Answer b = aiAnswer(h, d, botRng);
+        if (!e.answer(b, &err) && !e.answer(fallback(h, d), &err)) break;
+        e.takeEvents();
+        ++steps;
+    }
+    --g_depth;
+    *answers += steps;
+    AiSeat seat(player);
+    return evaluate(e.game(), player);
+}
+}  // namespace
+
+bool AiThinkJob::run(const std::atomic<bool>* cancel) {
+    Impl& m = *m_;
+    if (m.finished) return true;
+    const ThinkConf& c = conf();
+    const Game& real = m.real->game();
+    PlayoutPool& pool = PlayoutPool::get();
+    const int n = int(m.picks.size());
+    while (true) {
+        if (m.sample >= c.samples || (m.sample > 0 && int(monotonicMs() - m.t0) > c.budgetMs)) break;
+        m.seed = mix(mix(mix(uint64_t(real.seed), uint64_t(m.answersAt)), uint64_t(m.sample)), uint64_t(m.player));
+        std::vector<float> got(size_t(n), 0.f);
+        std::vector<int> answers(size_t(n), 0);
+        std::vector<std::function<void()>> tasks;
+        for (int i = 0; i < n; ++i)
+            tasks.push_back([&, i] { got[size_t(i)] = playOne(*m.real, m.player, m.picks[size_t(i)], m.seed, m.lastRound, cancel, &answers[size_t(i)]); });
+        if (pool.size() > 0) pool.run(tasks);
+        else
+            for (auto& t : tasks) t();
+        if (cancel && cancel->load()) return false;
+        bool bad = false;
+        for (int i = 0; i < n; ++i) {
+            bad |= std::isnan(got[size_t(i)]);
+            m.answers += answers[size_t(i)];
+        }
+        if (bad) break;  // (as step(): the look-ahead ends with the samples it has)
+        for (int i = 0; i < n; ++i) m.sum[size_t(i)] += got[size_t(i)];
+        ++m.done;
+        ++m.sample;
+    }
+    // the choice, as step() makes it
+    AiSeat seat(m.player);
+    size_t best = 0;
+    if (m.done > 0) {
+        const float margin = aiTune("thinkmargin", 2.f) * float(m.done);
+        for (size_t i = 1; i < m.picks.size(); ++i)
+            if (m.sum[i] > m.sum[best] + (best == 0 ? margin : 0.f)) best = i;
+    }
+    if (c.debug) {
+        std::printf("THINK p%d r%d tag %d:", m.player, int(real.round), int(m.real->decision().tag));
+        for (size_t i = 0; i < m.picks.size(); ++i) std::printf(" %d=%.1f", m.picks[i], m.done ? m.sum[i] / float(m.done) : 0.f);
+        std::printf(" -> %d (%d samples, %d answers, %u ms, %d threads)\n", m.picks[best], m.done, m.answers, monotonicMs() - m.t0, pool.size() + 1);
+    }
+    m.result = Answer();
+    m.result.picks = {m.picks[best]};
+    m.copy.reset();
+    m.finished = true;
+    return true;
+}
+
 bool aiThink(const Game& g, const Decision& d, Rng& rng, Answer& out) {
     if (!g_engine || g_depth > 0 || &g != &g_engine->game()) return false;
     AiThinkJob job;
     if (!job.begin(*g_engine, rng)) return false;
-    while (!job.step(1000000)) {
-    }
+    job.run();  // (0.91.x: the copies side by side when there are cores to spare)
     out = job.answer();
     return true;
 }

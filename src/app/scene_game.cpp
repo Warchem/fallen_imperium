@@ -220,6 +220,12 @@ public:
         cardPause_ = std::max(0, std::min(2, app.settings().getInt("card_pause", 0)));
         session_->setCardPause(cardPause_);
         session_->setEndTurnStep(app.settings().getInt("end_turn_step", 1) != 0);  // (0.91.0, Options)
+        // (0.91.x) the bots think on their own core: each frame waits a few ms for an answer, then draws on (the tests wait for
+        // every answer, so they play out the same each time)
+        {
+            static const int testWait = std::getenv("TI4_BOTWAIT") ? std::atoi(std::getenv("TI4_BOTWAIT")) : -1;  // (test only)
+            session_->setBotWait(app.platform().headless() ? testWait : speed_ == 3 ? 12 : 6);
+        }
         map_.setBorders(app.settings().getInt("map_borders", 1) != 0);
         map_.setInfoTiles(app.settings().getInt("info_tiles", 1) != 0);
         mapSounds_ = app.settings().getInt("map_sounds", 1) != 0;

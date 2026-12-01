@@ -171,7 +171,7 @@ void Rules::monOmenUsed() {
 }
 
 void Rules::keepResolve() {
-    static bool busy = false;
+    static thread_local bool busy = false;  // (copies of the game are played out on other threads too)
     if (busy || keepPending_ <= 0) return;
     busy = true;
     const int n = std::min(keepPending_, 16);

@@ -221,10 +221,10 @@ bool allSynergy(const Game& g, int p);  // The Quantumcore: synergy for every co
 bool breakthroughIs(const Game& g, int p, const char* factionKey);  // p has their breakthrough and is that faction
 // Gravleash Maneuvers (0.44.4, fixes 8): while a move plan is checked, the units moving out of each system (nullptr:
 // every ship there counts, as before)
-extern const std::map<int, struct Force>* g_movingShips;
+extern thread_local const std::map<int, struct Force>* g_movingShips;
 // (0.89.1) the systems passed through on a shortest way (Nightbloom)
 std::vector<int> movePathFor(const Game& g, int p, int from, int to, UnitType t);
-extern const std::map<int, int>* g_movingFromPlanets;  // (0.85.0 Sedtra) ... and the ground forces picked up from planets in each
+extern thread_local const std::map<int, int>* g_movingFromPlanets;  // (0.85.0 Sedtra) ... and the ground forces picked up from planets in each
 
 // p's breakthrough card as the rules see it (0.44.4: the Creuss's only from fixes 8 - its key didn't match before)
 const struct BreakthroughDef* breakthroughFor(const Game& g, int p);

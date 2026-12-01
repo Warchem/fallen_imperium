@@ -32,6 +32,7 @@
 #include "core/input.h"
 #include "galaxy/hex.h"
 #include "gfx/canvas.h"
+#include "gfx/image_cache.h"
 #include "gfx/font.h"
 #include "platform/platform.h"
 #include "ui/codec.h"
@@ -1207,6 +1208,7 @@ std::vector<Shot> shots() {
 }
 
 void savePpmT(const Canvas& c, const std::string& path) {
+    imgcache::nextFrame();
     FILE* f = std::fopen(path.c_str(), "wb");
     if (!f) return;
     std::fprintf(f, "P6\n%d %d\n255\n", c.pw(), c.ph());

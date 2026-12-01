@@ -17,6 +17,7 @@
 #include "engine/rng.h"
 #include "engine/state.h"
 #include "gfx/canvas.h"
+#include "gfx/image_cache.h"
 #include "ui/decision_ui.h"
 #include "ui/faction_table.h"
 #include "ui/map_view.h"
@@ -31,6 +32,7 @@ using namespace ti;
 
 namespace {
 void savePpmS(const Canvas& c, const std::string& path) {
+    imgcache::nextFrame();
     FILE* f = std::fopen(path.c_str(), "wb");
     if (!f) return;
     std::fprintf(f, "P6\n%d %d\n255\n", c.pw(), c.ph());

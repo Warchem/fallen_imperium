@@ -34,6 +34,7 @@
 #include "engine/query.h"
 #include "game/session.h"
 #include "gfx/canvas.h"
+#include "gfx/image_cache.h"
 #include "gfx/font.h"
 #include "platform/platform.h"
 #include "ui/deal_ui.h"
@@ -53,6 +54,7 @@ void makeDir(const std::string& d) {
 }
 
 void savePpm(const Canvas& c, const std::string& path) {
+    imgcache::nextFrame();  // (0.91.x: what was drawn for the last picture may go from the caches now)
     FILE* f = std::fopen(path.c_str(), "wb");
     if (!f) return;
     std::fprintf(f, "P6\n%d %d\n255\n", c.pw(), c.ph());

@@ -1,7 +1,29 @@
 FALLEN IMPERIUM - Miyoo Mini Plus homebrew
 (an unofficial fan project of Twilight Imperium)
 Not affiliated with or endorsed by Asmodee or Fantasy Flight Games.
-Version 0.91.0 - Pre-Beta
+Version 0.91.1 - Pre-Beta
+
+NEW IN 0.91.1 - Step 2 of the plan after 0.90: every processor core
+(Windows and Steam Deck)
+  - The computer players think on a core of their own. The screen no
+    longer waits while a bot decides: the map, the battles and the
+    music keep moving, and the A.I. difficulty's long look-ahead no
+    longer freezes the picture for a second at a time (in a test game
+    of six A.I. seats the slowest frame went from 1.4 seconds to 0.04,
+    and frames slower than 1/30 s from 75 to 9).
+  - The A.I. difficulty plays its look-ahead copies side by side on the
+    spare cores, so it can look as far in less time. Its choices are
+    exactly the same as before (the same game, the same moves).
+  - The big pictures - the faction portraits, the comms backgrounds, the
+    card backs - are read on another core as the game starts, so the
+    first negotiation or betrayal doesn't pause to load them.
+  - Bigger picture caches for PCs: the card designs and the comms
+    scenes are kept (256 MB and 192 MB) and only the pictures not drawn
+    for longest make room, instead of everything being made again
+    when the cache filled up mid-game.
+  - Faster drawing of the comms window's background and of a card being
+    revealed at 1080p and above.
+  The rules don't change: saved games replay exactly as before.
 
 NEW IN 0.91.0 - Step 1 of the plan after 0.90: your tester's ideas and an
 interface size (Windows and Steam Deck)

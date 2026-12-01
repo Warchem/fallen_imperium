@@ -200,10 +200,10 @@ struct Cand {
 }  // namespace
 
 const AiOp& aiOp(const Game& g, int p) {
-    static AiOp cache[8];
-    static uint64_t key[8] = {};
-    static const Game* owner[8] = {};
-    static AiOp none;
+    static thread_local AiOp cache[8];
+    static thread_local uint64_t key[8] = {};
+    static thread_local const Game* owner[8] = {};
+    static thread_local AiOp none;
     if (p < 0 || p >= 8 || p >= g.numPlayers) return none;
     // (the same fingerprint as the goals: the board changes with every logged step)
     uint64_t k = 1469598103934665603ull;
@@ -422,10 +422,10 @@ float saarThreat(const Game& g, int p, int sys, const Force& ours) {
 }  // namespace
 
 const SaarBall& aiSaarBall(const Game& g, int p) {
-    static SaarBall cache[8];
-    static uint64_t key[8] = {};
-    static const Game* owner[8] = {};
-    static SaarBall none;
+    static thread_local SaarBall cache[8];
+    static thread_local uint64_t key[8] = {};
+    static thread_local const Game* owner[8] = {};
+    static thread_local SaarBall none;
     if (p < 0 || p >= 8 || p >= g.numPlayers || (aiTune("saarball3", 0.f) <= 0.f && aiTune("sbpull", 0.f) <= 0.f) || g.phase != Phase::Action || g.round < 2 ||
         aiLevelScale(g) <= 0.f || !unitDef(g, p, UnitType::SpaceDock).spaceOnly)
         return none;

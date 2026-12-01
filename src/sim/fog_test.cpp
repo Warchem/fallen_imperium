@@ -19,6 +19,7 @@
 #include "game/fog.h"
 #include "game/session.h"
 #include "gfx/canvas.h"
+#include "gfx/image_cache.h"
 #include "platform/platform.h"
 #include "ui/map_view.h"
 #include "ui/pcolors.h"
@@ -31,6 +32,7 @@ std::unique_ptr<Scene> makeGameScene(std::unique_ptr<GameSession> session);
 
 namespace {
 void savePpmF(const Canvas& c, const std::string& path) {
+    imgcache::nextFrame();
     FILE* f = std::fopen(path.c_str(), "wb");
     if (!f) return;
     std::fprintf(f, "P6\n%d %d\n255\n", c.pw(), c.ph());

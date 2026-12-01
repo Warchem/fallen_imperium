@@ -55,7 +55,7 @@ struct Slices {
 };
 
 const Slices& slices(const Game& g) {
-    static Slices s;
+    static thread_local Slices s;
     uint64_t key = (uint64_t(g.seed) << 20) ^ (uint64_t(g.systems.size()) << 4) ^ uint64_t(g.numPlayers);
     for (const Player& pl : g.players) key = key * 131 + uint64_t(pl.homeSystem + 1);
     // (systems that changed places - Riftwalker Meian - or tiles added in play: worked out again)
@@ -163,10 +163,10 @@ float aiGroundOpening(const Game& g) {
 }
 
 const Ground& aiGround(const Game& g, int p) {
-    static Ground cache[8];
-    static size_t key[8] = {};
-    static const Game* who[8] = {};
-    static Ground none;
+    static thread_local Ground cache[8];
+    static thread_local size_t key[8] = {};
+    static thread_local const Game* who[8] = {};
+    static thread_local Ground none;
     if (p < 0 || p >= 8 || p >= g.numPlayers) return none;
     const size_t k = g.log.size() * 31 + size_t(g.phase) * 7 + size_t(g.round) * 1009 + size_t(g.activePlayer + 1);
     if (who[p] == &g && key[p] == k) return cache[p];

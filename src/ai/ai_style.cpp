@@ -1173,11 +1173,11 @@ void applyPersona(Style& s, const Game& g, int p) {
 
 const Style& aiStyle(const Game& g, int p) {
     // cached per player until the game moves on
-    static Style cache[8];
-    static size_t key[8] = {};
-    static const Game* who[8] = {};
-    static int round[8] = {};
-    static Style none;
+    static thread_local Style cache[8];
+    static thread_local size_t key[8] = {};
+    static thread_local const Game* who[8] = {};
+    static thread_local int round[8] = {};
+    static thread_local Style none;
     if (p < 0 || p >= 8 || p >= g.numPlayers) return none;
     const size_t k = g.log.size() * 31 + size_t(g.phase) * 7 + size_t(g.activePlayer + 1);
     if (who[p] != &g || key[p] != k || round[p] != g.round) {

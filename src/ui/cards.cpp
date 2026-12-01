@@ -5,11 +5,13 @@
 #include <cmath>
 #include <functional>
 #include <map>
+#include <mutex>
 #include <string>
 #include <vector>
 
 #include "engine/data.h"
 #include "gfx/font.h"
+#include "gfx/image_cache.h"
 #include "core/log.h"
 #include "gfx/image.h"
 #include "gfx/picture.h"
@@ -24,25 +26,18 @@ namespace {
 // ------------------------------------------------------------------ baking
 // A design is drawn twice, on black and on white; the difference gives each
 // pixel's coverage, so the result can be laid over anything (and faded).
-std::map<std::string, Image>& cache() {
-    static std::map<std::string, Image> m;
-    return m;
-}
-size_t& cacheBytes() {
-    static size_t n = 0;
-    return n;
+// (0.91.x, Step 2: 48 MB filled up in a game and everything was made again - a PC keeps 256 MB, the least recently drawn going
+// first; the Miyoo's 640 x 480 picture keeps its 12)
+imgcache::Cache& cache(bool small) {
+    static imgcache::Cache big(256u * 1024 * 1024), little(12u * 1024 * 1024);
+    return small ? little : big;
 }
 
 // (0.27.0) made at the target canvas's scale: sharp on a big screen
 const Image* bake(const Canvas& target, const std::string& key0, int w, int h, const std::function<void(Canvas&)>& draw) {
-    auto& m = cache();
+    imgcache::Cache& m = cache(target.unscaled());
     const std::string key = target.unscaled() ? key0 : key0 + "@" + std::to_string(int(target.scale() * 1000.f));
-    auto it = m.find(key);
-    if (it != m.end()) return &it->second;
-    if (cacheBytes() > (target.unscaled() ? 12u : 48u) * 1024 * 1024) {  // a guard: screens use a handful of sizes
-        m.clear();
-        cacheBytes() = 0;
-    }
+    if (const Image* hit = m.find(key)) return hit;
     w = std::max(1, w);
     h = std::max(1, h);
     TextHalo noHalo(0);  // (0.89.95: drawn once and kept - never with the halo of the screen that asked first)
@@ -64,8 +59,7 @@ const Image* bake(const Canvas& target, const std::string& key0, int w, int h, c
         uint32_t r = std::min<uint32_t>((b >> 16) & 255, a), g = std::min<uint32_t>((b >> 8) & 255, a), bl = std::min<uint32_t>(b & 255, a);
         img.px[i] = (uint32_t(a) << 24) | (r << 16) | (g << 8) | bl;
     }
-    cacheBytes() += img.px.size() * 4;
-    return &(m[key] = std::move(img));
+    return m.put(key, std::move(img));
 }
 
 // ------------------------------------------------------------------ drawing helpers
@@ -826,14 +820,21 @@ void exploreBack(Canvas& c, int deck, Rect r, int alpha) {
     }
 }
 
+namespace {
+const Image& actionBackPicture() {  // (0.91.x: read once - ahead, on the preload thread)
+    static Image src;
+    static std::once_flag once;
+    std::call_once(once, [] {
+        if (!loadPicture("action_back", src)) LOG("cards: no action card back picture (art/action_back-*.png)");
+    });
+    return src;
+}
+}  // namespace
+void preloadPictures() { (void)actionBackPicture(); }
+
 void actionBack(Canvas& c, Rect r, int alpha) {
     if (r.w < 8 || r.h < 8) return;
-    static Image src;
-    static bool tried = false;
-    if (!tried) {
-        tried = true;
-        if (!loadPicture("action_back", src)) LOG("cards: no action card back picture (art/action_back-*.png)");
-    }
+    const Image& src = actionBackPicture();
     if (src.empty()) {  // drawn instead: a red card with the action card emblem
         const uint32_t col = rgb(235, 90, 40);
         const std::string key = "actionback_" + std::to_string(r.w) + "x" + std::to_string(r.h);

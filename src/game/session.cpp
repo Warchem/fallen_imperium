@@ -1,9 +1,16 @@
 #include "game/session.h"
 
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <functional>
+#include <mutex>
 #include <sstream>
+#include <thread>
 
 #include "ai/ai.h"
 #include "audio/audio.h"
@@ -12,13 +19,104 @@
 
 using ti::EventKind;
 
+// (0.91.x, the plan after 0.90.0, Step 2) The computer players think on a core of their own: one job at a time - a bot's answer
+// to the question waiting - while the screen goes on drawing. The game itself isn't changed while a job runs (step() waits for
+// it before answering; anything else that changes the game - an answer of yours, undo, a load, a new game - stops it first),
+// so the job reads the game as it stands. The rules and the bots keep their caches per thread (thread_local).
+class BotThread {
+public:
+    BotThread() : t_([this] { loop(); }) {}
+    ~BotThread() {
+        {
+            std::lock_guard<std::mutex> l(m_);
+            quit_ = true;
+            cancel_ = true;
+        }
+        cv_.notify_all();
+        t_.join();
+    }
+    bool busy() const {
+        std::lock_guard<std::mutex> l(m_);
+        return has_ && !done_;
+    }
+    bool idle() const {
+        std::lock_guard<std::mutex> l(m_);
+        return !has_;
+    }
+    void start(std::function<ti::Answer()> fn) {
+        {
+            std::lock_guard<std::mutex> l(m_);
+            job_ = std::move(fn);
+            has_ = true;
+            done_ = false;
+            cancel_ = false;
+        }
+        cv_.notify_all();
+    }
+    // the answer, once it is there (waits up to ms; -1 = until it is) - the job is then over
+    bool take(int ms, ti::Answer& out) {
+        std::unique_lock<std::mutex> l(m_);
+        if (!has_) return false;
+        auto ready = [this] { return done_; };
+        if (ms < 0) cv_.wait(l, ready);
+        else if (!cv_.wait_for(l, std::chrono::milliseconds(ms), ready)) return false;
+        out = result_;
+        has_ = done_ = false;
+        return true;
+    }
+    // calls the job off (a look-ahead stops at its next check) and waits until the thread is free
+    void stop() {
+        std::unique_lock<std::mutex> l(m_);
+        if (!has_) return;
+        cancel_ = true;
+        cv_.wait(l, [this] { return done_; });
+        has_ = done_ = false;
+    }
+    const std::atomic<bool>& cancelled() const { return cancel_; }
+
+private:
+    void loop() {
+        std::unique_lock<std::mutex> l(m_);
+        while (true) {
+            cv_.wait(l, [this] { return quit_ || (has_ && !done_ && job_); });
+            if (quit_) return;
+            std::function<ti::Answer()> fn = std::move(job_);
+            job_ = nullptr;
+            l.unlock();
+            ti::Answer a = fn();
+            l.lock();
+            result_ = std::move(a);
+            done_ = true;
+            cv_.notify_all();
+        }
+    }
+    mutable std::mutex m_;
+    std::condition_variable cv_;
+    std::function<ti::Answer()> job_;
+    ti::Answer result_;
+    bool has_ = false, done_ = false, quit_ = false;
+    std::atomic<bool> cancel_{false};
+    std::thread t_;  // (last: started once everything above is ready)
+};
+
+GameSession::GameSession() : bot_(new BotThread()) {}
+GameSession::~GameSession() { bot_.reset(); }  // (the thread is stopped while the engine is still there)
+
+bool GameSession::botBusy() const { return bot_ && !bot_->idle(); }
+
+void GameSession::stopBot() {
+    if (bot_) bot_->stop();
+    botFor_ = -1;
+    thinkingSeat_ = -1;
+}
+
 std::string& GameSession::savePath() {
     static std::string path = "savegame.ti4";
     return path;
 }
 
 bool GameSession::startNew(const ti::Setup& s) {
-    think_.reset();
+    stopBot();
     feed_.clear();
     queue_.clear();
     viewer_ = -1;
@@ -79,7 +177,7 @@ void GameSession::rebuildFeed() {
 }
 
 bool GameSession::loadSaved(std::string* err) {
-    think_.reset();
+    stopBot();
     std::ifstream in(path());
     if (!in) {
         if (err) *err = "no saved game";
@@ -140,7 +238,7 @@ int GameSession::undoDepth() const {
 bool GameSession::canUndo() const { return undoDepth() > 0; }
 
 bool GameSession::undo() {
-    think_.reset();
+    stopBot();
     const int n = undoDepth();
     if (n <= 0) return false;
     bool ok = engine_.undoSteps(n);
@@ -321,6 +419,7 @@ uint32_t GameSession::durationOf(const ti::Event& e) const {
 std::vector<ti::Event> GameSession::step(uint32_t now, bool hurry) {
     std::vector<ti::Event> started;
     hurry_ = hurry;
+    const uint32_t stepStart = monotonicMs();  // (0.91.x: how long this frame has waited for the bots)
     for (int guard = 0; guard < 400; ++guard) {
         if (holding_) break;                        // a card waits for the player to press A
         if (int32_t(now - showUntil_) < 0) break;  // still showing the previous event
@@ -419,19 +518,32 @@ std::vector<ti::Event> GameSession::step(uint32_t now, bool hurry) {
         const ti::Decision& d = engine_.decision();
         logx::crumb("round %d, answer %d, bot %d (tag %d): %.120s", engine_.game().round, engine_.answerCount(), d.player,
                     int(d.tag), d.prompt.c_str());
-        // (0.74.0) an A.I. seat plays its options out a little each frame, so the screen keeps moving meanwhile
-        if (think_ && think_->stale(engine_)) think_.reset();
-        if (!think_) {
-            std::unique_ptr<ti::AiThinkJob> job(new ti::AiThinkJob());
-            if (job->begin(engine_, aiRng_)) think_ = std::move(job);
+        // (0.91.x) worked out on the bot thread while the screen goes on; (0.74.0) an A.I. seat plays its options out there
+        // (the look-ahead) - all at once now, on its own core
+        if (botFor_ != engine_.answerCount()) {
+            if (bot_ && !bot_->idle()) bot_->stop();  // (an old job: the game moved on)
+            (void)engine_.game().mecatol();  // (filled in here first: the screen and the bot both ask it)
+            botFor_ = engine_.answerCount();
+            thinkingSeat_ = -1;
+            BotThread* bt = bot_.get();
+            bot_->start([this, bt] {
+                std::unique_ptr<ti::AiThinkJob> job(new ti::AiThinkJob());
+                if (job->begin(engine_, aiRng_)) {
+                    thinkingSeat_ = engine_.decision().player;
+                    if (!job->run(&bt->cancelled())) return ti::Answer();  // (called off: thrown away)
+                    thinkingSeat_ = -1;
+                    return job->answer();
+                }
+                return ti::aiAnswer(engine_.game(), engine_.decision(), aiRng_);
+            });
         }
         ti::Answer a;
-        if (think_) {
-            if (!think_->step(speed_ == 3 ? 40 : 14)) break;  // more next frame
-            a = think_->answer();
-            think_.reset();
-        } else {
-            a = ti::aiAnswer(engine_.game(), d, aiRng_);
+        {
+            int wait = botWaitMs_;
+            if (wait >= 0) wait = std::max(0, wait - int(monotonicMs() - stepStart));  // (this frame's share for the bots)
+            if (!bot_->take(wait, a)) break;  // more next frame
+            botFor_ = -1;
+            thinkingSeat_ = -1;
         }
         std::string err;
         if (!engine_.answer(a, &err)) {
@@ -462,6 +574,7 @@ std::vector<ti::Event> GameSession::step(uint32_t now, bool hurry) {
 
 bool GameSession::submit(const ti::Answer& a, std::string* err, uint32_t now) {
     (void)now;
+    stopBot();  // (0.91.x: nothing thinks about a game that is about to change)
     if (!engine_.answer(a, err)) return false;
     absorbEvents();
     ++unsavedAnswers_;

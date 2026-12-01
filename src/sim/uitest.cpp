@@ -8,6 +8,7 @@
 //     and saves frames of the announcements, flashes and combat panel
 //     (watch_*.ppm).
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -30,6 +31,7 @@
 #include "game/habits.h"
 #include "game/session.h"
 #include "gfx/canvas.h"
+#include "gfx/image_cache.h"
 #include "platform/platform.h"
 #include "ui/play_area.h"
 #include "ui/transition.h"
@@ -89,6 +91,7 @@ int testW() {
 
 // as the app draws a screen: the whole width, or laid out for 640 and centred
 void drawTop(Scene& sc, App& app, Canvas& c, uint32_t t) {
+    imgcache::nextFrame();  // (0.91.x: as the app does each frame)
     if (sc.wide() || c.width() <= theme::kScreenW) {
         app.testFrame();  // (0.91.0: TI4_UISIZE - the game screen draws on the interface size's canvas)
         sc.draw(app, c, t);
@@ -101,6 +104,7 @@ void drawTop(Scene& sc, App& app, Canvas& c, uint32_t t) {
 }
 
 void savePpm(const Canvas& c, const std::string& path) {
+    imgcache::nextFrame();  // (0.91.x: a picture saved - what was drawn for it may go from the caches now)
     FILE* f = std::fopen(path.c_str(), "wb");
     if (!f) return;
     std::fprintf(f, "P6\n%d %d\n255\n", c.pw(), c.ph());
@@ -618,6 +622,105 @@ static int choiceScreens(const std::string& outDir) {
     }
     std::remove(GameSession::savePath().c_str());
     return int(done.size());
+}
+
+// (0.91.x, Step 2) what a card shown large costs a frame: the reveal (back in, flare, turn) and the face, at the screen's scale.
+// TI4_UITEST_ONLY=revealbench
+static int revealBench(const std::string& outDir) {
+    (void)outDir;
+    Canvas c(testW(), 480, testScale());
+    tfcards::Kind k;
+    tfcards::Face f;
+    if (!tfcards::baseFace(tfcards::Deck::Explore, 3, k, f)) return 0;
+    const int w = 285, h = tfcards::faceHeight(k, f, w);
+    const Rect r{280, 40, w, h};
+    double phase[4] = {0, 0, 0, 0};
+    int count[4] = {0, 0, 0, 0}, worst = 0;
+    double worstMs = 0;
+    for (int run = 0; run < 2; ++run)
+        for (int age = 0; age <= 1400; age += 16) {
+            c.clear(rgb(10, 12, 20));
+            const auto a = std::chrono::steady_clock::now();
+            tfcards::reveal(c, k, f, r, age, uint32_t(5000 + age));
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - a).count();
+            const int ph = age < 260 ? 0 : age < 680 ? 1 : age < 1040 ? 2 : 3;
+            if (run == 1) {
+                phase[ph] += ms;
+                ++count[ph];
+                if (ms > worstMs) worstMs = ms, worst = age;
+            } else if (age == 0 || ms > 20) std::printf("revealbench first run: age %d %.2f ms\n", age, ms);
+        }
+    const char* names[4] = {"back in", "flare", "turn", "face"};
+    for (int i = 0; i < 4; ++i) std::printf("revealbench %-8s %.2f ms a frame (%d frames)\n", names[i], count[i] ? phase[i] / count[i] : 0.0, count[i]);
+    std::printf("revealbench worst %.2f ms at %d ms\n", worstMs, worst);
+    return 1;
+}
+
+// (0.91.x, the plan after 0.90.0, Step 2) How long each frame of a watched game takes - update and draw, by the wall clock - with
+// the bots thinking on their own core (TI4_BOTWAIT, default 6 here) at Normal speed: the median, the slow tail and the slowest
+// frames with what was on the screen. TI4_UITEST_ONLY=frametimes (TI4_FT_ROUNDS=3, TI4_FT_PLAYERS=6, TI4_FT_SEED=23,
+// TI4_FT_LEVEL=4: A.I. seats)
+static int frameTimes(const std::string& outDir) {
+    // (the game screen gives the bots 6 ms a frame - Normal speed; headless runs wait for every answer unless told)
+    if (!std::getenv("TI4_BOTWAIT")) setenv("TI4_BOTWAIT", "6", 1);
+    std::unique_ptr<Platform> plat = makeHeadlessPlatform("", outDir);
+    Settings settings;
+    settings.setInt("ai_speed", 1);
+    App app(*plat, settings);
+    GameSession::savePath() = outDir + "/ft_save.ti4";
+    std::unique_ptr<GameSession> session(new GameSession());
+    ti::Setup s;
+    s.players = std::getenv("TI4_FT_PLAYERS") ? std::atoi(std::getenv("TI4_FT_PLAYERS")) : 6;
+    s.human = -1;
+    s.seed = std::getenv("TI4_FT_SEED") ? uint32_t(std::atoi(std::getenv("TI4_FT_SEED"))) : 23u;
+    if (const char* lv = std::getenv("TI4_FT_LEVEL")) s.aiLevel = std::atoi(lv);  // (4 = the A.I. difficulty: the look-ahead)
+    if (!session->startNew(s)) return 0;
+    GameSession* sp = session.get();
+    std::unique_ptr<Scene> scene = makeGameScene(std::move(session));
+    Input in;
+    Canvas c(testW(), 480, testScale());
+    const int rounds = std::getenv("TI4_FT_ROUNDS") ? std::atoi(std::getenv("TI4_FT_ROUNDS")) : 3;
+    struct F {
+        double ms;
+        int frame;
+        std::string what;
+    };
+    std::vector<F> fs;
+    uint32_t t = 1000;
+    uint32_t heldAt = 0;
+    for (int frame = 0; frame < 200000 && !sp->over() && sp->game().round <= rounds; ++frame) {
+        t += 16;
+        const auto a = std::chrono::steady_clock::now();
+        in.beginFrame();
+        in.update(t);
+        if (sp->holding()) {  // (a card or a combat's end waits for A: a moment to look, then on)
+            if (!heldAt) heldAt = t;
+            if (t - heldAt > 900) {
+                sp->release();
+                heldAt = 0;
+            }
+        }
+        scene->update(app, in, t);
+        drawTop(*scene, app, c, t);
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - a).count();
+        std::string what = "r" + std::to_string(sp->game().round) + " " + (sp->feed().empty() ? std::string() : sp->feed().back().text);
+        if (sp->holding()) what += " [held " + std::to_string(int(sp->heldKind())) + "]";
+        if (sp->thinking() >= 0) what += " [A.I. thinking]";
+        fs.push_back({ms, frame, what.substr(0, 110)});
+    }
+    if (fs.empty()) return 0;
+    std::vector<double> v;
+    for (const F& f : fs) v.push_back(f.ms);
+    std::sort(v.begin(), v.end());
+    auto pct = [&](double q) { return v[std::min(v.size() - 1, size_t(q * double(v.size())))]; };
+    int over16 = 0, over33 = 0;
+    for (double x : v) over16 += x > 16.7 ? 1 : 0, over33 += x > 33.3 ? 1 : 0;
+    std::printf("frametimes: %d frames, median %.2f ms, p95 %.2f, p99 %.2f, max %.2f; over 16.7 ms: %d, over 33.3 ms: %d\n", int(v.size()),
+                pct(0.5), pct(0.95), pct(0.99), v.back(), over16, over33);
+    std::sort(fs.begin(), fs.end(), [](const F& x, const F& y) { return x.ms > y.ms; });
+    for (size_t i = 0; i < fs.size() && i < 20; ++i) std::printf("  slow %7.2f ms frame %6d: %s\n", fs[i].ms, fs[i].frame, fs[i].what.c_str());
+    std::remove(GameSession::savePath().c_str());
+    return int(v.size());
 }
 
 // Watch the computer players on the real game screen and save frames of the
@@ -58474,6 +58577,8 @@ int runUiTest(const std::string& outDir) {
         if (std::string(only) == "watch") return watchScreens(outDir) >= 14 ? 0 : 1;
         if (std::string(only) == "think") return thinkScreens(outDir) > 0 ? 0 : 1;  // 0.74.0
         if (std::string(only) == "choice") return choiceScreens(outDir) >= 11 ? 0 : 1;  // 0.91.0 (every screen came up)
+        if (std::string(only) == "frametimes") return frameTimes(outDir) > 0 ? 0 : 1;  // 0.91.x (Step 2: frame times)
+        if (std::string(only) == "revealbench") return revealBench(outDir) > 0 ? 0 : 1;  // 0.91.x (Step 2)
         if (std::string(only) == "editors") return decisionScreens(outDir) > 0 ? 0 : 1;  // 0.58.4
         if (std::string(only) == "art") {
             artScreens(outDir);

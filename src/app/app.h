@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <deque>
 #include <memory>
+#include <thread>
 #include <string>
 #include <vector>
 
@@ -12,7 +13,7 @@
 #include "gfx/canvas.h"
 #include "platform/platform.h"
 
-#define TI4_VERSION "0.91.0"
+#define TI4_VERSION "0.91.1"
 #if defined(_WIN32) || defined(TI4_SDL2)
 #define TI4_STAGE "Stage 12: PC edition \xC2\xB7 Pre-Beta"
 #else
@@ -59,6 +60,7 @@ struct KeyLogEntry {
 class App {
 public:
     App(Platform& p, Settings& s);
+    ~App();
     int run();
 
     void push(std::unique_ptr<Scene> s);
@@ -131,6 +133,7 @@ private:
     bool quit_ = false, dirty_ = true, flip_ = false, switch_ = false;
     float fps_ = 0, drawMs_ = 0, presentMs_ = 0;
     volatile std::sig_atomic_t* stopFlag_ = nullptr;
+    std::thread preload_;  // (0.91.x, Step 2) reads the big pictures ahead (portraits, the comms backgrounds, card backs)
 };
 
 // Screens

@@ -1205,7 +1205,7 @@ bool brInPool(int faction, int brLevel, uint32_t brMask) {
 
 bool factionImplemented(int faction) {
     if (faction < 0 || faction >= kFactionCount) return false;
-    static std::vector<int8_t> done;  // looked up once (this is called very often)
+    static thread_local std::vector<int8_t> done;  // looked up once (this is called very often)
     if (done.empty()) {
         done.assign(size_t(kFactionCount), 0);
         for (int f = 0; f < kFactionCount; ++f)

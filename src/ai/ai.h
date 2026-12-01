@@ -2,6 +2,7 @@
 // The AI always answers legally (every answer is checked by the rules); its
 // strategy is a set of hand-written priorities, not a search.
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <memory>
 
@@ -17,6 +18,9 @@ Answer aiAnswer(const Game& g, const Decision& d, Rng& rng);
 // (0.74.0) The engine of the game being played, so the A.I. difficulty can play its options out on copies of it
 // (src/ai/ai_think.cpp). Set before asking the AI; null = no look-ahead (every other level ignores it).
 void aiSetEngine(const Engine* e);
+// (0.91.x) how many threads play the A.I.'s look-ahead copies besides the one that asks (the cores left after the screen and
+// the sound; 0 = one after the other). Test only: TI4_THINKTHREADS.
+int aiThinkThreads();
 constexpr int kEvalFeatures = 13;
 int aiEvalFeatures(const Game& g, int p, float* f);  // (0.86.0) the position as numbers (self-play training of the A.I. level)
 
@@ -29,6 +33,9 @@ public:
     ~AiThinkJob();
     bool begin(const Engine& e, Rng& rng);
     bool step(uint32_t budgetMs);  // true = done: answer() holds the choice
+    // (0.91.x, Step 2) the whole look-ahead at once, each sample's copies played out side by side on the spare cores (the
+    // same samples, seeds and answer as step(); cancel: stops between bot answers - false, no answer)
+    bool run(const std::atomic<bool>* cancel = nullptr);
     bool done() const;
     bool stale(const Engine& e) const;  // the game moved on since begin() (an undo, a new game): drop the job
     const Answer& answer() const;

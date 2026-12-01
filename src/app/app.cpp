@@ -5,6 +5,10 @@
 
 #include "audio/audio.h"
 #include "core/log.h"
+#include "gfx/image_cache.h"
+#include "ui/cards.h"
+#include "ui/codec.h"
+#include "ui/portraits.h"
 #include "ui/hits.h"
 #include "ui/pcolors.h"
 #include "ui/theme.h"
@@ -16,6 +20,16 @@ App::App(Platform& p, Settings& s)
     Canvas::screenScale() = canvas_.scale();
     theme::screenWRef() = canvas_.width();
     ++Canvas::scaleGeneration();
+    // (0.91.x, Step 2) the pictures a game shows later are read on another core now: no pause the first time a faction speaks
+    preload_ = std::thread([] {
+        portraits::preload();
+        codec::preload();
+        cards::preloadPictures();
+    });
+}
+
+App::~App() {
+    if (preload_.joinable()) preload_.join();  // (before anything it fills goes away)
 }
 
 // The sharp PC picture (0.27.0): the window's size or the Screen option changed - draw at the new size.
@@ -312,6 +326,7 @@ int App::run() {
             uint32_t t0 = monotonicMs();
             pcolours::setNow(frameStart);  // (0.62.0: the clock the new colours' finishes run on)
             hits::clear();  // the screen says again where its rows and buttons are
+            imgcache::nextFrame();  // (0.91.x: the card pictures drawn from here on are this frame's)
             showSized_ = false;
             if (top->wide() || canvas_.width() <= theme::kScreenW) {
                 top->draw(*this, canvas_, frameStart);
