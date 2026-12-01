@@ -39,6 +39,9 @@ constexpr GLenum kInfoLogLength = 0x8B84, kUnpackAlignment = 0x0CF5, kUnpackRowL
 constexpr GLenum kNoError = 0, kBlend = 0x0BE2, kOne = 1, kOneMinusSrcAlpha = 0x0303, kArrayBuffer = 0x8892;
 constexpr GLenum kElementArrayBuffer = 0x8893, kStreamDraw = 0x88E0, kStaticDraw = 0x88E4, kMaxTextureSize = 0x0D33;
 constexpr GLenum kScissorTest = 0x0C11;
+// (0.91.5) layers
+constexpr GLenum kFramebuffer = 0x8D40, kColorAttachment0 = 0x8CE0, kFramebufferComplete = 0x8CD5, kDrawFramebufferBinding = 0x8CA6;
+constexpr GLenum kColorBufferBit = 0x4000, kNearest = 0x2600, kTriangleFan = 0x0006;
 
 struct Gl {
     GLenum(GLD_API* GetError)();
@@ -83,6 +86,18 @@ struct Gl {
     void(GLD_API* BufferData)(GLenum, GLsizeiptr, const void*, GLenum);
     void(GLD_API* VertexAttribPointer)(GLuint, GLint, GLenum, GLboolean, GLsizei, const void*);
     void(GLD_API* EnableVertexAttribArray)(GLuint);
+    // (0.91.5) layers: pictures of their own on the card, and the effects' passes
+    void(GLD_API* GenFramebuffers)(GLsizei, GLuint*);
+    void(GLD_API* DeleteFramebuffers)(GLsizei, const GLuint*);
+    void(GLD_API* BindFramebuffer)(GLenum, GLuint);
+    void(GLD_API* FramebufferTexture2D)(GLenum, GLenum, GLenum, GLuint, GLint);
+    GLenum(GLD_API* CheckFramebufferStatus)(GLenum);
+    void(GLD_API* CopyTexSubImage2D)(GLenum, GLint, GLint, GLint, GLint, GLint, GLsizei, GLsizei);
+    void(GLD_API* ClearColor)(GLfloat, GLfloat, GLfloat, GLfloat);
+    void(GLD_API* Clear)(GLbitfield);
+    void(GLD_API* DrawArrays)(GLenum, GLint, GLsizei);
+    void(GLD_API* Uniform2i)(GLint, GLint, GLint);
+    void(GLD_API* Uniform4i)(GLint, GLint, GLint, GLint, GLint);
 };
 
 // A vertex: where (the list's pixels) and, the same on all four corners, what the piece is.
@@ -98,7 +113,7 @@ constexpr int kAttrs = 8;
 // mode numbers (the fragment shader's)
 enum Mode : int {
     kSolid = 0, kGradient = 1, kCircle = 2, kRing = 3, kLine = 4, kRound = 5, kRoundFrame = 6,
-    kBlit = 7, kTint = 8, kShade = 9, kArt = 11, kMasked = 12, kIsland = 13,
+    kBlit = 7, kTint = 8, kShade = 9, kArt = 11, kMasked = 12, kIsland = 13, kScaled = 14, kStretch = 15,
 };
 
 const char* kVertex = R"(#version 330 core
@@ -113,6 +128,7 @@ layout(location = 7) in float aMode;
 uniform vec2 uView;
 uniform vec2 uOrigin;
 uniform vec2 uScale;
+uniform int uFlip;  // (0.91.5) 1: a layer's own picture - its rows from the top up (row r = the layer's r-th)
 flat out vec4 p0;
 flat out vec4 p1;
 flat out vec4 p2;
@@ -122,7 +138,7 @@ flat out vec4 col2;
 flat out int mode;
 void main() {
     vec2 w = uOrigin + aPos * uScale;
-    gl_Position = vec4(w.x / uView.x * 2.0 - 1.0, 1.0 - w.y / uView.y * 2.0, 0.0, 1.0);
+    gl_Position = vec4(w.x / uView.x * 2.0 - 1.0, uFlip != 0 ? w.y / uView.y * 2.0 - 1.0 : 1.0 - w.y / uView.y * 2.0, 0.0, 1.0);
     p0 = aP0;
     p1 = aP1;
     p2 = aP2;
@@ -141,6 +157,7 @@ uniform vec2 uView;
 uniform vec2 uOrigin;
 uniform vec2 uScale;
 uniform int uExact;
+uniform int uFlip;
 flat in vec4 p0;
 flat in vec4 p1;
 flat in vec4 p2;
@@ -160,7 +177,7 @@ vec4 nearest(sampler2D t, vec2 uv, vec4 s) {
     return texelFetch(t, ivec2(s.xy) + clamp(ivec2(floor(uv)), ivec2(0), ivec2(s.zw) - 1), 0);
 }
 void main() {
-    vec2 p = (vec2(gl_FragCoord.x, uView.y - gl_FragCoord.y) - uOrigin) / uScale;
+    vec2 p = (vec2(gl_FragCoord.x, uFlip != 0 ? gl_FragCoord.y : uView.y - gl_FragCoord.y) - uOrigin) / uScale;
     if (p.x < clipR.x || p.y < clipR.y || p.x >= clipR.z || p.y >= clipR.w) discard;
     float a = col.a;
     vec3 c = col.rgb;
@@ -242,10 +259,160 @@ void main() {
         vec4 t = nearest(tex0, p - p0.xy, p1);
         o = vec4(t.rgb, 1.0 - t.a) * a;
         return;
+    } else if (mode == 14) {  // (0.91.5) a card's art: rows p2.x..p2.y enlarged to p0.zw, each art pixel flat, its edges blended
+        vec2 kk = vec2(p0.z / p1.z, p0.w / max(1.0, p2.y - p2.x));
+        vec2 u = (p - p0.xy) / kk - 0.5;
+        vec2 fl = floor(u);
+        vec2 f = clamp((u - fl - 0.5) * kk + 0.5, 0.0, 1.0);
+        vec2 w = floor(f * 256.0 + 0.5) / 256.0;
+        ivec2 n = ivec2(int(p1.z), int(p2.y - p2.x));
+        ivec2 i0 = clamp(ivec2(fl), ivec2(0), n - 1), i1 = clamp(ivec2(fl) + 1, ivec2(0), n - 1);
+        ivec2 b = ivec2(p1.xy) + ivec2(0, int(p2.x));
+        vec3 c00 = texelFetch(tex0, b + i0, 0).rgb, c01 = texelFetch(tex0, b + ivec2(i1.x, i0.y), 0).rgb;
+        vec3 c10 = texelFetch(tex0, b + ivec2(i0.x, i1.y), 0).rgb, c11 = texelFetch(tex0, b + i1, 0).rgb;
+        vec3 r = mix(mix(c00, c01, w.x), mix(c10, c11, w.x), w.y);
+        if (p2.z > 0.5) {  // dimmed (exhausted): towards its grey, darker
+            ivec3 v = ivec3(r * 255.0 + 0.5);
+            int l = (v.r * 77 + v.g * 150 + v.b * 29) >> 8;
+            r = vec3((v.r + l) * 2 / 7, (v.g + l) * 2 / 7, (v.b + l) * 2 / 7 + 6) / 255.0;
+        }
+        if (p2.w < 255.5) r = vec3((ivec3(r * 255.0 + 0.5) * int(p2.w)) >> 8) / 255.0;  // (the reveal's turn: darker as it turns away)
+        o = vec4(r, 1.0) * a;
+        return;
+    } else if (mode == 15) {  // (0.91.5) a picture stretched to p0.zw (the nearest pixel), its colours x p2.x / 256
+        ivec2 d = ivec2(floor(p - p0.xy));
+        ivec2 sz = ivec2(p1.zw), dw = max(ivec2(1), ivec2(p0.zw));
+        int sh = int(p2.x);
+        if (p2.y > 0.5) {  // (the Twilight's Fall cards' turn: p2.z / p2.w as wide / tall, blended across)
+            float fx = max(0.0, (float(d.x) + 0.5) / p2.z - 0.5);
+            int x0 = min(sz.x - 1, int(fx)), x1 = min(sz.x - 1, int(fx) + 1);
+            int t = int((fx - float(int(fx))) * 256.0);
+            int sy = min(sz.y - 1, int((float(d.y) + 0.5) / p2.w));
+            ivec4 P = ivec4(texelFetch(tex0, ivec2(p1.xy) + ivec2(x0, sy), 0) * 255.0 + 0.5);
+            ivec4 Q = ivec4(texelFetch(tex0, ivec2(p1.xy) + ivec2(x1, sy), 0) * 255.0 + 0.5);
+            if (P.a == 0 && Q.a == 0) discard;
+            ivec4 v = (P * (256 - t) + Q * t) >> 8;
+            if (sh < 256) v.rgb = (v.rgb * sh) >> 8;
+            o = vec4(v) / 255.0 * a;
+            return;
+        }
+        vec4 t = texelFetch(tex0, ivec2(p1.xy) + min(sz - 1, d * sz / dw), 0);
+        ivec3 v = (ivec3(t.rgb * 255.0 + 0.5) * sh) >> 8;
+        o = vec4(vec3(v) / 255.0, t.a) * a;
+        return;
     }
     float k = cov * a;
     if (k <= 0.0) discard;
     o = vec4(c * k, k);
+}
+)";
+
+// (0.91.5) The layers' effects (gfx/drawlist.h LayerFx), each worked out as the processor does it (retro.cpp chunkyPx,
+// voidfall.cpp gradePx, battle_fx.cpp's rows): a quad over the effect's rectangle (the list's pixels).
+const char* kFxVertex = R"(#version 330 core
+layout(location = 0) in vec2 aPos;
+uniform vec2 uView;
+uniform vec2 uOrigin;
+uniform vec2 uScale;
+uniform int uFlip;
+void main() {
+    vec2 w = uOrigin + aPos * uScale;
+    gl_Position = vec4(w.x / uView.x * 2.0 - 1.0, uFlip != 0 ? w.y / uView.y * 2.0 - 1.0 : 1.0 - w.y / uView.y * 2.0, 0.0, 1.0);
+}
+)";
+
+const char* kFxFragment = R"(#version 330 core
+uniform sampler2D tex0;  // what the effect reads: a layer's picture, or the copy of the region it works on
+uniform sampler2D tex1;  // the blocks' colours (chunky) / the grade's table / the layer's rows
+uniform sampler2D tex2;  // chunky: the palette table (1024 x 32)
+uniform vec2 uView;
+uniform vec2 uOrigin;
+uniform vec2 uScale;
+uniform int uFlip;
+uniform int uFx;     // 1 a layer laid over what is under it, 2 chunky blocks, 3 chunky, 4 grade
+uniform ivec4 uRect;  // the effect's rectangle (the list's pixels, x0 y0 x1 y1)
+uniform ivec2 uSrc;   // the list's pixel at tex0's texel (0, 0) - or (uSrcFlip) at its last row's first texel (a copy of the window)
+uniform int uSrcFlip;
+uniform ivec4 uP;     // 2/3: block size; 4: period, look, grain; 1: rows (0/1), the ripple's x0, x1
+out vec4 o;
+const int kBayer[64] = int[64](0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26, 12, 44, 4, 36, 14, 46, 6, 38, 60, 28, 52, 20, 62,
+                               30, 54, 22, 3, 35, 11, 43, 1, 33, 9, 41, 51, 19, 59, 27, 49, 17, 57, 25, 15, 47, 7, 39, 13, 45, 5, 37, 63, 31,
+                               55, 23, 61, 29, 53, 21);
+uint hash32(uint x) {
+    x ^= x >> 16u;
+    x *= 0x7feb352du;
+    x ^= x >> 15u;
+    x *= 0x846ca68bu;
+    x ^= x >> 16u;
+    return x;
+}
+uvec3 bytes(vec4 t) { return uvec3(t.rgb * 255.0 + 0.5); }
+int rowValue(int row, int band) {
+    vec4 t = texelFetch(tex1, ivec2(row, band), 0);
+    return int(t.r * 255.0 + 0.5) * 256 + int(t.g * 255.0 + 0.5) - 32768;
+}
+int q5(int v) { return v < 0 ? 0 : v > 255 ? 31 : v * 31 / 255; }
+ivec2 srcAt(ivec2 q) { return uSrcFlip != 0 ? ivec2(q.x - uSrc.x, uSrc.y - q.y) : q - uSrc; }
+void main() {
+    if (uFx == 2) {  // one block: its average, dithered, the nearest palette colour (alpha 0: a block of one colour, kept)
+        ivec2 b = ivec2(gl_FragCoord.xy);
+        int f = uP.x;
+        ivec2 s = uRect.xy + b * f;
+        ivec2 e = min(uRect.zw, s + f);
+        vec4 first = texelFetch(tex0, srcAt(s), 0);
+        bool same = true;
+        uvec3 sum = uvec3(0u);
+        for (int y = s.y; y < e.y; ++y)
+            for (int x = s.x; x < e.x; ++x) {
+                vec4 t = texelFetch(tex0, srcAt(ivec2(x, y)), 0);
+                same = same && t == first;
+                sum += bytes(t);
+            }
+        if (same) {
+            o = vec4(0.0);
+            return;
+        }
+        int n = max(1, (e.x - s.x) * (e.y - s.y));
+        ivec3 avg = ivec3(sum) / n;
+        int d = kBayer[((s.y / f) & 7) * 8 + ((s.x / f) & 7)] / 5 - 6;
+        int idx = q5(avg.r + d) << 10 | q5(avg.g + d) << 5 | q5(avg.b + d);
+        o = vec4(texelFetch(tex2, ivec2(idx & 1023, idx >> 10), 0).rgb, 1.0);
+        return;
+    }
+    vec2 p = (vec2(gl_FragCoord.x, uFlip != 0 ? gl_FragCoord.y : uView.y - gl_FragCoord.y) - uOrigin) / uScale;
+    ivec2 q = ivec2(floor(p));
+    if (q.x < uRect.x || q.y < uRect.y || q.x >= uRect.z || q.y >= uRect.w) discard;
+    if (uFx == 3) {  // the block's colour
+        vec4 b = texelFetch(tex1, (q - uRect.xy) / uP.x, 0);
+        if (b.a < 0.5) discard;
+        o = vec4(b.rgb, 1.0);
+        return;
+    }
+    if (uFx == 4) {  // the grade: each channel through the table, then the print lines (or scan lines, or grain)
+        vec4 t = texelFetch(tex0, srcAt(q), 0);
+        uvec3 c = bytes(t);
+        int r = int(texelFetch(tex1, ivec2(int(c.r), 0), 0).r * 255.0 + 0.5);
+        int g = int(texelFetch(tex1, ivec2(int(c.g), 0), 0).g * 255.0 + 0.5);
+        int b = int(texelFetch(tex1, ivec2(int(c.b), 0), 0).b * 255.0 + 0.5);
+        if (uP.y == 1) {
+            uint ys = uint(q.y) * 0x85EBCA77u ^ uint(uP.z) * 0xC2B2AE3Du;
+            int gn = int(hash32(uint(q.x) * 0x9E3779B1u ^ ys) & 15u) - 8;
+            r = clamp(r + gn, 0, 255), g = clamp(g + gn, 0, 255), b = clamp(b + gn, 0, 255);
+        } else if (uP.y == 2 ? q.y % uP.x == 0 : (q.x + q.y) % uP.x == 0) {
+            r = r * 246 >> 8, g = g * 246 >> 8, b = b * 246 >> 8;
+        }
+        o = vec4(vec3(r, g, b) / 255.0, t.a);
+        return;
+    }
+    // 1: a layer over what is under it - cut to the hex, its rows shifted by the ripple (both from its rows' table)
+    int sx = q.x;
+    if (uP.x != 0) {
+        int row = q.y - uRect.y;
+        if (q.x < rowValue(row, 1) || q.x >= rowValue(row, 2)) discard;
+        int sh = rowValue(row, 0);
+        if (sh != 0 && q.x >= uP.y && q.x < uP.z) sx = clamp(q.x - sh, uP.y, uP.z - 1);
+    }
+    o = texelFetch(tex0, ivec2(sx, q.y) - uSrc, 0);
 }
 )";
 
@@ -257,9 +424,21 @@ struct Slot {
     bool own = false;
 };
 
-struct Batch {
+struct Batch {  // (0.91.5: a step - pieces, or a layer's start or end)
     GLuint t0 = 0, t1 = 0;
     int first = 0, count = 0;  // indices
+    int kind = 0;              // 0 pieces, 1 a layer starts, 2 a layer ends
+    int layer = 0;             // 1/2: the layer's mode (1 a picture of its own, 0 in place)
+    int r[4] = {0, 0, 0, 0};   // 1/2: the layer's rectangle (the list's pixels, on the list)
+    int e[4] = {0, 0, 0, 0};   // 2: the effect's rectangle
+    int fx = 0, rows = 0;      // 2: the effect (LayerFx); a rows table (mode 1 layers)
+    int p[4] = {0, 0, 0, 0};   // 2: its numbers (see kFxFragment's uP)
+    GLuint table = 0;          // 2: its table / rows
+};
+// a layer's picture on the card
+struct Target {
+    GLuint fbo = 0, tex = 0;
+    int w = 0, h = 0;
 };
 
 }  // namespace
@@ -268,7 +447,14 @@ struct MapRenderer::Impl {
     Gl gl{};
     bool ready = false;
     GLuint prog = 0, vao = 0, vbo = 0, ibo = 0;
-    GLint uTex0 = -1, uTex1 = -1, uView = -1, uOrigin = -1, uScale = -1, uExact = -1;
+    GLint uTex0 = -1, uTex1 = -1, uView = -1, uOrigin = -1, uScale = -1, uExact = -1, uFlip = -1;
+    // (0.91.5) layers: their pictures (one per depth), the copy of a region an effect reads, the chunky blocks
+    GLuint fxProg = 0, fxVao = 0, fxVbo = 0;
+    GLint fTex0 = -1, fTex1 = -1, fTex2 = -1, fView = -1, fOrigin = -1, fScale = -1, fFlip = -1, fFx = -1, fRect = -1, fSrc = -1, fP = -1,
+          fSrcFlip = -1;
+    std::vector<Target> layers;
+    Target copy, blocks;
+    bool layersOk = true;  // (false: this card can't make them - layers are drawn as plain pieces)
     int maxTex = 2048, atlasSize = 2048;
     GLuint atlas = 0;
     int shelfX = 0, shelfY = 0, shelfH = 0;
@@ -365,6 +551,11 @@ struct MapRenderer::Impl {
                     for (int x = 0; x < t.w; ++x) out[x] = in[x] ? (t.pal[in[x]] & 0xFFFFFFu) | 0xFF000000u : 0u;
                     break;
                 }
+                case dl::Tex::Index8: {  // (0.91.5)
+                    const uint8_t* in = static_cast<const uint8_t*>(t.data) + size_t(y) * size_t(t.stride);
+                    for (int x = 0; x < t.w; ++x) out[x] = (t.pal[in[x]] & 0xFFFFFFu) | 0xFF000000u;
+                    break;
+                }
             }
         }
         return tmp.data();
@@ -449,32 +640,218 @@ struct MapRenderer::Impl {
         iboQuads = n;
     }
 
-    void drawBatches(int dw, int dh) {
+    // where the pieces go: the window (its framebuffer, the list placed at ox, oy x sx, sy) or a layer's picture (the list's
+    // pixels lx0, ly0 at its texel (0, 0), rows from the top up)
+    struct View {
+        GLuint fbo = 0;
+        int w = 0, h = 0;
+        float ox = 0, oy = 0, sx = 1, sy = 1;
+        int flip = 0, lx0 = 0, ly0 = 0;
+    };
+    void bindPieces(const View& v) {
+        if (gl.BindFramebuffer) gl.BindFramebuffer(kFramebuffer, v.fbo);
+        gl.Viewport(0, 0, v.w, v.h);
         gl.UseProgram(prog);
         gl.Uniform1i(uTex0, 0);
         gl.Uniform1i(uTex1, 1);
-        gl.Uniform2f(uView, GLfloat(dw), GLfloat(dh));
-        gl.Uniform2f(uOrigin, ox, oy);
-        gl.Uniform2f(uScale, sx, sy);
-        gl.Uniform1i(uExact, std::fabs(sx - 1.f) < 1e-4f && std::fabs(sy - 1.f) < 1e-4f ? 1 : 0);
+        gl.Uniform2f(uView, GLfloat(v.w), GLfloat(v.h));
+        gl.Uniform2f(uOrigin, v.ox, v.oy);
+        gl.Uniform2f(uScale, v.sx, v.sy);
+        gl.Uniform1i(uExact, std::fabs(v.sx - 1.f) < 1e-4f && std::fabs(v.sy - 1.f) < 1e-4f ? 1 : 0);
+        gl.Uniform1i(uFlip, v.flip);
         gl.Enable(kBlend);
         gl.BlendFunc(kOne, kOneMinusSrcAlpha);
         gl.BindVertexArray(vao);
-        GLuint b0 = ~0u, b1 = ~0u;
-        for (const Batch& b : batches) {
-            if (b.t0 != b0) {
-                gl.ActiveTexture(kTexture0);
-                gl.BindTexture(kTexture2D, b.t0);
-                b0 = b.t0;
+    }
+    // a picture on the card the pieces can be drawn into, at least w x h (made bigger when it must be)
+    bool target(Target& t, int w, int h, bool fbo) {
+        if (t.tex && t.w >= w && t.h >= h) return true;
+        const int nw = std::max(w, t.w), nh = std::max(h, t.h);
+        if (nw > maxTex || nh > maxTex) return false;
+        if (!t.tex) gl.GenTextures(1, &t.tex);
+        gl.BindTexture(kTexture2D, t.tex);
+        gl.TexImage2D(kTexture2D, 0, GLint(kRGBA8), nw, nh, 0, kBGRA, kUInt8888Rev, nullptr);
+        gl.TexParameteri(kTexture2D, kTexMinFilter, GLint(kNearest));
+        gl.TexParameteri(kTexture2D, kTexMagFilter, GLint(kNearest));
+        gl.TexParameteri(kTexture2D, kWrapS, GLint(kClampToEdge));
+        gl.TexParameteri(kTexture2D, kWrapT, GLint(kClampToEdge));
+        t.w = nw;
+        t.h = nh;
+        if (fbo) {
+            if (!t.fbo) gl.GenFramebuffers(1, &t.fbo);
+            gl.BindFramebuffer(kFramebuffer, t.fbo);
+            gl.FramebufferTexture2D(kFramebuffer, kColorAttachment0, kTexture2D, t.tex, 0);
+            if (gl.CheckFramebufferStatus(kFramebuffer) != kFramebufferComplete) {
+                std::fprintf(stderr, "gl_draw: a layer's picture can't be drawn into - layers drawn as plain pieces\n");
+                layersOk = false;
+                return false;
             }
-            if (b.t1 != b1) {
-                gl.ActiveTexture(kTexture0 + 1);
-                gl.BindTexture(kTexture2D, b.t1);
-                gl.ActiveTexture(kTexture0);
-                b1 = b.t1;
-            }
-            gl.DrawElements(kTriangles, b.count, kUnsignedInt, reinterpret_cast<const void*>(uintptr_t(b.first) * 4));
         }
+        return true;
+    }
+    void dropTarget(Target& t) {
+        if (t.fbo && gl.DeleteFramebuffers) gl.DeleteFramebuffers(1, &t.fbo);
+        if (t.tex && gl.DeleteTextures) gl.DeleteTextures(1, &t.tex);
+        t = Target{};
+    }
+    // an effect's quad over x0 y0 x1 y1 (in the view's units) through the effect program, with the view's mapping
+    void fxQuad(const View& v, int fx, float x0, float y0, float x1, float y1) {
+        gl.UseProgram(fxProg);
+        gl.Uniform1i(fTex0, 0);
+        gl.Uniform1i(fTex1, 1);
+        gl.Uniform1i(fTex2, 2);
+        gl.Uniform2f(fView, GLfloat(v.w), GLfloat(v.h));
+        gl.Uniform2f(fOrigin, v.ox, v.oy);
+        gl.Uniform2f(fScale, v.sx, v.sy);
+        gl.Uniform1i(fFlip, v.flip);
+        gl.Uniform1i(fFx, fx);
+        const float q[8] = {x0, y0, x1, y0, x1, y1, x0, y1};
+        gl.BindVertexArray(fxVao);
+        gl.BindBuffer(kArrayBuffer, fxVbo);
+        gl.BufferData(kArrayBuffer, GLsizeiptr(sizeof q), q, kStreamDraw);
+        gl.DrawArrays(kTriangleFan, 0, 4);
+    }
+    void bindTex(int unit, GLuint t) {
+        gl.ActiveTexture(kTexture0 + GLenum(unit));
+        gl.BindTexture(kTexture2D, t);
+        gl.ActiveTexture(kTexture0);
+    }
+
+    int lw = 0, lh = 0;  // (the list's size)
+    void drawBatches(int dw, int dh) {
+        GLint prev = 0;
+        gl.GetIntegerv(kDrawFramebufferBinding, &prev);
+        std::vector<View> views;
+        View root;
+        root.fbo = GLuint(prev);
+        root.w = dw, root.h = dh;
+        root.ox = ox, root.oy = oy, root.sx = sx, root.sy = sy;
+        views.push_back(root);
+        std::vector<int> open;  // each open layer: 1 if it has a picture of its own (a view)
+        bindPieces(root);
+        GLuint b0 = ~0u, b1 = ~0u;
+        auto closeOwn = [&](const Batch* b) {  // a layer's picture laid over its parent, cut and rippled by its rows
+            const View lv = views.back();
+            views.pop_back();
+            const View& pv = views.back();
+            gl.BindFramebuffer(kFramebuffer, pv.fbo);
+            gl.Viewport(0, 0, pv.w, pv.h);
+            bindTex(0, layers[views.size() - 1].tex);
+            const bool rows = b && b->rows && b->table;
+            if (rows) bindTex(1, b->table);
+            gl.Enable(kBlend);
+            gl.BlendFunc(kOne, kOneMinusSrcAlpha);
+            gl.UseProgram(fxProg);
+            gl.Uniform4i(fRect, lv.lx0, lv.ly0, lv.lx0 + lv.w, lv.ly0 + lv.h);
+            gl.Uniform2i(fSrc, lv.lx0, lv.ly0);
+            gl.Uniform1i(fSrcFlip, 0);
+            gl.Uniform4i(fP, rows ? 1 : 0, b ? b->p[1] : 0, b ? b->p[2] : 0, 0);
+            fxQuad(pv, 1, float(lv.lx0), float(lv.ly0), float(lv.lx0 + lv.w), float(lv.ly0 + lv.h));
+            bindPieces(pv);
+            b0 = b1 = ~0u;
+        };
+        for (const Batch& b : batches) {
+            if (b.kind == 0) {
+                if (b.t0 != b0) {
+                    gl.ActiveTexture(kTexture0);
+                    gl.BindTexture(kTexture2D, b.t0);
+                    b0 = b.t0;
+                }
+                if (b.t1 != b1) {
+                    gl.ActiveTexture(kTexture0 + 1);
+                    gl.BindTexture(kTexture2D, b.t1);
+                    gl.ActiveTexture(kTexture0);
+                    b1 = b.t1;
+                }
+                gl.DrawElements(kTriangles, b.count, kUnsignedInt, reinterpret_cast<const void*>(uintptr_t(b.first) * 4));
+                continue;
+            }
+            if (b.kind == 1) {  // a layer starts
+                const int w = b.r[2] - b.r[0], h = b.r[3] - b.r[1];
+                if (b.layer == 1 && layersOk && w > 0 && h > 0) {
+                    if (layers.size() < views.size()) layers.resize(views.size());
+                    Target& t = layers[views.size() - 1];
+                    if (target(t, w, h, true)) {
+                        View v;
+                        v.fbo = t.fbo;
+                        v.w = w, v.h = h;
+                        v.ox = -float(b.r[0]), v.oy = -float(b.r[1]);
+                        v.flip = 1;
+                        v.lx0 = b.r[0], v.ly0 = b.r[1];
+                        gl.BindFramebuffer(kFramebuffer, t.fbo);
+                        gl.Viewport(0, 0, w, h);
+                        gl.ClearColor(0.f, 0.f, 0.f, 0.f);
+                        gl.Clear(kColorBufferBit);
+                        views.push_back(v);
+                        bindPieces(v);
+                        b0 = b1 = ~0u;
+                        open.push_back(1);
+                        continue;
+                    }
+                    bindPieces(views.back());
+                }
+                open.push_back(0);
+                continue;
+            }
+            // a layer ends
+            if (open.empty()) continue;
+            const int own = open.back();
+            open.pop_back();
+            if (own) {
+                closeOwn(&b);
+                continue;
+            }
+            const View& cur = views.back();
+            if (!layersOk || !b.table || (b.fx != 1 && b.fx != 2)) continue;
+            // the region the effect works on, copied out of the layer's picture - or out of the window when the list is drawn
+            // on it pixel for pixel (its rows from the bottom up); anything else: not done
+            const bool onWindow = views.size() < 2;
+            if (onWindow && (std::fabs(cur.sx - 1.f) > 1e-4f || std::fabs(cur.sy - 1.f) > 1e-4f)) continue;
+            const int ex0 = std::max(b.e[0], onWindow ? 0 : cur.lx0), ey0 = std::max(b.e[1], onWindow ? 0 : cur.ly0);
+            const int ex1 = std::min(b.e[2], onWindow ? lw : cur.lx0 + cur.w), ey1 = std::min(b.e[3], onWindow ? lh : cur.ly0 + cur.h);
+            const int ew = ex1 - ex0, eh = ey1 - ey0;
+            if (ew <= 0 || eh <= 0 || !target(copy, ew, eh, false)) continue;
+            gl.BindTexture(kTexture2D, copy.tex);
+            if (onWindow) gl.CopyTexSubImage2D(kTexture2D, 0, 0, 0, int(cur.ox) + ex0, cur.h - (int(cur.oy) + ey1), ew, eh);
+            else gl.CopyTexSubImage2D(kTexture2D, 0, 0, 0, ex0 - cur.lx0, ey0 - cur.ly0, ew, eh);
+            gl.Disable(kBlend);
+            gl.UseProgram(fxProg);
+            gl.Uniform4i(fRect, ex0, ey0, ex1, ey1);
+            gl.Uniform2i(fSrc, ex0, onWindow ? ey1 - 1 : ey0);
+            gl.Uniform1i(fSrcFlip, onWindow ? 1 : 0);
+            bindTex(0, copy.tex);
+            if (b.fx == 1) {  // chunky: the blocks first (a texel each), then each pixel its block's colour
+                const int f = std::max(2, b.p[0]);
+                const int nbx = (ew + f - 1) / f, nby = (eh + f - 1) / f;
+                if (target(blocks, nbx, nby, true)) {
+                    gl.BindFramebuffer(kFramebuffer, blocks.fbo);
+                    gl.Viewport(0, 0, nbx, nby);
+                    bindTex(2, b.table);
+                    gl.Uniform4i(fP, f, 0, 0, 0);
+                    View bv;
+                    bv.w = nbx, bv.h = nby, bv.flip = 1;
+                    fxQuad(bv, 2, 0.f, 0.f, float(nbx), float(nby));
+                    gl.BindFramebuffer(kFramebuffer, cur.fbo);
+                    gl.Viewport(0, 0, cur.w, cur.h);
+                    bindTex(1, blocks.tex);
+                    gl.UseProgram(fxProg);
+                    gl.Uniform4i(fP, f, 0, 0, 0);
+                    fxQuad(cur, 3, float(ex0), float(ey0), float(ex1), float(ey1));
+                }
+            } else {  // the grade
+                bindTex(1, b.table);
+                gl.Uniform4i(fP, std::max(1, b.p[0]), b.p[1], b.p[2], 0);
+                fxQuad(cur, 4, float(ex0), float(ey0), float(ex1), float(ey1));
+            }
+            bindPieces(cur);
+            b0 = b1 = ~0u;
+        }
+        while (!open.empty()) {  // (layers left open: laid over as they are)
+            if (open.back()) closeOwn(nullptr);
+            open.pop_back();
+        }
+        if (gl.BindFramebuffer) gl.BindFramebuffer(kFramebuffer, GLuint(prev));
+        gl.Viewport(0, 0, dw, dh);
         gl.BindVertexArray(0);
     }
 };
@@ -533,6 +910,24 @@ bool MapRenderer::init(GetProc get, std::string& why) {
         why = "map: missing OpenGL functions: " + missing;
         return false;
     }
+    {  // (0.91.5) layers: without these the battles' layers are drawn as plain pieces
+        std::string lm;
+        m.load(get, g.GenFramebuffers, "glGenFramebuffers", lm);
+        m.load(get, g.DeleteFramebuffers, "glDeleteFramebuffers", lm);
+        m.load(get, g.BindFramebuffer, "glBindFramebuffer", lm);
+        m.load(get, g.FramebufferTexture2D, "glFramebufferTexture2D", lm);
+        m.load(get, g.CheckFramebufferStatus, "glCheckFramebufferStatus", lm);
+        m.load(get, g.CopyTexSubImage2D, "glCopyTexSubImage2D", lm);
+        m.load(get, g.ClearColor, "glClearColor", lm);
+        m.load(get, g.Clear, "glClear", lm);
+        m.load(get, g.DrawArrays, "glDrawArrays", lm);
+        m.load(get, g.Uniform2i, "glUniform2i", lm);
+        m.load(get, g.Uniform4i, "glUniform4i", lm);
+        if (!lm.empty()) {
+            std::fprintf(stderr, "gl_draw: no layers (missing %s)\n", lm.c_str());
+            m.layersOk = false;
+        }
+    }
     while (g.GetError() != kNoError) {
     }
     const GLuint vs = m.shader(kVertexShader, kVertex, why);
@@ -566,6 +961,51 @@ bool MapRenderer::init(GetProc get, std::string& why) {
     m.uOrigin = g.GetUniformLocation(m.prog, "uOrigin");
     m.uScale = g.GetUniformLocation(m.prog, "uScale");
     m.uExact = g.GetUniformLocation(m.prog, "uExact");
+    m.uFlip = g.GetUniformLocation(m.prog, "uFlip");
+    if (m.layersOk) {  // (0.91.5) the effects' program
+        std::string w;
+        const GLuint fvs = m.shader(kVertexShader, kFxVertex, w);
+        const GLuint ffs = fvs ? m.shader(kFragmentShader, kFxFragment, w) : 0;
+        if (fvs && ffs) {
+            m.fxProg = g.CreateProgram();
+            g.AttachShader(m.fxProg, fvs);
+            g.AttachShader(m.fxProg, ffs);
+            g.LinkProgram(m.fxProg);
+            GLint lk = 0;
+            g.GetProgramiv(m.fxProg, kLinkStatus, &lk);
+            if (!lk) {
+                g.DeleteProgram(m.fxProg);
+                m.fxProg = 0;
+                w = "effects: link failed";
+            }
+        }
+        if (fvs) g.DeleteShader(fvs);
+        if (ffs) g.DeleteShader(ffs);
+        if (!m.fxProg) {
+            std::fprintf(stderr, "gl_draw: no layers (%s)\n", w.c_str());
+            m.layersOk = false;
+        } else {
+            m.fTex0 = g.GetUniformLocation(m.fxProg, "tex0");
+            m.fTex1 = g.GetUniformLocation(m.fxProg, "tex1");
+            m.fTex2 = g.GetUniformLocation(m.fxProg, "tex2");
+            m.fView = g.GetUniformLocation(m.fxProg, "uView");
+            m.fOrigin = g.GetUniformLocation(m.fxProg, "uOrigin");
+            m.fScale = g.GetUniformLocation(m.fxProg, "uScale");
+            m.fFlip = g.GetUniformLocation(m.fxProg, "uFlip");
+            m.fFx = g.GetUniformLocation(m.fxProg, "uFx");
+            m.fRect = g.GetUniformLocation(m.fxProg, "uRect");
+            m.fSrc = g.GetUniformLocation(m.fxProg, "uSrc");
+            m.fP = g.GetUniformLocation(m.fxProg, "uP");
+            m.fSrcFlip = g.GetUniformLocation(m.fxProg, "uSrcFlip");
+            g.GenVertexArrays(1, &m.fxVao);
+            g.GenBuffers(1, &m.fxVbo);
+            g.BindVertexArray(m.fxVao);
+            g.BindBuffer(kArrayBuffer, m.fxVbo);
+            g.EnableVertexAttribArray(0);
+            g.VertexAttribPointer(0, 2, kFloat, 0, 8, nullptr);
+            g.BindVertexArray(0);
+        }
+    }
     GLint mt = 0;
     g.GetIntegerv(kMaxTextureSize, &mt);
     m.maxTex = mt > 0 ? mt : 2048;
@@ -663,6 +1103,8 @@ bool MapRenderer::draw(const dl::DrawList& l, int dw, int dh, int x, int y, int 
     m.oy = float(y);
     m.sx = float(destW) / float(l.w);
     m.sy = float(destH) / float(l.h);
+    m.lw = l.w;
+    m.lh = l.h;
     g.PixelStorei(kUnpackAlignment, 4);
     g.PixelStorei(kUnpackRowLength, 0);
     // 1. every picture of the list on the card (the atlas starts again once if it fills up; what doesn't fit then
@@ -688,8 +1130,9 @@ bool MapRenderer::draw(const dl::DrawList& l, int dw, int dh, int x, int y, int 
     m.batches.clear();
     m.pieces = 0;
     std::vector<int> tri;
+    std::vector<size_t> openLayers;  // (0.91.5) the steps where the open layers start
     auto batchFor = [&](GLuint t0, GLuint t1) {
-        if (m.batches.empty() || m.batches.back().t0 != t0 || m.batches.back().t1 != t1) {
+        if (m.batches.empty() || m.batches.back().kind != 0 || m.batches.back().t0 != t0 || m.batches.back().t1 != t1) {
             Batch b;
             b.t0 = t0;
             b.t1 = t1;
@@ -710,6 +1153,36 @@ bool MapRenderer::draw(const dl::DrawList& l, int dw, int dh, int x, int y, int 
         m.batches.back().count += 6;
     };
     for (const dl::Cmd& k : l.cmds) {
+        if (k.op == dl::Op::LayerBegin || k.op == dl::Op::LayerEnd) {  // (0.91.5) a step of its own
+            Batch b;
+            b.first = int(m.verts.size() / 4 * 6);
+            if (k.op == dl::Op::LayerBegin) {
+                b.kind = 1;
+                b.layer = k.mode;
+                b.r[0] = std::max(0, k.i[0]), b.r[1] = std::max(0, k.i[1]), b.r[2] = std::min(l.w, k.i[2]), b.r[3] = std::min(l.h, k.i[3]);
+                openLayers.push_back(m.batches.size());
+                m.batches.push_back(b);
+                continue;
+            }
+            if (openLayers.empty()) continue;
+            const Batch& st = m.batches[openLayers.back()];
+            openLayers.pop_back();
+            b.kind = 2;
+            b.layer = st.layer;
+            for (int q = 0; q < 4; ++q) b.r[q] = st.r[q];
+            b.e[0] = std::max(0, k.i[0]), b.e[1] = std::max(0, k.i[1]), b.e[2] = std::min(l.w, k.i[2]), b.e[3] = std::min(l.h, k.i[3]);
+            b.fx = k.mode;
+            const Slot* tb = k.tex >= 0 && size_t(k.tex) < at.size() ? at[size_t(k.tex)] : nullptr;
+            b.table = tb ? tb->tex : 0;
+            if (k.mode == dl::kFxChunky) b.p[0] = int(k.f[3]);
+            if (k.mode == dl::kFxGrade) b.p[0] = int(k.f[3]), b.p[1] = int(k.f[4]), b.p[2] = k.i[5];
+            if (st.layer == 1) {  // its rows: the hex cut, the ripple's shifts inside x0..x1
+                b.rows = k.i[4] && tb ? 1 : 0;
+                b.p[1] = b.e[0], b.p[2] = b.e[2];
+            }
+            m.batches.push_back(b);
+            continue;
+        }
         const float cx0 = float(std::max(0, k.clip[0])), cy0 = float(std::max(0, k.clip[1]));
         const float cx1 = float(std::min(l.w, k.clip[2])), cy1 = float(std::min(l.h, k.clip[3]));
         if (cx1 <= cx0 || cy1 <= cy0) continue;
@@ -848,13 +1321,30 @@ bool MapRenderer::draw(const dl::DrawList& l, int dw, int dh, int x, int y, int 
                 if (k.tex < 0 || !at[size_t(k.tex)]) break;
                 const Slot& s = *at[size_t(k.tex)];
                 v.mode = kIsland;
-                v.col[3] = 1.f;
+                v.col[3] = float(std::max(0, std::min(255, k.alpha))) / 255.f;  // (0.91.5: a copy can be faded in)
                 v.p0[0] = float(k.i[0]), v.p0[1] = float(k.i[1]);
                 v.p1[0] = float(s.x), v.p1[1] = float(s.y), v.p1[2] = float(s.w), v.p1[3] = float(s.h);
                 batchFor(s.tex, 0);
                 box(float(k.i[0]), float(k.i[1]), float(k.i[0] + s.w), float(k.i[1] + s.h));
                 break;
             }
+            case dl::Op::Scaled:
+            case dl::Op::Stretch: {  // (0.91.5)
+                if (k.tex < 0 || !at[size_t(k.tex)]) break;
+                const Slot& s = *at[size_t(k.tex)];
+                v.mode = k.op == dl::Op::Scaled ? kScaled : kStretch;
+                v.p0[0] = float(k.i[0]), v.p0[1] = float(k.i[1]), v.p0[2] = float(k.i[2]), v.p0[3] = float(k.i[3]);
+                v.p1[0] = float(s.x), v.p1[1] = float(s.y), v.p1[2] = float(s.w), v.p1[3] = float(s.h);
+                if (k.op == dl::Op::Scaled)
+                    v.p2[0] = float(k.i[4]), v.p2[1] = float(k.i[5]), v.p2[2] = (k.mode & 1) ? 1.f : 0.f, v.p2[3] = (k.mode & 2) ? k.f[4] : 256.f;
+                else v.p2[0] = float(k.i[4]), v.p2[1] = float(k.mode), v.p2[2] = k.f[0], v.p2[3] = k.f[1];
+                batchFor(s.tex, 0);
+                box(float(k.i[0]), float(k.i[1]), float(k.i[0] + k.i[2]), float(k.i[1] + k.i[3]));
+                break;
+            }
+            case dl::Op::LayerBegin:
+            case dl::Op::LayerEnd:
+                break;  // (below: whatever the clip)
         }
     }
     // 3. pictures not used for a couple of seconds leave the card (their own textures; the atlas starts again when full),
@@ -907,6 +1397,14 @@ void MapRenderer::shutdown() {
     for (auto& e : m.slots)
         if (e.second.own && g.DeleteTextures) g.DeleteTextures(1, &e.second.tex);
     m.slots.clear();
+    for (Target& t : m.layers) m.dropTarget(t);
+    m.layers.clear();
+    m.dropTarget(m.copy);
+    m.dropTarget(m.blocks);
+    if (m.fxVbo && g.DeleteBuffers) g.DeleteBuffers(1, &m.fxVbo);
+    if (m.fxVao && g.DeleteVertexArrays) g.DeleteVertexArrays(1, &m.fxVao);
+    if (m.fxProg && g.DeleteProgram) g.DeleteProgram(m.fxProg);
+    m.fxVbo = m.fxVao = m.fxProg = 0;
     if (m.atlas && g.DeleteTextures) g.DeleteTextures(1, &m.atlas);
     if (m.vbo && g.DeleteBuffers) g.DeleteBuffers(1, &m.vbo);
     if (m.ibo && g.DeleteBuffers) g.DeleteBuffers(1, &m.ibo);

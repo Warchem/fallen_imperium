@@ -37,6 +37,9 @@ public:
     // Moves the fight on to `now` and draws it inside `area` (the hex fills it).
     // confirm: a "continue" line at the bottom (the fight is over, waiting for A).
     void draw(Canvas& c, const ti::Game& g, Rect area, uint32_t now, const std::string& confirm);
+    // (0.91.5) false: drawn on the processor only (the painted tilesets' Fracture skies, whose light is added to their pixels) -
+    // not on a recording canvas
+    bool recordable() const;
 
     struct Impl;
 

@@ -2181,9 +2181,15 @@ void tendrils(Canvas& c, Rect area, uint32_t now, uint32_t seed, int count, floa
     }
 }
 
-void grade(Canvas& c, Rect area) {
-    static uint8_t lr[256], lg[256], lb[256];
-    static int made = -1;
+namespace {
+uint8_t g_lr[256], g_lg[256], g_lb[256];
+uint32_t g_gradeTable[256];
+int g_gradeMade = -1;
+void gradeTables() {
+    uint8_t* lr = g_lr;
+    uint8_t* lg = g_lg;
+    uint8_t* lb = g_lb;
+    int& made = g_gradeMade;
     const int lk = look();
     if (made != lk) {  // Voidfall: violet in the shadows, a little warmth in the lights; (0.88.0) Cosmic Hatred: blood in the
         made = lk;     // shadows, the colour drained out of the rest
@@ -2208,27 +2214,46 @@ void grade(Canvas& c, Rect area) {
             lg[v] = uint8_t(std::min(255.f, float(v) * 0.95f + sh * 4.f));
             lb[v] = uint8_t(std::max(0.f, std::min(255.f, float(v) + sh * 26.f - hi * 10.f)));
         }
+        for (int v = 0; v < 256; ++v) g_gradeTable[v] = uint32_t(lr[v]) << 16 | uint32_t(lg[v]) << 8 | uint32_t(lb[v]);
     }
+}
+}  // namespace
+
+const uint32_t* gradeTable() {
+    gradeTables();
+    return g_gradeTable;
+}
+uint64_t gradeTableKey() { return 0x67726400ull + uint64_t(look()); }
+// the print lines: a dark diagonal every few pixels (the box art's period on a 640 x 480 screen)
+int gradePeriod(const Canvas& c) { return std::max(4, int(c.scale() * 3.2f + 0.5f)); }
+
+void grade(Canvas& c, Rect area, uint32_t grain) {
     const Rect p = c.toPx(area), clip = c.pxClip();
     const int x0 = std::max(p.x, clip.x), x1 = std::min(p.x + p.w, clip.x + clip.w);
     const int y0 = std::max(p.y, clip.y), y1 = std::min(p.y + p.h, clip.y + clip.h);
-    // the print lines: a dark diagonal every few pixels (the box art's period on a 640 x 480 screen)
-    const int period = std::max(4, int(c.scale() * 3.2f + 0.5f));
+    gradePx(c, x0, y0, x1, y1, gradePeriod(c), grain);
+}
+
+void gradePx(Canvas& c, int x0, int y0, int x1, int y1, int period, uint32_t grain) {
+    gradeTables();
+    const uint8_t* lr = g_lr;
+    const uint8_t* lg = g_lg;
+    const uint8_t* lb = g_lb;
+    const int lk = look();
     uint32_t* px = c.pixels();
     const bool scan = lk == 2;  // Artificial: faint scan lines instead of the print lines
     const uint32_t dim = 246u;
-    static uint32_t grainFrame = 0;  // (0.88.1) Cosmic Hatred: no lines - a film grain, new every frame
-    ++grainFrame;
+    static uint32_t grainCount = 0;  // (0.88.1) Cosmic Hatred: no lines - a film grain, new every frame
+    const uint32_t grainFrame = grain ? grain : ++grainCount;
     for (int y = y0; y < y1; ++y) {
         uint32_t* row = px + size_t(y) * size_t(c.pw());
         int ph = scan ? (y % period == 0 ? 0 : 1) : lk == 1 ? 1 : (x0 + y) % period;
-        uint32_t gs = hash32(uint32_t(y) * 2654435761u + grainFrame * 40503u);
+        const uint32_t ys = uint32_t(y) * 0x85EBCA77u ^ grainFrame * 0xC2B2AE3Du;
         for (int x = x0; x < x1; ++x) {
             const uint32_t q = row[x];
             uint32_t r = lr[(q >> 16) & 255], g = lg[(q >> 8) & 255], b = lb[q & 255];
-            if (lk == 1) {
-                gs ^= gs << 13, gs ^= gs >> 17, gs ^= gs << 5;
-                const int gn = int(gs & 15u) - 8;
+            if (lk == 1) {  // (0.91.5: each pixel's grain from its own place, as the graphics card works it out - gl_draw.cpp)
+                const int gn = int(hash32(uint32_t(x) * 0x9E3779B1u ^ ys) & 15u) - 8;
                 r = uint32_t(std::max(0, std::min(255, int(r) + gn))), g = uint32_t(std::max(0, std::min(255, int(g) + gn))), b = uint32_t(std::max(0, std::min(255, int(b) + gn)));
                 row[x] = (q & 0xFF000000u) | (r << 16) | (g << 8) | b;
                 continue;

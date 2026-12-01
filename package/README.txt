@@ -1,7 +1,33 @@
 FALLEN IMPERIUM - Miyoo Mini Plus homebrew
 (an unofficial fan project of Twilight Imperium)
 Not affiliated with or endorsed by Asmodee or Fantasy Flight Games.
-Version 0.91.4 - Pre-Beta
+Version 0.91.5 - Pre-Beta
+
+NEW IN 0.91.5 - Step 3 of the plan after 0.90, part 3: everything on the
+game screen drawn by the graphics card (Windows and Steam Deck)
+  - The space and ground battles are now drawn by the graphics card, with
+    every tileset's look: Retrowave's chunky pixels, the painted
+    tilesets' colour grade and film grain, the ripple when a war sun goes
+    down, the hex they are cut to. On a 4K screen a battle frame took the
+    processor 12 to 50 ms (a stutter); now it takes about 1 ms.
+  - The rest of the game screen follows: the panels, the game log, the
+    questions, the menus and screens over the game, the expanded tile,
+    the cards shown large (and their reveal), the Mecatol Rex planetfall.
+    The processor no longer fills a 4K picture every frame (clearing it
+    alone took 4 ms) and nothing is uploaded to the card per frame.
+    Measured on a big screen: the processor's share of a frame went from
+    about 13 ms to under 1 ms, and the frames slower than a screen refresh
+    from about 1 in 10 to 1 in 400.
+  - The cards revealed large (Mobius's objectives and relics) no longer
+    stutter as they come in and turn over: the card enlarges and squeezes
+    them itself.
+  - A few moments are still drawn the old way (by the processor): the War
+    Sun scene, the Fracture's ripple across the map, and anything the
+    game finds it can't hand over - it then draws that frame the old way
+    by itself.
+  - If anything looks wrong on your machine, add the line picture_gpu=0
+    to settings.cfg in your profile folder: only the map stays on the
+    graphics card (as in 0.91.4). map_gpu=0 turns both off.
 
 NEW IN 0.91.4 - Step 3 of the plan after 0.90, part 2: the map on the
 graphics card (Windows and Steam Deck)

@@ -1,5 +1,8 @@
-RULES-CHECK - version 0.91.4 (no new questions; T1 from 0.90.02 still open)
+RULES-CHECK - version 0.91.5 (no new questions; T1 from 0.90.02 still open)
 ===========================================================================================================================
+
+0.91.5 - no rule changes (the battles and the rest of the game screen drawn by the graphics card). Saved games and new
+   games play exactly as in 0.91.4.
 
 0.91.4 - no rule changes (the map drawn by the graphics card). Saved games and new games play exactly as in 0.91.3.
 

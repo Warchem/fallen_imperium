@@ -81,8 +81,9 @@ public:
         (void)pw, (void)ph, (void)destW, (void)destH;
         return false;
     }
-    // The map to draw under the next present()'s picture (nullptr: the picture is all there is, as before).
-    virtual void setMapLayer(const dl::DrawList* l) { (void)l; }
+    // The map to draw under the next present()'s picture (nullptr: the picture is all there is, as before). (0.91.5) whole:
+    // the list is the whole picture - the canvas given to present() isn't shown (nothing is uploaded).
+    virtual void setMapLayer(const dl::DrawList* l, bool whole) { (void)l, (void)whole; }
     // (tests: TI4_UITEST_ONLY=glcheck) the list drawn by the graphics card alone and read back (0x00RRGGBB rows); false: no
     // card for it here
     virtual bool testMapPixels(const dl::DrawList& l, std::vector<uint32_t>& out) {

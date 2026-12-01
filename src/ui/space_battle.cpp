@@ -10,6 +10,7 @@
 
 #include "audio/audio.h"
 #include "engine/query.h"
+#include "gfx/drawlist.h"
 #include "gfx/font.h"
 #include "ui/battle_fx.h"
 #include "gfx/image.h"
@@ -241,6 +242,8 @@ struct SpaceBattle::Impl {
     std::vector<RollShow> rolls;
     std::vector<Pending> pending;
     uint32_t rippleAt = 0, rippleUntil = 0;
+    uint64_t bgVersion = 0;
+    battlefx::Stage stage;  // (0.91.5) the frame over the area
     bool ended = false;
     int winner = -1;
     std::string result;
@@ -1332,6 +1335,7 @@ struct SpaceBattle::Impl {
     void renderBackdrop(const Game& g, float scale) {
         bg = std::make_unique<Canvas>(area.w, area.h, scale);  // (0.27.0: at the screen's real size)
         bgArea = area;
+        bgVersion = dl::DrawList::nextVersion();  // (0.91.5: the graphics card's copy of it)
         Canvas& b = *bg;
         const float lx = float(area.w) / 2.f, ly = float(area.h) / 2.f;
         const float saveCx = cx, saveCy = cy;
@@ -1988,34 +1992,18 @@ struct SpaceBattle::Impl {
         icons::drawUnitArt(c, "unit/pds", X(st.x), Y(st.y), w, w, colr, false, 255);
     }
 
-    void ripple(Canvas& c, uint32_t now) {
-        if (!rippleUntil || int32_t(now - rippleUntil) >= 0) return;
+    // (0.91.5) the ripple's numbers at `now` (battle_fx.h; its rows shifted when the frame closes)
+    battlefx::Ripple rippleAtNow(uint32_t now) const {
+        battlefx::Ripple rp;
+        if (!rippleUntil || int32_t(now - rippleUntil) >= 0) return rp;
         const float k = float(int32_t(now - rippleAt)) / float(std::max<uint32_t>(1, rippleUntil - rippleAt));
-        const float amp = 7.f * (1.f - k);
+        rp.on = true;
+        rp.amp = 7.f * (1.f - k);
         const float wave = k * float(area.h) * 1.6f;  // a gravity wave sweeping out
-        // (0.27.0: in real pixels; the wave is worked out in game units)
-        const Rect cl = c.pxClip();
-        const Rect pa = c.toPx(area);
-        const int x0 = std::max(cl.x, pa.x), x1 = std::min(cl.x + cl.w, pa.x + pa.w);
-        if (x1 - x0 < 4) return;
-        std::vector<uint32_t> row(size_t(x1 - x0));
-        uint32_t* px = c.pixels();
-        const int W = c.pw();
-        const float inv = 1.f / c.scale();
-        for (int y = std::max(cl.y, pa.y); y < std::min(cl.y + cl.h, pa.y + pa.h); ++y) {
-            const float ly = c.unscaled() ? float(y) : float(y) * inv;
-            const float dy = std::fabs(ly - (cy + rippleAt % 7)) - wave * 0.4f;
-            float off = amp * std::sin(ly * 0.11f + float(now % 3600000u) * 0.018f);
-            off += amp * 1.6f / (1.f + dy * dy / 300.f) * std::sin(float(now % 3600000u) * 0.03f);  // (no expf: the Miyoo's glibc is too old)
-            const int o = int(c.unscaled() ? off : off * c.scale());
-            if (o == 0) continue;
-            uint32_t* line = px + size_t(y) * size_t(W);
-            std::copy(line + x0, line + x1, row.begin());
-            for (int x = x0; x < x1; ++x) {
-                const int sx = std::max(x0, std::min(x1 - 1, x - o));
-                line[x] = row[size_t(sx - x0)];
-            }
-        }
+        rp.reach = wave * 0.4f;
+        rp.centre = cy + rippleAt % 7;
+        rp.t = float(now % 3600000u);
+        return rp;
     }
 
     // 0.43.2: the Fracture's light running down its cracks (an egress: motes falling into the tear) and
@@ -2281,6 +2269,8 @@ void SpaceBattle::end(int winner, const std::string& text, uint32_t now) {
     m.result = text;
 }
 
+bool SpaceBattle::recordable() const { return !m_ || !(m_->fracNo && retro::hd()); }
+
 void SpaceBattle::draw(Canvas& c, const Game& g, Rect area, uint32_t now, const std::string& confirm) {
     if (!active_) return;
     Impl& m = *m_;
@@ -2292,38 +2282,24 @@ void SpaceBattle::draw(Canvas& c, const Game& g, Rect area, uint32_t now, const 
     m.update(now);
 
     const Rect keep = c.clip();
-    c.setClip(area);
-    // keep what is under the area: outside the hex it comes back afterwards
-    // (0.27.0: all of this in real pixels)
-    const int W = c.pw();
-    uint32_t* px = c.pixels();
-    const Rect pa = c.toPx(area);
-    const int ax0 = std::max(0, pa.x), ax1 = std::min(W, pa.x + pa.w);
-    const int ay0 = std::max(0, pa.y), ay1 = std::min(c.ph(), pa.y + pa.h);
-    if (ax1 <= ax0 || ay1 <= ay0) {
+    // (0.91.5) the fight is a frame of its own over the area: drawn directly, or recorded as layers for the graphics card
+    // (battle_fx.h) - outside the hex what was there before comes back when it closes
+    if (!battlefx::stageOpen(c, area, m.stage)) {
         c.setClip(keep);
         return;
     }
-    m.saved.resize(size_t(ax1 - ax0) * size_t(ay1 - ay0));
-    for (int y = ay0; y < ay1; ++y)
-        std::copy(px + size_t(y) * size_t(W) + ax0, px + size_t(y) * size_t(W) + ax1, m.saved.begin() + long(size_t(y - ay0) * size_t(ax1 - ax0)));
-    // the backdrop
-    const uint32_t* bp = m.bg->pixels();
-    const int bw = m.bg->pw(), bh = m.bg->ph();
-    for (int y = ay0; y < std::min(ay1, pa.y + bh); ++y) {
-        const int bx0 = ax0 - pa.x, bx1 = std::min(bw, ax1 - pa.x);
-        if (bx1 > bx0) std::copy(bp + size_t(y - pa.y) * size_t(bw) + bx0, bp + size_t(y - pa.y) * size_t(bw) + bx1, px + size_t(y) * size_t(W) + ax0);
-    }
+    battlefx::stageBackdrop(c, area, *m.bg, uint64_t(uintptr_t(&m)) * 0x9E3779B97F4A7C15ull ^ 0x5342ull, m.bgVersion);
     m.animatedBack(c, now);
     m.specialBack(c, now);
+    const Rect hexBox{int(m.cx - m.R), int(m.cy - m.R * 0.87f), int(2.f * m.R) + 1, int(1.74f * m.R) + 1};
     if (retro::hd())  // Voidfall (0.33.1): the void reaching into the fight, behind the ships
         voidfall::tendrils(c, Rect{int(m.cx - m.R), int(m.cy - m.R * 0.87f), int(2.f * m.R), int(1.74f * m.R)}, now, uint32_t(m.sysDef) + 31u, 4, 0.85f,
                            175);
     // Retrowave (0.49.0): the grid of the chunky pass below - the pixel-art ships go on it
     m.grid = pxship::Grid{};
-    if (retro::on())
-        retro::chunkyGrid(c, Rect{int(m.cx - m.R), int(m.cy - m.R * 0.87f), int(2.f * m.R) + 1, int(1.74f * m.R) + 1}, std::max(2, int(m.R / 70.f)),
-                          m.grid.x, m.grid.y, m.grid.f);
+    if (retro::on()) retro::chunkyGrid(c, hexBox, std::max(2, int(m.R / 70.f)), m.grid.x, m.grid.y, m.grid.f);
+    const bool fx = retro::on() || retro::hd();
+    if (fx) battlefx::effectOpen(c);
     // moons, structures, wreckage, ships, fire
     for (const Impl::Ship& s : m.ships)
         if (s.moon) m.drawShip(c, s, now);
@@ -2345,27 +2321,13 @@ void SpaceBattle::draw(Canvas& c, const Game& g, Rect area, uint32_t now, const 
     for (const Impl::Boom& b : m.booms) m.drawBoom(c, b, now);
     for (const Impl::Ring& r : m.rings) m.drawRing(c, r, now);
     // Retrowave (0.26.0): the fight in chunky pixels - drawn small, enlarged; the health bars stay sharp
-    if (retro::on()) retro::chunky(c, Rect{int(m.cx - m.R), int(m.cy - m.R * 0.87f), int(2.f * m.R) + 1, int(1.74f * m.R) + 1}, std::max(2, int(m.R / 70.f)));
+    if (retro::on()) battlefx::effectChunky(c, hexBox, std::max(2, int(m.R / 70.f)));
     // Voidfall (0.33.1): the painted look - violet shadows, warm lights, the print lines; the bars stay clean
-    if (retro::hd()) voidfall::grade(c, Rect{int(m.cx - m.R), int(m.cy - m.R * 0.87f), int(2.f * m.R) + 1, int(1.74f * m.R) + 1});
+    // (0.91.5: Cosmic Hatred's grain from the time - the same picture drawn twice, or by the graphics card, gets the same grain)
+    else if (retro::hd()) battlefx::effectGrade(c, hexBox, now / 33u + 1u);
+    else if (fx) battlefx::effectNone(c);
     for (const Impl::Ship& s : m.ships) m.drawBars(c, g, s);
-    m.ripple(c, now);
-    // outside the hex: what was there before
-    const float pcx = c.fX(m.cx), pcy = c.fY(m.cy), pR = c.fx(m.R);
-    for (int y = ay0; y < ay1; ++y) {
-        const float dy = std::fabs(float(y) + 0.5f - pcy);
-        int xl = ax1, xr = ax1;
-        if (dy <= pR * kSqrt3 / 2.f) {
-            const float half = pR - dy / kSqrt3;
-            xl = std::max(ax0, int(pcx - half));
-            xr = std::min(ax1, int(pcx + half));
-        }
-        uint32_t* line = px + size_t(y) * size_t(W);
-        const uint32_t* sv = m.saved.data() + size_t(y - ay0) * size_t(ax1 - ax0);
-        if (xl > ax0) std::copy(sv, sv + (xl - ax0), line + ax0);
-        if (xr < ax1 && xr >= ax0) std::copy(sv + (xr - ax0), sv + (ax1 - ax0), line + xr);
-        else if (xl >= ax1) std::copy(sv, sv + (ax1 - ax0), line + ax0);
-    }
+    battlefx::stageClose(c, area, m.stage, m.cx, m.cy, m.R, m.rippleAtNow(now));
     // the hex edge
     {
         float xs[7], ys[7];

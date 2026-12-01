@@ -36,6 +36,7 @@ uint64_t DrawList::nextVersion() {
 void DrawList::clear() {
     if (!keep.empty()) --g_keeping;
     ownedCount = 0;
+    tainted = false;
     cmds.clear();
     texs.clear();
     pts.clear();
@@ -135,6 +136,8 @@ Cmd shifted(const Cmd& in, int dx, int dy) {
         case Op::Glyph:
         case Op::Copy:
         case Op::Island:
+        case Op::Scaled:
+        case Op::Stretch:
             k.i[0] += dx, k.i[1] += dy;
             break;
         case Op::Line:
@@ -151,6 +154,11 @@ Cmd shifted(const Cmd& in, int dx, int dy) {
             break;
         case Op::Polygon:
             break;  // (its points: moved where it is drawn)
+        case Op::LayerBegin:
+        case Op::LayerEnd:
+            k.i[0] += dx, k.i[2] += dx, k.i[1] += dy, k.i[3] += dy;
+            k.f[0] += fx, k.f[1] += fy;
+            break;
     }
     return k;
 }
@@ -178,12 +186,55 @@ void addIsland(DrawList& l, const Canvas& island, int x, int y, const int clip[4
 void replayRange(Canvas& c, const DrawList& l, size_t from, size_t to, int dx, int dy) {
     const int saved[4] = {c.cx0_, c.cy0_, c.cx1_, c.cy1_};
     std::vector<float> xs, ys;
+    struct Under {  // what was under an open layer (put back outside its hex)
+        int x0, y0, x1, y1;
+        std::vector<uint32_t> px;
+    };
+    std::vector<Under> under;
     for (size_t idx = from; idx < to && idx < l.cmds.size(); ++idx) {
         const Cmd k = dx || dy ? shifted(l.cmds[idx], dx, dy) : l.cmds[idx];
         c.cx0_ = std::max(0, k.clip[0]);
         c.cy0_ = std::max(0, k.clip[1]);
         c.cx1_ = std::min(c.pw_, k.clip[2]);
         c.cy1_ = std::min(c.ph_, k.clip[3]);
+        if (k.op == Op::LayerBegin) {  // (whatever the clip: its end must find it)
+            Under u;
+            u.x0 = std::max(0, k.i[0]), u.y0 = std::max(0, k.i[1]), u.x1 = std::min(c.pw_, k.i[2]), u.y1 = std::min(c.ph_, k.i[3]);
+            if (k.mode == 1 && u.x1 > u.x0 && u.y1 > u.y0) {  // (a picture of its own: what is under it comes back outside its cut)
+                u.px.resize(size_t(u.x1 - u.x0) * size_t(u.y1 - u.y0));
+                for (int y = u.y0; y < u.y1; ++y)
+                    std::copy(c.px_.data() + size_t(y) * size_t(c.pw_) + size_t(u.x0), c.px_.data() + size_t(y) * size_t(c.pw_) + size_t(u.x1),
+                              u.px.begin() + long(size_t(y - u.y0) * size_t(u.x1 - u.x0)));
+            }
+            under.push_back(std::move(u));
+            continue;
+        }
+        if (k.op == Op::LayerEnd) {
+            if (k.cpu) k.cpu(c, k);  // the effect, in place
+            if (!under.empty()) {
+                const Under& u = under.back();
+                if (k.i[4] && !u.px.empty()) {  // outside the hex: what was there before (space_battle.cpp's restore)
+                    const float pcx = k.f[0], pcy = k.f[1], pR = k.f[2];
+                    const int W = u.x1 - u.x0;
+                    for (int y = u.y0; y < u.y1; ++y) {
+                        const float ddy = std::fabs(float(y) + 0.5f - pcy);
+                        int xl = u.x1, xr = u.x1;
+                        if (ddy <= pR * 1.7320508f / 2.f) {
+                            const float half = pR - ddy / 1.7320508f;
+                            xl = std::max(u.x0, int(pcx - half));
+                            xr = std::min(u.x1, int(pcx + half));
+                        }
+                        uint32_t* line = c.px_.data() + size_t(y) * size_t(c.pw_);
+                        const uint32_t* sv = u.px.data() + size_t(y - u.y0) * size_t(W);
+                        if (xl > u.x0) std::copy(sv, sv + (xl - u.x0), line + u.x0);
+                        if (xr < u.x1 && xr >= u.x0) std::copy(sv + (xr - u.x0), sv + W, line + xr);
+                        else if (xl >= u.x1) std::copy(sv, sv + W, line + u.x0);
+                    }
+                }
+                under.pop_back();
+            }
+            continue;
+        }
         if (c.cx1_ <= c.cx0_ || c.cy1_ <= c.cy0_) continue;
         switch (k.op) {
             case Op::Fill:
@@ -237,18 +288,31 @@ void replayRange(Canvas& c, const DrawList& l, size_t from, size_t to, int dx, i
             }
             case Op::Art:
             case Op::Masked:
+            case Op::Scaled:
                 if (k.cpu) k.cpu(c, k);
                 break;
+            case Op::Stretch: {
+                const Tex& t = l.texs[size_t(k.tex)];
+                c.pxStretchPx(static_cast<const uint32_t*>(t.data), t.w, t.h, k.i[0], k.i[1], k.i[2], k.i[3], k.i[4], k.alpha, k.mode, k.f[0], k.f[1]);
+                break;
+            }
             case Op::Copy: {
                 const Tex& t = l.texs[size_t(k.tex)];
                 const uint32_t* px = static_cast<const uint32_t*>(t.data);
                 const int x0 = std::max(c.cx0_, k.i[0]), x1 = std::min(c.cx1_, k.i[0] + t.w);
                 const int y0 = std::max(c.cy0_, k.i[1]), y1 = std::min(c.cy1_, k.i[1] + t.h);
-                for (int y = y0; y < y1; ++y)
-                    std::copy(px + size_t(y - k.i[1]) * size_t(t.stride) + size_t(x0 - k.i[0]),
-                              px + size_t(y - k.i[1]) * size_t(t.stride) + size_t(x1 - k.i[0]), c.px_.data() + size_t(y) * size_t(c.pw_) + size_t(x0));
+                for (int y = y0; y < y1; ++y) {
+                    const uint32_t* s = px + size_t(y - k.i[1]) * size_t(t.stride) + size_t(x0 - k.i[0]);
+                    uint32_t* d = c.px_.data() + size_t(y) * size_t(c.pw_) + size_t(x0);
+                    if (k.alpha >= 255) std::copy(s, s + (x1 - x0), d);
+                    else  // (0.91.5: faded in - each byte mixed, the transparency too, as the scene does it)
+                        for (int x = x0; x < x1; ++x, ++s, ++d) *d = mix(*d, *s, k.alpha);
+                }
                 break;
             }
+            case Op::LayerBegin:
+            case Op::LayerEnd:
+                break;  // (above)
             case Op::Island: {  // over: each channel (the transparency too) + what is under it x transparency
                 const Tex& t = l.texs[size_t(k.tex)];
                 const uint32_t* px = static_cast<const uint32_t*>(t.data);

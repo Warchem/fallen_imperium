@@ -4,6 +4,9 @@
 #include <cmath>
 
 #include "gfx/canvas.h"
+#include "gfx/drawlist.h"
+#include "ui/retro.h"
+#include "ui/voidfall.h"
 
 namespace battlefx {
 
@@ -267,6 +270,227 @@ void ellipse(Canvas& c, float x, float y, float rx, float ry, uint32_t col, int 
         ys[i] = y + std::sin(a) * ry;
     }
     c.fillPolygon(xs, ys, 20, col, alpha);
+}
+
+// ------------------------------------------------------------ the battles' frame (0.91.5)
+namespace {
+constexpr float kSqrt3 = 1.7320508f;
+void cpuChunky(Canvas& c, const dl::Cmd& k) { retro::chunkyPx(c, k.i[0], k.i[1], k.i[2], k.i[3], int(k.f[3])); }
+void cpuGrade(Canvas& c, const dl::Cmd& k) { voidfall::gradePx(c, k.i[0], k.i[1], k.i[2], k.i[3], int(k.f[3]), uint32_t(k.i[5])); }
+void cpuRipple(Canvas& c, const dl::Cmd& k) {
+    Ripple rp;
+    rp.on = true;
+    rp.amp = k.f[3], rp.reach = k.f[4], rp.centre = k.f[5], rp.t = k.f[6];
+    rippleRows(c, k.i[0], k.i[1], k.i[2], k.i[3], rp, k.f[7]);
+}
+// the effect's table as a picture for the card: 1024 x 32 (chunky) or 256 x 1 (grade) colours
+int tableTex(Canvas& c, const uint32_t* px, int w, int h, uint64_t key) {
+    dl::Tex t;
+    t.key = key;
+    t.version = 1;
+    t.w = t.stride = w;
+    t.h = h;
+    t.fmt = dl::Tex::Xrgb;
+    t.data = px;
+    return c.recorder()->addTex(t);
+}
+}  // namespace
+
+bool stageOpen(Canvas& c, Rect area, Stage& st) {
+    c.setClip(area);
+    const Rect pa = c.toPx(area);
+    st.x0 = std::max(0, pa.x), st.x1 = std::min(c.pw(), pa.x + pa.w);
+    st.y0 = std::max(0, pa.y), st.y1 = std::min(c.ph(), pa.y + pa.h);
+    if (st.x1 <= st.x0 || st.y1 <= st.y0) return false;
+    if (c.recording()) {  // a picture of its own, laid over what is there at the end, cut to the hex
+        dl::Cmd& k = c.record(int(dl::Op::LayerBegin));
+        k.mode = 1;
+        k.i[0] = st.x0, k.i[1] = st.y0, k.i[2] = st.x1, k.i[3] = st.y1;
+        return true;
+    }
+    const int W = c.pw();
+    const uint32_t* px = c.pixels();
+    st.saved.resize(size_t(st.x1 - st.x0) * size_t(st.y1 - st.y0));
+    for (int y = st.y0; y < st.y1; ++y)
+        std::copy(px + size_t(y) * size_t(W) + size_t(st.x0), px + size_t(y) * size_t(W) + size_t(st.x1),
+                  st.saved.begin() + long(size_t(y - st.y0) * size_t(st.x1 - st.x0)));
+    return true;
+}
+
+void stageBackdrop(Canvas& c, Rect area, const Canvas& bg, uint64_t key, uint64_t version) {
+    const Rect pa = c.toPx(area);
+    if (c.recording()) {  // (the card keeps its copy until the backdrop is made again)
+        dl::Tex t;
+        t.key = key;
+        t.version = version;
+        t.w = t.stride = bg.pw();
+        t.h = bg.ph();
+        t.fmt = dl::Tex::Trgb;
+        t.data = bg.pixels();
+        dl::Cmd& k = c.record(int(dl::Op::Copy));
+        k.tex = c.recorder()->addTex(t);
+        k.i[0] = pa.x;
+        k.i[1] = pa.y;
+        return;
+    }
+    // (as the copy's replay: inside the clip - the area on the canvas)
+    const Rect cl = c.pxClip();
+    const int x0 = std::max(cl.x, pa.x), x1 = std::min(cl.x + cl.w, pa.x + bg.pw());
+    const int y0 = std::max(cl.y, pa.y), y1 = std::min(cl.y + cl.h, pa.y + bg.ph());
+    uint32_t* px = c.pixels();
+    const uint32_t* bp = bg.pixels();
+    for (int y = y0; y < y1; ++y)
+        std::copy(bp + size_t(y - pa.y) * size_t(bg.pw()) + size_t(x0 - pa.x), bp + size_t(y - pa.y) * size_t(bg.pw()) + size_t(x1 - pa.x),
+                  px + size_t(y) * size_t(c.pw()) + size_t(x0));
+}
+
+void effectOpen(Canvas& c) {
+    if (!c.recording()) return;
+    dl::Cmd& k = c.record(int(dl::Op::LayerBegin));
+    k.mode = 0;  // (in place: the effect works on what is there)
+    const Rect cl = c.pxClip();
+    k.i[0] = cl.x, k.i[1] = cl.y, k.i[2] = cl.x + cl.w, k.i[3] = cl.y + cl.h;
+}
+
+void effectNone(Canvas& c) {
+    if (!c.recording()) return;
+    dl::Cmd& k = c.record(int(dl::Op::LayerEnd));
+    k.mode = dl::kFxNone;
+}
+
+void effectChunky(Canvas& c, Rect box, int factor) {
+    if (!c.recording()) {
+        retro::chunky(c, box, factor);
+        return;
+    }
+    int x0, y0, x1, y1, f;
+    const uint32_t* table = retro::chunkyTable();
+    if (!table || !retro::chunkyArea(c, box, factor, x0, y0, x1, y1, f)) {
+        effectNone(c);
+        return;
+    }
+    const int tex = tableTex(c, table, 1024, 32, retro::chunkyTableKey());
+    dl::Cmd& k = c.record(int(dl::Op::LayerEnd));
+    k.mode = dl::kFxChunky;
+    k.i[0] = x0, k.i[1] = y0, k.i[2] = x1, k.i[3] = y1;
+    k.f[3] = float(f);
+    k.tex = tex;
+    k.cpu = cpuChunky;
+}
+
+void effectGrade(Canvas& c, Rect box, uint32_t grain) {
+    if (!c.recording()) {
+        voidfall::grade(c, box, grain);
+        return;
+    }
+    const Rect p = c.toPx(box), clip = c.pxClip();
+    const int x0 = std::max(p.x, clip.x), x1 = std::min(p.x + p.w, clip.x + clip.w);
+    const int y0 = std::max(p.y, clip.y), y1 = std::min(p.y + p.h, clip.y + clip.h);
+    const int tex = tableTex(c, voidfall::gradeTable(), 256, 1, voidfall::gradeTableKey());
+    dl::Cmd& k = c.record(int(dl::Op::LayerEnd));
+    k.mode = dl::kFxGrade;
+    k.i[0] = x0, k.i[1] = y0, k.i[2] = x1, k.i[3] = y1;
+    k.i[5] = int(grain);
+    k.f[3] = float(voidfall::gradePeriod(c));
+    k.f[4] = float(voidfall::look());
+    k.tex = tex;
+    k.cpu = cpuGrade;
+}
+
+int rippleShift(int y, const Ripple& rp, float scale) {
+    const float ly = scale > 0.f ? float(y) * (1.f / scale) : float(y);
+    const float dy = std::fabs(ly - rp.centre) - rp.reach;
+    float off = rp.amp * std::sin(ly * 0.11f + rp.t * 0.018f);
+    off += rp.amp * 1.6f / (1.f + dy * dy / 300.f) * std::sin(rp.t * 0.03f);  // (no expf: the Miyoo's glibc is too old)
+    return int(scale > 0.f ? off * scale : off);
+}
+
+void rippleRows(Canvas& c, int x0, int y0, int x1, int y1, const Ripple& rp, float scale) {
+    const Rect cl = c.pxClip();
+    x0 = std::max(x0, cl.x), x1 = std::min(x1, cl.x + cl.w);
+    y0 = std::max(y0, cl.y), y1 = std::min(y1, cl.y + cl.h);
+    if (x1 - x0 < 4) return;
+    std::vector<uint32_t> row(size_t(x1 - x0));
+    uint32_t* px = c.pixels();
+    const int W = c.pw();
+    for (int y = y0; y < y1; ++y) {
+        const int o = rippleShift(y, rp, scale);
+        if (o == 0) continue;
+        uint32_t* line = px + size_t(y) * size_t(W);
+        std::copy(line + x0, line + x1, row.begin());
+        for (int x = x0; x < x1; ++x) {
+            const int sx = std::max(x0, std::min(x1 - 1, x - o));
+            line[x] = row[size_t(sx - x0)];
+        }
+    }
+}
+
+void stageClose(Canvas& c, Rect area, Stage& st, float cx, float cy, float R, const Ripple& rp) {
+    const Rect pa = c.toPx(area);
+    const float pcx = c.fX(cx), pcy = c.fY(cy), pR = c.fx(R);
+    const float scale = c.unscaled() ? 0.f : c.scale();
+    if (c.recording()) {
+        // the graphics card's copy, worked out here by the same code (so its picture is the processor's): for each row of the
+        // layer its shift and where the hex starts and ends (layerRows)
+        dl::DrawList& l = *c.recorder();
+        const int rows = st.y1 - st.y0;
+        l.owned.emplace_back(size_t(rows) * 3u, 0u);
+        std::vector<uint32_t>& tab = l.owned.back();
+        const Rect cl = c.pxClip();
+        const int rx0 = std::max(pa.x, cl.x), rx1 = std::min(pa.x + pa.w, cl.x + cl.w);
+        auto put = [&](int row, int band, int v) { tab[size_t(band) * size_t(rows) + size_t(row)] = uint32_t(v + 32768) << 8; };
+        for (int y = st.y0; y < st.y1; ++y) {
+            const bool rowIn = rp.on && rx1 - rx0 >= 4 && y >= std::max(pa.y, cl.y) && y < std::min(pa.y + pa.h, cl.y + cl.h);
+            put(y - st.y0, 0, rowIn ? rippleShift(y, rp, scale) : 0);
+            const float dy = std::fabs(float(y) + 0.5f - pcy);
+            int xl = st.x1, xr = st.x1;
+            if (dy <= pR * kSqrt3 / 2.f) {
+                const float half = pR - dy / kSqrt3;
+                xl = std::max(st.x0, int(pcx - half));
+                xr = std::min(st.x1, int(pcx + half));
+            }
+            put(y - st.y0, 1, xl);
+            put(y - st.y0, 2, xr);
+        }
+        dl::Tex t;
+        t.key = l.ownedKey(st.x0, st.y0, rows, 3, 0x726f77);
+        t.version = dl::DrawList::nextVersion();
+        ++l.ownedCount;
+        t.w = t.stride = rows;
+        t.h = 3;
+        t.fmt = dl::Tex::Xrgb;
+        t.data = tab.data();
+        const int tex = l.addTex(t);
+        dl::Cmd& k = c.record(int(dl::Op::LayerEnd));
+        k.mode = rp.on ? dl::kFxRipple : dl::kFxNone;
+        k.i[0] = rx0, k.i[1] = pa.y, k.i[2] = rx1, k.i[3] = pa.y + pa.h;
+        k.i[4] = 1;
+        k.f[0] = pcx, k.f[1] = pcy, k.f[2] = pR;
+        k.tex = tex;
+        if (rp.on) {
+            k.f[3] = rp.amp, k.f[4] = rp.reach, k.f[5] = rp.centre, k.f[6] = rp.t, k.f[7] = scale;
+            k.cpu = cpuRipple;
+        }
+        return;
+    }
+    if (rp.on) rippleRows(c, pa.x, pa.y, pa.x + pa.w, pa.y + pa.h, rp, scale);
+    // outside the hex: what was there before
+    const int ax0 = st.x0, ax1 = st.x1, W = c.pw();
+    uint32_t* px = c.pixels();
+    for (int y = st.y0; y < st.y1; ++y) {
+        const float dy = std::fabs(float(y) + 0.5f - pcy);
+        int xl = ax1, xr = ax1;
+        if (dy <= pR * kSqrt3 / 2.f) {
+            const float half = pR - dy / kSqrt3;
+            xl = std::max(ax0, int(pcx - half));
+            xr = std::min(ax1, int(pcx + half));
+        }
+        uint32_t* line = px + size_t(y) * size_t(W);
+        const uint32_t* sv = st.saved.data() + size_t(y - st.y0) * size_t(ax1 - ax0);
+        if (xl > ax0) std::copy(sv, sv + (xl - ax0), line + ax0);
+        if (xr < ax1 && xr >= ax0) std::copy(sv + (xr - ax0), sv + (ax1 - ax0), line + xr);
+        else if (xl >= ax1) std::copy(sv, sv + (ax1 - ax0), line + ax0);
+    }
 }
 
 }  // namespace battlefx

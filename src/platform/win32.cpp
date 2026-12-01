@@ -221,7 +221,7 @@ public:
         unitsW_ = c.fullWidth();
         unitsH_ = c.height();  // (0.91.0: the interface size - not always 480 units tall)
         // (0.91.3, the plan after 0.90.0 Step 3) OpenGL: the picture straight from the canvas to the graphics card
-        if (rotate180) mapLayer_ = nullptr;  // (0.91.4: the map isn't turned round - the app doesn't ask for it then)
+        if (rotate180) mapLayer_ = nullptr, wholeLayer_ = false;  // (0.91.4: the map isn't turned round - the app doesn't ask for it then)
         if (!rotate180 && glPresent(c.pixels(), w, h)) {
             fw_ = w;
             fh_ = h;
@@ -435,8 +435,12 @@ private:
         glPlace(pw, ph, cr.right, cr.bottom, x, y, destW, destH);
         return destW > 0 && destH > 0;
     }
-    void setMapLayer(const dl::DrawList* l) override { mapLayer_ = l; }
+    void setMapLayer(const dl::DrawList* l, bool whole) override {
+        mapLayer_ = l;
+        wholeLayer_ = l && whole;
+    }
     const dl::DrawList* mapLayer_ = nullptr;
+    bool wholeLayer_ = false;  // (0.91.5) it is the whole picture
     // where a picture of fw x fh goes in a client area of cw x ch: pixel for pixel when made for it, else as big as fits
     // (0.91.4: "made for it" = it fills the window across or down, to a few pixels - a picture smaller than a 4K window
     // because of the scale's cap is enlarged by the card, not shown small in the middle)
@@ -475,8 +479,9 @@ private:
         glPlace(fw, fh, cw, ch, destX_, destY_, w, h);
         destW_ = w;
         destH_ = h;
-        glp_.setUnderlay(mapLayer_);  // (0.91.4)
+        glp_.setUnderlay(mapLayer_, wholeLayer_);  // (0.91.4; 0.91.5: or the whole picture)
         mapLayer_ = nullptr;
+        wholeLayer_ = false;
         if (!glp_.draw(px, fw, fh, cw, ch, destX_, destY_, w, h)) {
             glDrop("an OpenGL error");
             return false;

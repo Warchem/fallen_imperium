@@ -44,6 +44,7 @@ Canvas::Canvas(int w, int h, float scale, int pw, int ph, dl::DrawList* rec)
 }
 
 uint32_t* Canvas::sink() const {
+    rec_->tainted = true;  // (0.91.5: whatever is drawn there won't be seen)
     if (sink_.size() != size_t(pw_) * size_t(ph_)) sink_.assign(size_t(pw_) * size_t(ph_), 0);
     return sink_.data();
 }
@@ -353,8 +354,23 @@ void Canvas::pxLine(float x0, float y0, float x1, float y1, uint32_t c, float th
     bx1 = std::min(bx1, cx1_ - 1);
     by1 = std::min(by1, cy1_ - 1);
     const float dx = x1 - x0, dy = y1 - y0, len2 = dx * dx + dy * dy;
+    // (0.91.5) each row only where the line can reach: pixels further than hw + 0.5 from the infinite line through the
+    // segment get no coverage (their distance to the segment is no smaller), so the span of a slanted line is narrowed to
+    // the band round it - the same pixels as testing the whole box, without the box (a long thick diagonal was millions of
+    // tests: the battle hex's edge took 13 ms a frame at 4K)
+    const float len = std::sqrt(len2);
+    const float nx = len > 0.f ? -dy / len : 0.f, ny = len > 0.f ? dx / len : 0.f;
+    const float reach = hw + 1.f;
     for (int y = by0; y <= by1; ++y) {
-        for (int x = bx0; x <= bx1; ++x) {
+        int xa = bx0, xb = bx1;
+        if (std::fabs(nx) > 1e-4f) {
+            const float k = (float(y) + 0.5f - y0) * ny;
+            float u0 = (-reach - k) / nx, u1 = (reach - k) / nx;
+            if (u0 > u1) std::swap(u0, u1);
+            xa = std::max(xa, int(std::floor(x0 - 0.5f + u0)) - 1);
+            xb = std::min(xb, int(std::ceil(x0 - 0.5f + u1)) + 1);
+        }
+        for (int x = xa; x <= xb; ++x) {
             float px = x + 0.5f - x0, py = y + 0.5f - y0;
             float t = len2 > 0 ? clamp01((px * dx + py * dy) / len2) : 0.f;
             float ex = px - t * dx, ey = py - t * dy;
@@ -525,6 +541,68 @@ void Canvas::pxBlit(const Image& img, int x, int y, int a) {
         return;
     }
     pxBlitPx(img.px.data(), img.w, img.h, x, y, a);
+}
+
+void Canvas::pxStretch(const Image& img, int x, int y, int w, int h, int shade, int a, int mode, float kx, float ky) {
+    if (w <= 0 || h <= 0 || img.w <= 0 || img.h <= 0 || a <= 0) return;
+    if (rec_) {
+        if (x >= cx1_ || y >= cy1_ || x + w <= cx0_ || y + h <= cy0_) return;
+        dl::Cmd& k = record(int(dl::Op::Stretch));
+        k.tex = rec_->addImage(img);
+        k.i[0] = x, k.i[1] = y, k.i[2] = w, k.i[3] = h, k.i[4] = shade, k.alpha = a;
+        k.mode = uint8_t(mode);
+        k.f[0] = kx, k.f[1] = ky;
+        return;
+    }
+    pxStretchPx(img.px.data(), img.w, img.h, x, y, w, h, shade, a, mode, kx, ky);
+}
+
+void Canvas::pxStretchPx(const uint32_t* src, int iw, int ih, int x, int y, int w, int h, int shade, int a, int mode, float kx, float ky) {
+    if (w <= 0 || h <= 0 || iw <= 0 || ih <= 0) return;
+    std::vector<uint32_t> out(static_cast<size_t>(w) * static_cast<size_t>(h));
+    const uint32_t sh = uint32_t(shade);
+    if (mode == 1) {  // (tf_cards.cpp's squeeze: the columns' sources worked out once, two channels at a time in integers)
+        std::vector<int> x0s(static_cast<size_t>(w)), x1s(static_cast<size_t>(w));
+        std::vector<uint32_t> ts(static_cast<size_t>(w));
+        for (int xx = 0; xx < w; ++xx) {
+            const float fx = std::max(0.f, (float(xx) + 0.5f) / kx - 0.5f);
+            x0s[size_t(xx)] = std::min(iw - 1, int(fx));
+            x1s[size_t(xx)] = std::min(iw - 1, x0s[size_t(xx)] + 1);
+            ts[size_t(xx)] = uint32_t((fx - float(int(fx))) * 256.f);
+        }
+        for (int yy = 0; yy < h; ++yy) {
+            const int sy = std::min(ih - 1, int((float(yy) + 0.5f) / ky));
+            const uint32_t* row = &src[size_t(sy) * size_t(iw)];
+            uint32_t* o = &out[size_t(yy) * size_t(w)];
+            for (int xx = 0; xx < w; ++xx) {
+                const uint32_t p = row[x0s[size_t(xx)]], q = row[x1s[size_t(xx)]];
+                if (((p | q) >> 24) == 0) {
+                    o[xx] = 0;
+                    continue;
+                }
+                const uint32_t t = ts[size_t(xx)], u = 256 - t;
+                const uint32_t rb = (((p & 0x00FF00FFu) * u + (q & 0x00FF00FFu) * t) >> 8) & 0x00FF00FFu;
+                const uint32_t ag = ((((p >> 8) & 0x00FF00FFu) * u + ((q >> 8) & 0x00FF00FFu) * t)) & 0xFF00FF00u;
+                uint32_t v = ag | rb;
+                if (sh < 256) {  // (darkening as it turns away: the colour, not the coverage)
+                    const uint32_t crb = (((v & 0x00FF00FFu) * sh) >> 8) & 0x00FF00FFu, cg = (((v & 0x0000FF00u) * sh) >> 8) & 0x0000FF00u;
+                    v = (v & 0xFF000000u) | crb | cg;
+                }
+                o[xx] = v;
+            }
+        }
+        pxBlitPx(out.data(), w, h, x, y, a);
+        return;
+    }
+    for (int yy = 0; yy < h; ++yy) {
+        const int sy = std::min(ih - 1, yy * ih / h);
+        for (int xx = 0; xx < w; ++xx) {
+            const uint32_t p = src[size_t(sy) * size_t(iw) + size_t(std::min(iw - 1, xx * iw / w))];
+            out[size_t(yy) * size_t(w) + size_t(xx)] = (p & 0xFF000000u) | ((((p >> 16) & 255) * sh >> 8) << 16) | ((((p >> 8) & 255) * sh >> 8) << 8) |
+                                                      ((p & 255) * sh >> 8);
+        }
+    }
+    pxBlitPx(out.data(), w, h, x, y, a);
 }
 
 void Canvas::pxBlitPx(const uint32_t* src, int iw, int ih, int x, int y, int a) {

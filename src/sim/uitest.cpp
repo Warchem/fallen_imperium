@@ -54,6 +54,7 @@
 #include "ui/painted.h"
 #include "ui/pcolors.h"
 #include "ui/space_battle.h"
+#include "ui/art_card.h"
 #include "ui/tf_cards.h"
 #include "ui/speech.h"
 #include "ui/tile_view.h"
@@ -99,6 +100,18 @@ void drawTop(Scene& sc, App& app, Canvas& c, uint32_t t) {
         app.testFrame();  // (0.91.0: TI4_UISIZE - the game screen draws on the interface size's canvas)
         app.testMapFrame();
         sc.draw(app, c, t);
+        if (app.mapRecorded() && app.mapList().tainted) std::printf("uitest: a frame recorded for the graphics card was drawn on its pixels\n");
+        if (app.pictureRecorded()) {  // (0.91.5) the whole picture recorded for the card: drawn here from its list
+            if (!g_noComposite && app.mapList().w == c.pw() && app.mapList().h == c.ph()) {
+                c.resetView();
+                c.resetClip();
+                Canvas out(c.fullWidth(), c.height(), c.scale(), c.pw(), c.ph());
+                out.clear(0);
+                dl::replay(out, app.mapList());
+                c.pxCopy(out, 0, 0);
+            }
+            return;
+        }
         if (app.testShowsSized() && &app.sizedCanvas() != &c && app.sizedCanvas().pw() == c.pw() && app.sizedCanvas().ph() == c.ph())
             c.pxCopy(app.sizedCanvas(), 0, 0);
         if (!g_noComposite && app.mapRecorded() && app.mapList().w == c.pw() && app.mapList().h == c.ph()) {  // (0.91.4, TI4_FAKEMAP)
@@ -751,19 +764,23 @@ static int frameTimes(const std::string& outDir) {
 static int layeredCheck(const std::string& outDir) {
     setenv("TI4_FAKEMAP", "1", 1);
     if (!std::getenv("TI4_BOTWAIT")) setenv("TI4_BOTWAIT", "6", 1);
-    int frames = 0, worst = 0, bad = 0, leaks = 0;
+    int frames = 0, worst = 0, bad = 0, leaks = 0, wholeFrames = 0, wholeBad = 0, layerFrames = 0;
     const int saved = retro::tileset();
-    for (int look = 0; look < 3; ++look) {
+    // (0.91.5, TI4_LAYERLONG=N: one long game at Fast speed in tileset N - the fights and the cards held for A come up too)
+    const char* longRun = std::getenv("TI4_LAYERLONG");
+    for (int look = 0; look < (longRun ? retro::kTilesets : 3); ++look) {
         if (look && !retro::tilesetAvailable(look)) continue;
+        if (longRun && look != std::atoi(longRun)) continue;
         retro::setTileset(look);
         for (int shape = 0; shape < 3; ++shape) {
+            if (longRun && shape != 1) continue;
             const float scale = shape == 1 ? 2.25f : shape == 2 ? 1.5f : 1.f;
             const int W = shape == 2 ? 854 : 640;
             setenv("TI4_SCALE", shape == 1 ? "2.25" : shape == 2 ? "1.5" : "1", 1);
             setenv("TI4_SCREENW", W == 854 ? "854" : "640", 1);
             std::unique_ptr<Platform> plat = makeHeadlessPlatform("", outDir);
             Settings settings;
-            settings.setInt("ai_speed", 1);
+            settings.setInt("ai_speed", longRun ? 2 : 1);
             App app(*plat, settings);
             GameSession::savePath() = outDir + "/layered_save.ti4";
             std::unique_ptr<GameSession> session(new GameSession());
@@ -777,7 +794,9 @@ static int layeredCheck(const std::string& outDir) {
             Input in;
             Canvas c(W, 480, scale);
             uint32_t t = 1000, heldAt = 0;
-            for (int frame = 0; frame < 900 && !sp->over(); ++frame) {
+            const int maxFrames = longRun ? (std::getenv("TI4_LAYERFRAMES") ? std::atoi(std::getenv("TI4_LAYERFRAMES")) : 30000) : 900;
+            for (int frame = 0; frame < maxFrames && !sp->over(); ++frame) {
+                if (longRun && frame % 1000 == 0) std::printf("layered: frame %d, round %d\n", frame, sp->game().round), std::fflush(stdout);
                 t += 16;
                 in.beginFrame();
                 in.update(t);
@@ -788,12 +807,24 @@ static int layeredCheck(const std::string& outDir) {
                         heldAt = 0;
                     }
                 }
+                // (0.91.5) the screens over the game too: the objectives, the log, the players, the map view and a tile opened,
+                // the menu - each shown for a while, then closed
+                static const struct {
+                    int at;
+                    Btn b;
+                } kKeys[] = {{150, Btn::X}, {200, Btn::B}, {260, Btn::Y}, {310, Btn::B}, {360, Btn::Select}, {410, Btn::B}, {460, Btn::R2},
+                             {475, Btn::A}, {540, Btn::B}, {560, Btn::B}, {600, Btn::Menu}, {650, Btn::B}, {700, Btn::L2}, {760, Btn::L2}};
+                for (const auto& k : kKeys) {
+                    if (frame == k.at) in.handle(k.b, true, t);
+                    if (frame == k.at + 1) in.handle(k.b, false, t);
+                }
                 scene->update(app, in, t);
-                if (frame % 25 != 24) {
+                if (frame % 25 != 24 && !(longRun && sp->holding() && frame % 5 == 0)) {
                     drawTop(*scene, app, c, t);
                     continue;
                 }
                 app.testMapOff(false);
+                app.testPictureOff(true);
                 drawTop(*scene, app, c, t);  // (laid over the recorded map when the map went to the "card")
                 const bool layered = app.mapRecorded();
                 Canvas a(c.fullWidth(), c.height(), c.scale(), c.pw(), c.ph());
@@ -801,13 +832,42 @@ static int layeredCheck(const std::string& outDir) {
                 app.testMapOff(true);
                 drawTop(*scene, app, c, t);
                 app.testMapOff(false);
+                // (0.91.5) the whole picture recorded for the card and drawn back: the very frame drawn the old way
+                app.testPictureOff(false);
+                Canvas p(c.fullWidth(), c.height(), c.scale(), c.pw(), c.ph());
+                drawTop(*scene, app, p, t);
+                const bool whole = app.pictureRecorded();
+                if (whole && std::getenv("TI4_LAYERSAVE") && (longRun ? frame % 2500 == 0 : look == 0) && shape == 1)  // (test: a look at the screens recorded whole)
+                    savePpm(p, outDir + "/whole_f" + std::to_string(frame) + ".ppm");
+                if (whole) {
+                    int layersIn = 0;
+                    for (const dl::Cmd& k : app.mapList().cmds) layersIn += k.op == dl::Op::LayerBegin;
+                    if (layersIn) {  // (a battle, or a tile's pixelated units: layers in the list)
+                        ++layerFrames;
+                        if (std::getenv("TI4_LAYERSAVE") && layerFrames % 10 == 1) savePpm(p, outDir + "/battle_f" + std::to_string(frame) + ".ppm");
+                    }
+                    ++wholeFrames;
+                    int n = 0, x0 = -1, y0 = -1;
+                    for (int i = 0; i < c.pw() * c.ph(); ++i)
+                        if ((p.pixels()[i] & 0xFFFFFFu) != (c.pixels()[i] & 0xFFFFFFu)) {
+                            if (!n) x0 = i % c.pw(), y0 = i / c.pw();
+                            ++n;
+                        }
+                    if (n) {
+                        ++wholeBad;
+                        const std::string tag = "t" + std::to_string(look) + "_s" + std::to_string(shape) + "_f" + std::to_string(frame);
+                        std::printf("layered: %s the whole picture recorded differs in %d pixels (first at %d, %d)\n", tag.c_str(), n, x0, y0);
+                        savePpm(p, outDir + "/whole_" + tag + "_card.ppm");
+                        savePpm(c, outDir + "/whole_" + tag + "_cpu.ppm");
+                    }
+                }
                 if (const int n = c.seeThroughPixels()) {
                     ++leaks;
                     std::printf("layered: tileset %d shape %d frame %d drawn the old way has %d see-through pixels\n", look, shape, frame, n);
                 }
                 if (!layered) continue;
                 ++frames;
-                if (std::getenv("TI4_LAYERSAVE") && frames % 20 == 1) {  // (test: a look at the pair)
+                if (std::getenv("TI4_LAYERSAVE") && !longRun && frames % 20 == 1) {  // (test: a look at the pair)
                     const std::string tag = "t" + std::to_string(look) + "_s" + std::to_string(shape) + "_f" + std::to_string(frame);
                     savePpm(a, outDir + "/layered_" + tag + "_card.ppm");
                     savePpm(c, outDir + "/layered_" + tag + "_cpu.ppm");
@@ -840,7 +900,9 @@ static int layeredCheck(const std::string& outDir) {
     unsetenv("TI4_SCREENW");
     std::printf("layered: %d frames both ways, %d differ by more than 8 (worst %d), %d see-through frames drawn the old way\n", frames, bad, worst,
                 leaks);
-    return frames > 0 && !bad && !leaks ? frames : 0;
+    std::printf("layered: %d frames recorded whole for the card (%d with layers: battles), %d differ from the old way\n", wholeFrames, layerFrames,
+                wholeBad);
+    return frames > 0 && !bad && !leaks && wholeFrames > 0 && !wholeBad ? frames : 0;
 }
 
 // Watch the computer players on the real game screen and save frames of the
@@ -3313,6 +3375,7 @@ int tileScreens(const std::string& outDir) {
     return drawn;
 }
 
+static double monotonicUs();
 // The animated space combat (0.22.0): a made-up fight over several backdrops,
 // frames saved along its timeline (TI4_UITEST_ONLY=battle; TI4_BATTLEBENCH=1:
 // ms per frame).
@@ -3432,9 +3495,15 @@ int battleScreens(const std::string& outDir) {
             if (!shot && !bench && t % 40 != 0) continue;
             drawSpaceBackground(c, false);
             pcolours::setNow(now);
-            const uint32_t m0 = monotonicMs();
-            bt.draw(c, g, area, now, t >= 12000 ? std::string("A: Continue") : std::string());
-            ms += double(monotonicMs() - m0);
+            const double m0 = monotonicUs();
+            if (std::getenv("TI4_BATTLEREC")) {  // (0.91.5, test only: the processor's share when the graphics card draws it)
+                dl::DrawList l;
+                Canvas r(640, 480, c.scale(), c.pw(), c.ph(), &l);
+                bt.draw(r, g, area, now, t >= 12000 ? std::string("A: Continue") : std::string());
+            } else {
+                bt.draw(c, g, area, now, t >= 12000 ? std::string("A: Continue") : std::string());
+            }
+            ms += (monotonicUs() - m0) / 1000.0;
             ++nms;
             if (shot) {
                 char name[96];
@@ -3536,9 +3605,15 @@ int groundScreens(const std::string& outDir) {
             const bool bench = std::getenv("TI4_BATTLEBENCH") != nullptr;
             if (!shot && !bench && t % 40 != 0) continue;
             drawSpaceBackground(c, false);
-            const uint32_t m0 = monotonicMs();
-            bt.draw(c, g, area, now, t >= 11000 ? std::string("A: Continue") : std::string());
-            ms += double(monotonicMs() - m0);
+            const double m0 = monotonicUs();
+            if (std::getenv("TI4_BATTLEREC")) {  // (0.91.5, test only: the processor's share when the graphics card draws it)
+                dl::DrawList l;
+                Canvas r(640, 480, c.scale(), c.pw(), c.ph(), &l);
+                bt.draw(r, g, area, now, t >= 11000 ? std::string("A: Continue") : std::string());
+            } else {
+                bt.draw(c, g, area, now, t >= 11000 ? std::string("A: Continue") : std::string());
+            }
+            ms += (monotonicUs() - m0) / 1000.0;
             ++nms;
             if (shot) {
                 char name[96];
@@ -5578,6 +5653,161 @@ int drawListCheck(const std::string& outDir) {
             if (!islands || far > a.pw() * a.ph() / 200) ++differ;
         }
     }
+    // (0.91.5, Step 3 part 3) the battles: the same fight twice in step, one drawn directly, one recorded (its layers: the
+    // backdrop, the chunky / grade pass, the ripple, the hex cut) and drawn back - pixel for pixel, every tileset
+    {
+        Game gb = g;
+        Force fa, fb;
+        fa.add(UnitType::Flagship, 1), fa.add(UnitType::Dreadnought, 2), fa.add(UnitType::Carrier, 1), fa.add(UnitType::Cruiser, 2);
+        fa.add(UnitType::Destroyer, 2), fa.add(UnitType::Fighter, 6), fa.add(UnitType::WarSun, 1);
+        fb.add(UnitType::Dreadnought, 2), fb.add(UnitType::Carrier, 2), fb.add(UnitType::Fighter, 8), fb.add(UnitType::WarSun, 1);
+        Force ga, gd;
+        ga.add(UnitType::Infantry, 5), ga.add(UnitType::Mech, 2);
+        gd.add(UnitType::Infantry, 4), gd.add(UnitType::Mech, 1), gd.add(UnitType::PDS, 1), gd.add(UnitType::SpaceDock, 1);
+        int mecPlanet = -1;
+        for (int16_t x : gb.systems[size_t(mec)].planets) mecPlanet = x;
+        for (int art = 0; art < retro::kTilesets; ++art) {
+            if (art != 0 && !retro::tilesetAvailable(art)) continue;
+            retro::setTileset(art);
+            for (int shape = 0; shape < 2; ++shape) {
+                if (shape == 0 && art != 1) continue;  // (640 x 480: Retrowave's own chunky path)
+                const float scale = shape == 0 ? 1.f : 1.5f;
+                Canvas::screenScale() = scale;
+                ++Canvas::scaleGeneration();
+                for (int kind = 0; kind < 2; ++kind) {  // 0 space, 1 ground
+                    if (kind == 1 && mecPlanet < 0) continue;
+                    battle::SpaceBattle s0, s1;
+                    battle::GroundBattle g0, g1;
+                    const uint32_t t0 = 100000;
+                    if (kind == 0) {
+                        s0.start(gb, mec, 0, 1, fa, fb, t0, 1.f);
+                        s1.start(gb, mec, 0, 1, fa, fb, t0, 1.f);
+                    } else {
+                        g0.start(gb, mec, mecPlanet, 0, 1, ga, gd, t0, 1.f);
+                        g1.start(gb, mec, mecPlanet, 0, 1, ga, gd, t0, 1.f);
+                    }
+                    const std::vector<int8_t> d1 = {3, 8, 9, 2, 10, 6, 7}, n1 = {9, 9, 5, 5, 3, 3, 7};
+                    const Rect area{0, 22, 420, 366};
+                    Canvas a(640, 480, scale);
+                    int frames = 0;
+                    for (uint32_t t = 0; t <= 9600; t += 100) {
+                        const uint32_t now = t0 + t;
+                        if (t == 1000) kind == 0 ? (s0.roll(0, d1, n1, 4, now, 1600), s1.roll(0, d1, n1, 4, now, 1600))
+                                                 : (g0.roll(0, d1, n1, 3, now, 1600), g1.roll(0, d1, n1, 3, now, 1600));
+                        if (t == 3000) {
+                            if (kind == 0) {
+                                for (battle::SpaceBattle* b : {&s0, &s1}) {
+                                    b->destroyed(1, UnitType::Fighter, 3, now);
+                                    b->damaged(1, UnitType::Dreadnought, 1, now);
+                                    b->destroyed(1, UnitType::WarSun, 1, now);  // (the ripple)
+                                }
+                            } else {
+                                for (battle::GroundBattle* b : {&g0, &g1}) {
+                                    b->destroyed(1, UnitType::Infantry, 2, now);
+                                    b->damaged(1, UnitType::Mech, 1, now);
+                                }
+                            }
+                        }
+                        if (t == 7000) kind == 0 ? (s0.end(0, "Attacker wins", now), s1.end(0, "Attacker wins", now))
+                                                 : (g0.end(0, "Attacker wins", now), g1.end(0, "Attacker wins", now));
+                        pcolours::setNow(now);
+                        a.verticalGradient(0, 0, 640, 480, rgb(10, 30, 60), rgb(60, 20, 30));
+                        dl::DrawList l;
+                        Canvas r(640, 480, scale, a.pw(), a.ph(), &l);
+                        r.verticalGradient(0, 0, 640, 480, rgb(10, 30, 60), rgb(60, 20, 30));
+                        const std::string confirm = t >= 7000 ? "A: Continue" : "";
+                        if (kind == 0) {
+                            s0.draw(a, gb, area, now, confirm);
+                            s1.draw(r, gb, area, now, confirm);
+                        } else {
+                            g0.draw(a, gb, area, now, confirm);
+                            g1.draw(r, gb, area, now, confirm);
+                        }
+                        const bool look = t == 300 || t == 2000 || t == 3600 || t == 4400 || t == 6000 || t == 8000 || t == 9600;
+                        if (!look) continue;
+                        Canvas b(640, 480, scale);
+                        dl::replay(b, l);
+                        cmds += l.cmds.size();
+                        texs += l.texs.size();
+                        ++pictures;
+                        ++frames;
+                        int n = 0, x0 = a.pw(), y0 = a.ph(), x1 = -1, y1 = -1;
+                        for (int y = 0; y < a.ph(); ++y)
+                            for (int x = 0; x < a.pw(); ++x)
+                                if (a.pixels()[size_t(y) * size_t(a.pw()) + size_t(x)] != b.pixels()[size_t(y) * size_t(a.pw()) + size_t(x)]) {
+                                    ++n;
+                                    x0 = std::min(x0, x), y0 = std::min(y0, y), x1 = std::max(x1, x), y1 = std::max(y1, y);
+                                }
+                        int layers = 0;
+                        for (const dl::Cmd& k : l.cmds) layers += k.op == dl::Op::LayerBegin;
+                        const std::string tag = std::string(kind ? "ground" : "space") + "_t" + std::to_string(art) + "_s" + std::to_string(shape) +
+                                                "_" + std::to_string(t);
+                        if (n || layers < 1) {
+                            ++differ;
+                            std::printf("drawlist: battle %s differs in %d pixels (%d,%d)-(%d,%d), %zu pieces, %d layers\n", tag.c_str(), n, x0, y0, x1, y1,
+                                        l.cmds.size(), layers);
+                            savePpm(a, outDir + "/dl_" + tag + "_direct.ppm");
+                            savePpm(b, outDir + "/dl_" + tag + "_replay.ppm");
+                        } else if (t == 3600 || t == 4400) {
+                            savePpm(b, outDir + "/dl_" + tag + ".ppm");
+                        }
+                    }
+                    (void)frames;
+                }
+            }
+        }
+    }
+    // (0.91.5) the cards revealed large - Mobius's objectives (enlarged, squeezed in the turn) and a Twilight's Fall card -
+    // at each moment of the reveal, recorded and drawn back
+    {
+        int obj = -1;
+        for (int i = 0; i < kObjectiveCount && obj < 0; ++i)
+            if (artcard::has(artcard::Kind::Objective, i)) obj = i;
+        tfcards::Face face;
+        face.title = "Star Forge";
+        face.sub = "Ability";
+        face.text = "ACTION: Spend 1 token from your strategy pool to place 2 fighters or 1 destroyer in a system that contains 1 of your war suns.";
+        for (float scale : {1.f, 2.25f}) {
+            Canvas::screenScale() = scale;
+            ++Canvas::scaleGeneration();
+            for (int age : {100, 300, 500, 700, 800, 900, 1000, 1100, 1300}) {
+                for (int which = 0; which < 2; ++which) {
+                    if (which == 0 && obj < 0) continue;
+                    const uint32_t now = 50000u + uint32_t(age);
+                    const Rect r{220, 60, 200, which == 0 ? 303 : 280};
+                    auto drawIt = [&](Canvas& c) {
+                        c.verticalGradient(0, 0, 640, 480, rgb(20, 20, 40), rgb(50, 10, 30));
+                        if (which == 0)
+                            artcard::reveal(c, artcard::Kind::Objective, obj, r, age, now,
+                                            [](Canvas& cc, Rect rr, int a, void*) { artcard::back(cc, 1, rr, a); }, nullptr);
+                        else
+                            tfcards::reveal(c, tfcards::Kind::Ability, face, r, age, now);
+                    };
+                    Canvas a(640, 480, scale);
+                    drawIt(a);
+                    dl::DrawList l;
+                    Canvas rc(640, 480, scale, a.pw(), a.ph(), &l);
+                    drawIt(rc);
+                    Canvas b(640, 480, scale);
+                    dl::replay(b, l);
+                    cmds += l.cmds.size();
+                    texs += l.texs.size();
+                    ++pictures;
+                    int n = 0;
+                    for (int i = 0; i < a.pw() * a.ph(); ++i) n += a.pixels()[i] != b.pixels()[i];
+                    const std::string tag = std::string(which ? "tfcard" : "artcard") + "_s" + std::to_string(int(scale * 100)) + "_" + std::to_string(age);
+                    if (n || l.tainted) {
+                        ++differ;
+                        std::printf("drawlist: %s differs in %d pixels%s\n", tag.c_str(), n, l.tainted ? " (drawn on the recording's pixels)" : "");
+                        savePpm(a, outDir + "/dl_" + tag + "_direct.ppm");
+                        savePpm(b, outDir + "/dl_" + tag + "_replay.ppm");
+                    } else if (age == 900) {
+                        savePpm(b, outDir + "/dl_" + tag + ".ppm");
+                    }
+                }
+            }
+        }
+    }
     retro::setTileset(saved);
     Canvas::screenScale() = 1.f;
     ++Canvas::scaleGeneration();
@@ -5701,6 +5931,209 @@ int glCheck(const std::string& outDir) {
                 }
             }
         }
+    }
+    // (0.91.5, Step 3 part 3) the battles: their layers and effects (the chunky pass, the grade, the ripple, the hex cut) on the
+    // card against the same list drawn on a canvas
+    {
+        Force fa, fb;
+        fa.add(UnitType::Flagship, 1), fa.add(UnitType::Dreadnought, 2), fa.add(UnitType::Carrier, 1), fa.add(UnitType::Cruiser, 2);
+        fa.add(UnitType::Destroyer, 2), fa.add(UnitType::Fighter, 6), fa.add(UnitType::WarSun, 1);
+        fb.add(UnitType::Dreadnought, 2), fb.add(UnitType::Carrier, 2), fb.add(UnitType::Fighter, 8), fb.add(UnitType::WarSun, 1);
+        Force ga, gd;
+        ga.add(UnitType::Infantry, 5), ga.add(UnitType::Mech, 2);
+        gd.add(UnitType::Infantry, 4), gd.add(UnitType::Mech, 1), gd.add(UnitType::PDS, 1), gd.add(UnitType::SpaceDock, 1);
+        int mecPlanet = -1;
+        for (int16_t x : g.systems[size_t(mec)].planets) mecPlanet = x;
+        for (int art = 0; art < retro::kTilesets; ++art) {
+            if (art != 0 && !retro::tilesetAvailable(art)) continue;
+            if (const char* only = std::getenv("TI4_GLCHECK_ART"); only && std::atoi(only) != art) continue;
+            retro::setTileset(art);
+            const float scale = 1.5f;
+            Canvas::screenScale() = scale;
+            ++Canvas::scaleGeneration();
+            for (int kind = 0; kind < 2; ++kind) {
+                if (kind == 1 && mecPlanet < 0) continue;
+                battle::SpaceBattle sb;
+                battle::GroundBattle gb;
+                const uint32_t t0 = 100000;
+                if (kind == 0) sb.start(g, mec, 0, 1, fa, fb, t0, 1.f);
+                else gb.start(g, mec, mecPlanet, 0, 1, ga, gd, t0, 1.f);
+                const std::vector<int8_t> d1 = {3, 8, 9, 2, 10, 6, 7}, n1 = {9, 9, 5, 5, 3, 3, 7};
+                const Rect area{0, 22, 420, 366};
+                for (uint32_t t = 0; t <= 4400; t += 40) {
+                    const uint32_t now = t0 + t;
+                    if (t == 1000) kind == 0 ? sb.roll(0, d1, n1, 4, now, 1600) : gb.roll(0, d1, n1, 3, now, 1600);
+                    if (t == 3000) {
+                        if (kind == 0) sb.destroyed(1, UnitType::WarSun, 1, now), sb.destroyed(1, UnitType::Fighter, 3, now);
+                        else gb.destroyed(1, UnitType::Infantry, 2, now);
+                    }
+                    pcolours::setNow(now);
+                    Canvas a(640, 480, scale);
+                    dl::DrawList l;
+                    Canvas r(640, 480, scale, a.pw(), a.ph(), &l);
+                    r.verticalGradient(0, 0, 640, 480, rgb(10, 30, 60), rgb(60, 20, 30));
+                    if (kind == 0) sb.draw(r, g, area, now, "");
+                    else gb.draw(r, g, area, now, "");
+                    if (t != 2000 && t != 4400) continue;
+                    a.clear(0);
+                    dl::replay(a, l);
+                    std::vector<uint32_t> gpu;
+                    if (!plat->testMapPixels(l, gpu)) {
+                        ++skipped;
+                        continue;
+                    }
+                    ++pictures;
+                    double sum = 0;
+                    int far = 0, worst = 0;
+                    Canvas d(640, 480, scale);
+                    for (int i = 0; i < a.pw() * a.ph(); ++i) {
+                        const uint32_t p = a.pixels()[i], q = gpu[size_t(i)];
+                        d.pixels()[i] = q;
+                        int mm = 0;
+                        for (int sh = 0; sh < 24; sh += 8) mm = std::max(mm, std::abs(int((p >> sh) & 255) - int((q >> sh) & 255)));
+                        sum += mm;
+                        far += mm > 64;
+                        worst = std::max(worst, mm);
+                    }
+                    const double mean = sum / double(a.pw() * a.ph());
+                    worstMean = std::max(worstMean, mean);
+                    int layers = 0;
+                    for (const dl::Cmd& k : l.cmds) layers += k.op == dl::Op::LayerBegin;
+                    const std::string tag = std::string(kind ? "ground" : "space") + "_t" + std::to_string(art) + "_" + std::to_string(t);
+                    std::printf("glcheck: battle %s %dx%d: mean difference %.2f, %d pixels by more than 64 (%.2f%%), worst %d; %zu pieces, %d layers\n",
+                                tag.c_str(), a.pw(), a.ph(), mean, far, 100.0 * far / double(a.pw() * a.ph()), worst, l.cmds.size(), layers);
+                    savePpm(a, outDir + "/gl_" + tag + "_cpu.ppm");
+                    savePpm(d, outDir + "/gl_" + tag + "_gpu.ppm");
+                }
+            }
+        }
+    }
+    // (0.91.5) the cards revealed large: enlarged and squeezed by the card
+    {
+        int obj = -1;
+        for (int i = 0; i < kObjectiveCount && obj < 0; ++i)
+            if (artcard::has(artcard::Kind::Objective, i)) obj = i;
+        tfcards::Face face;
+        face.title = "Star Forge";
+        face.sub = "Ability";
+        face.text = "ACTION: Spend 1 token from your strategy pool to place 2 fighters or 1 destroyer in a system that contains 1 of your war suns.";
+        const float scale = 1.5f;
+        Canvas::screenScale() = scale;
+        ++Canvas::scaleGeneration();
+        for (int age : {300, 800, 1000, 1300})
+            for (int which = 0; which < 2; ++which) {
+                if (which == 0 && obj < 0) continue;
+                const uint32_t now = 50000u + uint32_t(age);
+                const Rect r{220, 60, 200, which == 0 ? 303 : 280};
+                dl::DrawList l;
+                Canvas a(640, 480, scale);
+                Canvas rc(640, 480, scale, a.pw(), a.ph(), &l);
+                rc.verticalGradient(0, 0, 640, 480, rgb(20, 20, 40), rgb(50, 10, 30));
+                if (which == 0)
+                    artcard::reveal(rc, artcard::Kind::Objective, obj, r, age, now, [](Canvas& cc, Rect rr, int al, void*) { artcard::back(cc, 1, rr, al); },
+                                    nullptr);
+                else
+                    tfcards::reveal(rc, tfcards::Kind::Ability, face, r, age, now);
+                a.clear(0);
+                dl::replay(a, l);
+                std::vector<uint32_t> gpu;
+                if (!plat->testMapPixels(l, gpu)) {
+                    ++skipped;
+                    continue;
+                }
+                ++pictures;
+                double sum = 0;
+                int far = 0;
+                Canvas d(640, 480, scale);
+                for (int i = 0; i < a.pw() * a.ph(); ++i) {
+                    const uint32_t p = a.pixels()[i], q = gpu[size_t(i)];
+                    d.pixels()[i] = q;
+                    int mm = 0;
+                    for (int sh = 0; sh < 24; sh += 8) mm = std::max(mm, std::abs(int((p >> sh) & 255) - int((q >> sh) & 255)));
+                    sum += mm;
+                    far += mm > 64;
+                }
+                const double mean = sum / double(a.pw() * a.ph());
+                worstMean = std::max(worstMean, mean);
+                const std::string tag = std::string(which ? "tfcard_" : "artcard_") + std::to_string(age);
+                std::printf("glcheck: %s: mean difference %.2f, %d pixels by more than 64; %zu pieces\n", tag.c_str(), mean, far, l.cmds.size());
+                savePpm(a, outDir + "/gl_" + tag + "_cpu.ppm");
+                savePpm(d, outDir + "/gl_" + tag + "_gpu.ppm");
+            }
+    }
+    // (0.91.5) whole game frames recorded for the card (the map, the panels, the screens over the game) - a watched game in
+    // two tilesets at 16:9, the objectives, the log, a tile and the menu opened along the way
+    for (int art : {1, 2}) {
+        if (!retro::tilesetAvailable(art)) continue;
+        if (const char* only = std::getenv("TI4_GLCHECK_ART"); only && std::atoi(only) != art) continue;
+        retro::setTileset(art);
+        setenv("TI4_FAKEMAP", "1", 1);
+        setenv("TI4_SCALE", "1.5", 1);
+        setenv("TI4_SCREENW", "854", 1);
+        if (!std::getenv("TI4_BOTWAIT")) setenv("TI4_BOTWAIT", "6", 1);
+        std::unique_ptr<Platform> hp = makeHeadlessPlatform("", outDir);
+        Settings settings;
+        settings.setInt("ai_speed", 1);
+        App app(*hp, settings);
+        GameSession::savePath() = outDir + "/glcheck_save.ti4";
+        std::unique_ptr<GameSession> session(new GameSession());
+        ti::Setup st;
+        st.players = 6;
+        st.human = -1;
+        st.seed = 55u + uint32_t(art);
+        if (!session->startNew(st)) continue;
+        GameSession* sp = session.get();
+        std::unique_ptr<Scene> scene = makeGameScene(std::move(session));
+        Input in;
+        Canvas c(854, 480, 1.5f);
+        uint32_t t = 1000;
+        static const struct {
+            int at;
+            Btn b;
+        } kKeys[] = {{150, Btn::X}, {200, Btn::B}, {260, Btn::Y}, {310, Btn::B}, {460, Btn::R2}, {475, Btn::A}, {540, Btn::B}, {560, Btn::B},
+                     {600, Btn::Menu}, {650, Btn::B}};
+        for (int frame = 0; frame < 700 && !sp->over(); ++frame) {
+            t += 16;
+            in.beginFrame();
+            in.update(t);
+            for (const auto& k : kKeys) {
+                if (frame == k.at) in.handle(k.b, true, t);
+                if (frame == k.at + 1) in.handle(k.b, false, t);
+            }
+            scene->update(app, in, t);
+            drawTop(*scene, app, c, t);  // (a whole frame: drawn here from its list)
+            if (frame != 120 && frame != 174 && frame != 274 && frame != 499 && frame != 624) continue;
+            if (!app.pictureRecorded()) continue;
+            std::vector<uint32_t> gpu;
+            if (!plat->testMapPixels(app.mapList(), gpu)) {
+                ++skipped;
+                continue;
+            }
+            ++pictures;
+            double sum = 0;
+            int far = 0, worst = 0;
+            Canvas d(854, 480, 1.5f);
+            for (int i = 0; i < c.pw() * c.ph(); ++i) {
+                const uint32_t p = c.pixels()[i], q = gpu[size_t(i)];
+                d.pixels()[i] = q;
+                int mm = 0;
+                for (int sh = 0; sh < 24; sh += 8) mm = std::max(mm, std::abs(int((p >> sh) & 255) - int((q >> sh) & 255)));
+                sum += mm;
+                far += mm > 64;
+                worst = std::max(worst, mm);
+            }
+            const double mean = sum / double(c.pw() * c.ph());
+            worstMean = std::max(worstMean, mean);
+            const std::string tag = "whole_t" + std::to_string(art) + "_f" + std::to_string(frame);
+            std::printf("glcheck: %s %dx%d: mean difference %.2f, %d pixels by more than 64 (%.2f%%), worst %d; %zu pieces\n", tag.c_str(), c.pw(),
+                        c.ph(), mean, far, 100.0 * far / double(c.pw() * c.ph()), worst, app.mapList().cmds.size());
+            savePpm(c, outDir + "/gl_" + tag + "_cpu.ppm");
+            savePpm(d, outDir + "/gl_" + tag + "_gpu.ppm");
+        }
+        std::remove(GameSession::savePath().c_str());
+        unsetenv("TI4_FAKEMAP");
+        unsetenv("TI4_SCALE");
+        unsetenv("TI4_SCREENW");
     }
     retro::setTileset(saved);
     plat->shutdown();

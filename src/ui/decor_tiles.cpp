@@ -7,6 +7,7 @@
 #include <cstring>
 
 #include "gfx/font.h"
+#include "ui/battle_fx.h"
 #include "ui/cards.h"
 #include "ui/icons.h"
 #include "ui/retro.h"
@@ -400,7 +401,10 @@ void paintRetro(Canvas& c, const Tile& t, float cx, float cy, float r, uint32_t 
     // large: the overlays into the same chunky pixels as the art
     if (large) {
         const int f = int(r / retro::kArtR + 0.5f);
-        if (f >= 2 && retro::on()) retro::chunky(c, Rect{int(cx - r), int(cy - r * 0.87f), int(2.f * r) + 1, int(1.74f * r) + 1}, f);
+        if (f >= 2 && retro::on()) {  // (0.91.5: recorded, the card does it in place)
+            battlefx::effectOpen(c);
+            battlefx::effectChunky(c, Rect{int(cx - r), int(cy - r * 0.87f), int(2.f * r) + 1, int(1.74f * r) + 1}, f);
+        }
     }
     hexEdge(c, cx, cy, r, rgb(232, 44, 48), std::max(1.5f, 2.6f * sc), 230);
     if (!large) return;

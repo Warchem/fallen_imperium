@@ -9,6 +9,7 @@
 #include <vector>
 
 class Canvas;
+struct Rect;
 
 namespace battlefx {
 
@@ -42,5 +43,37 @@ void tear(Canvas& c, float x, float y, float halfW, float halfH, uint32_t seed, 
 void river(Canvas& c, const float* xs, const float* ys, int n, float w, uint32_t col, int alpha);
 // A filled ellipse (screen units).
 void ellipse(Canvas& c, float x, float y, float rx, float ry, uint32_t col, int alpha);
+
+// (0.91.5, the plan after 0.90.0, Step 3 part 3) The battles' frame, drawn directly or recorded for the graphics card
+// (gfx/drawlist.h): the fight is a layer of its own over the battle area - the backdrop, everything in the fight, Retrowave's
+// chunky pixels or the painted tilesets' grade over the hex's box (an effect over what is there), the ripple, and outside the
+// hex what was there before. Drawing directly does it all on the canvas's pixels; recording keeps the same steps as layers
+// whose replay on a canvas is the very same code (TI4_UITEST_ONLY=drawlist checks the battles pixel for pixel).
+struct Stage {
+    std::vector<uint32_t> saved;  // (drawn directly) what was under the area
+    int x0 = 0, y0 = 0, x1 = 0, y1 = 0;  // the area in real pixels, on the canvas
+};
+// Opens the fight over `area` (game units; the canvas's clip is set to it). false: the area is off the canvas - draw nothing.
+bool stageOpen(Canvas& c, Rect area, Stage& st);
+// The backdrop (a canvas made at this canvas's scale for the area), its top left at the area's. key / version: the
+// graphics card's copy of it (a new version whenever it is made again).
+void stageBackdrop(Canvas& c, Rect area, const Canvas& bg, uint64_t key, uint64_t version);
+// The chunky / grade pass over the hex's box: opened before the fight is drawn, closed (once) after it by one of these.
+void effectOpen(Canvas& c);
+void effectChunky(Canvas& c, Rect box, int factor);  // retro::chunky
+void effectGrade(Canvas& c, Rect box, uint32_t grain);  // voidfall::grade
+void effectNone(Canvas& c);
+// The ripple: rows shifted back and forth by a gravity wave (amp: how far, game units; reach: the wave front's distance from
+// its centre row; t: ms in the hour).
+struct Ripple {
+    bool on = false;
+    float amp = 0.f, reach = 0.f, centre = 0.f, t = 0.f;
+};
+// Closes the fight: the ripple over the area, then outside the hex (centre cx, cy, corner radius R; game units) what was
+// there before.
+void stageClose(Canvas& c, Rect area, Stage& st, float cx, float cy, float R, const Ripple& rp);
+// The ripple's rows on a canvas (real pixels: the area x0..y1, inside the canvas's clip); scale 0: the 640 x 480 picture.
+void rippleRows(Canvas& c, int x0, int y0, int x1, int y1, const Ripple& rp, float scale);
+int rippleShift(int y, const Ripple& rp, float scale);  // (one real-pixel row's shift)
 
 }  // namespace battlefx

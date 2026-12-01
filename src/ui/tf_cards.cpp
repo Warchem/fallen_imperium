@@ -1040,43 +1040,11 @@ const Image* backImage(const Canvas& c, Kind k, Rect r) {
 // img drawn kx as wide and ky as tall, centred on (cx, cy) (game units), its colours times shade (a card turning away darkens)
 void squeezed(Canvas& c, const Image& img, float cx, float cy, float kx, float ky, float shade, int alpha) {
     // (0.91.x, Step 2: per pixel it was float maths - 8-11 ms a frame at 1080p) the columns' sources worked out once, the
-    // pixels mixed two channels at a time in integers
-    static thread_local Image out;
-    out.w = std::max(1, int(float(img.w) * kx + 0.5f));
-    out.h = std::max(1, int(float(img.h) * ky + 0.5f));
-    out.px.resize(size_t(out.w) * size_t(out.h));
+    // pixels mixed two channels at a time in integers; (0.91.5) in the canvas (pxStretch mode 1) - recorded, the card squeezes it
+    const int w = std::max(1, int(float(img.w) * kx + 0.5f)), h = std::max(1, int(float(img.h) * ky + 0.5f));
     const uint32_t sh = uint32_t(std::max(0.f, std::min(1.f, shade)) * 256.f);
-    std::vector<int> x0s(size_t(out.w)), x1s(size_t(out.w));
-    std::vector<uint32_t> ts(size_t(out.w));
-    for (int x = 0; x < out.w; ++x) {
-        const float fx = std::max(0.f, (float(x) + 0.5f) / kx - 0.5f);
-        x0s[size_t(x)] = std::min(img.w - 1, int(fx));
-        x1s[size_t(x)] = std::min(img.w - 1, x0s[size_t(x)] + 1);
-        ts[size_t(x)] = uint32_t((fx - float(int(fx))) * 256.f);
-    }
-    for (int y = 0; y < out.h; ++y) {
-        const int sy = std::min(img.h - 1, int((float(y) + 0.5f) / ky));
-        const uint32_t* row = &img.px[size_t(sy) * img.w];
-        uint32_t* o = &out.px[size_t(y) * out.w];
-        for (int x = 0; x < out.w; ++x) {
-            const uint32_t p = row[x0s[size_t(x)]], q = row[x1s[size_t(x)]];
-            if (((p | q) >> 24) == 0) {
-                o[x] = 0;
-                continue;
-            }
-            const uint32_t t = ts[size_t(x)], u = 256 - t;
-            const uint32_t rb = (((p & 0x00FF00FFu) * u + (q & 0x00FF00FFu) * t) >> 8) & 0x00FF00FFu;
-            const uint32_t ag = ((((p >> 8) & 0x00FF00FFu) * u + ((q >> 8) & 0x00FF00FFu) * t)) & 0xFF00FF00u;
-            uint32_t v = ag | rb;
-            if (sh < 256) {  // (darkening as it turns away: the colour, not the coverage)
-                const uint32_t crb = (((v & 0x00FF00FFu) * sh) >> 8) & 0x00FF00FFu, cg = (((v & 0x0000FF00u) * sh) >> 8) & 0x0000FF00u;
-                v = (v & 0xFF000000u) | crb | cg;
-            }
-            o[x] = v;
-        }
-    }
     const float s = std::max(0.01f, c.scale());
-    c.blit(out, int(std::lround(cx - float(out.w) / s * 0.5f)), int(std::lround(cy - float(out.h) / s * 0.5f)), alpha);
+    c.pxStretch(img, c.X(int(std::lround(cx - float(w) / s * 0.5f))), c.Y(int(std::lround(cy - float(h) / s * 0.5f))), w, h, int(sh), alpha, 1, kx, ky);
 }
 }  // namespace
 

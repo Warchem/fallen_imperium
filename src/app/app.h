@@ -14,7 +14,7 @@
 #include "gfx/drawlist.h"
 #include "platform/platform.h"
 
-#define TI4_VERSION "0.91.4"
+#define TI4_VERSION "0.91.5"
 #if defined(_WIN32) || defined(TI4_SDL2)
 #define TI4_STAGE "Stage 12: PC edition \xC2\xB7 Pre-Beta"
 #else
@@ -113,7 +113,18 @@ public:
     bool mapRecorded() const { return mapUsed_; }  // (this frame's map went to the card)
     const dl::DrawList& mapList() const { return mapList_; }
     void testMapOff(bool off) { mapOff_ = off; }    // (tests: the same frame with the map on the processor)
-    void testMapFrame() { mapUsed_ = false; }       // (tests that draw scenes themselves: a new frame)
+    void testMapFrame() { mapUsed_ = pictureUsed_ = false; }  // (tests that draw scenes themselves: a new frame)
+    // (0.91.5, Step 3 part 3) The whole picture drawn by the graphics card: a canvas with `like`'s units recording into the
+    // map's list (one list for the frame - the map, then everything over it), at the window's own pixels. The frame is then
+    // the list alone - the canvases aren't shown. A scene asks for one per canvas it draws on (the game layer, the screens
+    // over it laid out for 480 units: the same list). nullptr: not this frame - draw as before.
+    Canvas* pictureRecorder(const Canvas& like);
+    bool pictureRecorded() const { return pictureUsed_; }
+    void dropPicture() {  // (a scene that couldn't get a recorder for each of its canvases: this frame as before)
+        mapList_.clear();
+        mapUsed_ = pictureUsed_ = false;
+    }
+    void testPictureOff(bool off) { pictureOff_ = off; }  // (tests: the map alone on the card, the rest on the processor)
 
     const std::deque<KeyLogEntry>& keyLog() const { return keyLog_; }
     float fps() const { return fps_; }
@@ -150,6 +161,8 @@ private:
     dl::DrawList mapList_;                // (0.91.4) this frame's map for the graphics card
     std::unique_ptr<Canvas> mapRec_;      // the canvas recording it
     bool mapUsed_ = false, mapOff_ = false;
+    std::unique_ptr<Canvas> picRec_[2];  // (0.91.5) the canvases recording the whole picture (the game layer's units, the 480-unit screens')
+    bool pictureUsed_ = false, pictureOff_ = false;
 };
 
 // Screens

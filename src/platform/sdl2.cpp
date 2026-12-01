@@ -395,7 +395,10 @@ public:
         destH = d.h;
         return d.w > 0 && d.h > 0;
     }
-    void setMapLayer(const dl::DrawList* l) override { mapLayer_ = l; }
+    void setMapLayer(const dl::DrawList* l, bool whole) override {
+        mapLayer_ = l;
+        wholeLayer_ = l && whole;
+    }
     bool testMapPixels(const dl::DrawList& l, std::vector<uint32_t>& out) override {
         if (!ctx_) return false;
         int ow = kW, oh = kH;
@@ -512,8 +515,9 @@ public:
             unitsW_ = c.fullWidth();
             unitsH_ = c.height();
             dest_ = placeFor(w, h, ow, oh);
-            glp_.setUnderlay(rotate180 ? nullptr : mapLayer_);  // (0.91.4)
+            glp_.setUnderlay(rotate180 ? nullptr : mapLayer_, !rotate180 && wholeLayer_);  // (0.91.4; 0.91.5: or the whole picture)
             mapLayer_ = nullptr;
+            wholeLayer_ = false;
             if (glp_.draw(src, w, h, ow, oh, dest_.x, dest_.y, dest_.w, dest_.h)) {
                 api_.GL_SwapWindow(win_);
                 return;
@@ -653,6 +657,7 @@ private:
     SDL_GLContext ctx_ = nullptr;  // (0.91.3) the OpenGL presentation's context
     glp::Presenter glp_;
     const dl::DrawList* mapLayer_ = nullptr;  // (0.91.4) for the next present()
+    bool wholeLayer_ = false;                 // (0.91.5) it is the whole picture
 
     bool fullscreen() const { return win_ && (api_.GetWindowFlags(win_) & SDL_WINDOW_FULLSCREEN); }
 

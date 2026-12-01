@@ -1,3 +1,4 @@
+#include "ui/battle_fx.h"
 #include "ui/superweapon_ui.h"
 #include "ui/pharadn_ui.h"
 #include "ui/tile_view.h"
@@ -440,7 +441,8 @@ int g_unitBlock = 0;
 void pixelate(Canvas& c, float x, float y, float size) {
     if (g_unitBlock < 2) return;
     const int h = int(size * 0.62f) + 2;
-    retro::chunky(c, Rect{int(x) - h, int(y) - h, 2 * h, 2 * h}, g_unitBlock);
+    battlefx::effectOpen(c);  // (0.91.5: recorded, the card does it in place)
+    battlefx::effectChunky(c, Rect{int(x) - h, int(y) - h, 2 * h, 2 * h}, g_unitBlock);
 }
 
 // Retrowave (0.49.0): the unit as pixel art (the battles' sprites) on its own little grid of g_unitBlock blocks.

@@ -19,6 +19,7 @@
 #include "game/league_run.h"
 #include "game/leagues.h"
 #include "game/session.h"
+#include "gfx/drawlist.h"
 #include "gfx/font.h"
 #include "engine/deal.h"
 #include "engine/personality.h"
@@ -479,18 +480,37 @@ public:
     // a smaller size is chosen; the very canvas c at Extra large). What is laid out for the 480-unit screen - the menus and
     // screens over the game, a full-screen question, the cut scenes, the expanded tile, the hand-over screen, the game-start
     // reveal - goes on c, over a copy of the game layer: the map stays as it was under them.
-    void draw(App& app, Canvas& c, uint32_t now) override {
-        Canvas& s = app.sizedCanvas();
-        const bool sized = &s != &c;
-        popK_ = sized ? kPopK * c.scale() / s.scale() : kPopK;  // (the window keeps its size on the screen)
-        legacyCanvas_ = &c;
+    void draw(App& app, Canvas& c0, uint32_t now) override {
+        Canvas& s0 = app.sizedCanvas();
+        const bool sized = &s0 != &c0;
+        popK_ = sized ? kPopK * c0.scale() / s0.scale() : kPopK;  // (the window keeps its size on the screen)
+        legacyCanvas_ = &c0;
         inLegacy_ = false;
+        // (0.91.5, the plan after 0.90.0, Step 3 part 3) the whole frame drawn by the graphics card: the game layer and the
+        // screens over it recorded into the map's list (App::pictureRecorder) - unless this frame has something the card
+        // can't draw (pictureOnCard)
+        Canvas* rs = pictureOnCard(now) ? app.pictureRecorder(s0) : nullptr;
+        Canvas* rc = rs && sized ? app.pictureRecorder(c0) : rs;
+        if (rs && !rc) {
+            app.dropPicture();
+            rs = nullptr;
+        }
+        Canvas& s = rs ? *rs : s0;
+        Canvas& c = rs ? *rc : c0;
         setLayout(s);
         Canvas* out = drawGame(app, s, c, now);
         if (intro_) transition::drawReveal(toLegacy(s, c, out), introStart_ ? now - introStart_ : 0);
         if (out == &s && sized) app.showSized();
         legacyShown_ = sized && out == &c;
         setLayout(s);  // (the mouse and the next update: the game layer's units)
+    }
+    // (0.91.5) whether this frame can be drawn by the graphics card: not while the map's own pixels are worked on (the
+    // Fracture's crimson and ripple), nor in the moments drawn on the processor's pixels (the War Sun scene)
+    bool pictureOnCard(uint32_t now) const {
+        if (crimsonOf(now) > 0.f || (mapFx_.on(now) && now - mapFx_.start >= mapFx_.rippleAt)) return false;
+        const bool shown = session_->holding() || int32_t(now - card_.until) < 0;
+        if (shown && card_.kind == 22) return false;  // (the War Sun scene)
+        return true;
     }
     // the layout's size in units (W(), H(), mapW(), hintY() and the question panel follow it)
     static void setLayout(const Canvas& c) {
@@ -596,9 +616,10 @@ public:
         // each fogged tile's own small canvas: map_fog.cpp.)
         const float crimson = crimsonOf(now);
         const bool mapRipple = mapFx_.on(now) && now - mapFx_.start >= mapFx_.rippleAt;
-        Canvas* gm = crimson <= 0.f && !mapRipple ? app.mapRecorder(s) : nullptr;
+        // (0.91.5: the whole frame recorded - the map goes into the same list first)
+        Canvas* gm = c.recording() ? &c : crimson <= 0.f && !mapRipple ? app.mapRecorder(s) : nullptr;
         if (gm) {
-            c.clear(kTransparent);
+            if (gm != &c) c.clear(kTransparent);
             drawSpaceBackground(*gm, false);
         } else {
             drawSpaceBackground(c, false);
@@ -647,7 +668,11 @@ public:
         const bool mapPick = ui_ && !peek_ && ui_->mapMode();
         const bool tileShown = combat_.open && (combat_.space || ground_.active()) && !combat_.fireOnly && combat_.sys >= 0 && expanded_ < 0 &&
                                !mapPick;
-        if (tileShown) drawCombatTile(c, g, now, combatHold);
+        if (tileShown) {  // (0.91.5, Step 3 part 3) the fight drawn by the graphics card too, over the map, when it can be
+            const bool onCard = gm && ((combat_.space && battle_.active() && battle_.system() == combat_.sys && battle_.recordable()) ||
+                                       (!combat_.space && ground_.active() && ground_.planet() == combat_.planet));
+            drawCombatTile(onCard ? *gm : c, g, now, combatHold);
+        }
         heldVisible_ = combatHold && tileShown;
         ft.lap(2);
         bool agendaPanel = g.currentAgenda >= 0 || int32_t(now - agendaResultUntil_) < 0;  // (also Executive Order)
@@ -2232,7 +2257,19 @@ private:
         if (a <= 0) return;
         const Canvas& bg = planetfallScene(c.scale(), c.fullWidth());
         const size_t n = std::min(size_t(bg.pw()) * size_t(bg.ph()), size_t(c.pw()) * size_t(c.ph()));
-        if (a >= 255) std::copy(bg.pixels(), bg.pixels() + n, c.pixels());
+        if (c.recording()) {  // (0.91.5) the graphics card: its copy of the scene laid over the frame (faded in)
+            dl::Tex t;
+            t.key = uint64_t(uintptr_t(&bg)) * 0x9E3779B97F4A7C15ull ^ 0x706661ull;
+            t.version = uint64_t(Canvas::scaleGeneration()) << 32 | uint64_t(uint32_t(bg.pw()));
+            t.w = t.stride = bg.pw();
+            t.h = int(std::min(size_t(bg.ph()), n / size_t(std::max(1, bg.pw()))));
+            t.fmt = dl::Tex::Xrgb;
+            t.data = bg.pixels();
+            dl::Cmd& k = c.record(int(dl::Op::Copy));
+            k.clip[0] = k.clip[1] = 0, k.clip[2] = c.pw(), k.clip[3] = c.ph();
+            k.tex = c.recorder()->addTex(t);
+            k.alpha = a;
+        } else if (a >= 255) std::copy(bg.pixels(), bg.pixels() + n, c.pixels());
         else {
             uint32_t* px = c.pixels();
             const uint32_t* bp = bg.pixels();

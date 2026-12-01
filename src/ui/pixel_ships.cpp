@@ -238,17 +238,25 @@ void draw(Canvas& c, const Sprite& s, float cx, float cy, const Grid& g, const L
     const int x0 = snap(cx - float(s.w * f) / 2.f, g.x), y0 = snap(cy - float(s.h * f) / 2.f, g.y);
     auto block = [&](int sx, int sy, uint32_t col, int a) {  // sprite pixel (before mirroring)
         const int px = x0 + (k.faceLeft ? s.w - 1 - sx : sx) * f, py = y0 + sy * f;
-        for (int yy = 0; yy < f; ++yy) c.pxSpan(px, px + f, py + yy, col, a);
+        c.pxFillRect(px, py, px + f, py + f, col, a);  // (0.91.5: one piece, not a span per row)
     };
     // which windows are dark this moment (each blinks on its own beat)
     const uint32_t beat = now / 700u;
     for (int y = 0; y < s.h; ++y)
-        for (int x = 0; x < s.w; ++x) {
+        for (int x = 0; x < s.w;) {  // (0.91.5: a run of one colour as one rectangle - the same pixels, fewer pieces for the card)
             uint32_t col = s.px[size_t(y) * size_t(s.w) + size_t(x)];
-            if (!col) continue;
+            if (!col) {
+                ++x;
+                continue;
+            }
+            int e = x + 1;
+            while (e < s.w && s.px[size_t(y) * size_t(s.w) + size_t(e)] == col) ++e;
             col &= 0xFFFFFFu;
             if (k.whiten > 0) col = mixc(col, 0xFFFFFF, float(k.whiten) / 255.f);
-            block(x, y, col, k.alpha);
+            const int ax = k.faceLeft ? s.w - e : x;  // (mirrored: the run's other end first)
+            const int px = x0 + ax * f, py = y0 + y * f;
+            c.pxFillRect(px, py, px + (e - x) * f, py + f, col, k.alpha);
+            x = e;
         }
     for (int idx : s.lights) {
         const uint32_t h = hash32(uint32_t(idx) * 31u + k.seed + beat * 7919u);
@@ -418,7 +426,7 @@ void drawPixelized(Canvas& c, const Pixelized& p, float x, float y, const Grid& 
             int e = sx + 1;
             while (e < s.w && row[e] == row[sx]) ++e;  // a run of one colour: one span per row of the block
             const int a = alpha * int(row[sx] >> 24) / 255;
-            for (int yy = 0; yy < f; ++yy) c.pxSpan(x0 + sx * f, x0 + e * f, y0 + sy * f + yy, row[sx] & 0xFFFFFFu, a);
+            c.pxFillRect(x0 + sx * f, y0 + sy * f, x0 + e * f, y0 + sy * f + f, row[sx] & 0xFFFFFFu, a);
             sx = e;
         }
     }
@@ -431,7 +439,7 @@ float dith(int gx, int gy) {
 }
 void dot(Canvas& c, const Grid& g, int gx, int gy, uint32_t col, int a) {
     const int px = g.x + gx * g.f, py = g.y + gy * g.f;
-    for (int yy = 0; yy < g.f; ++yy) c.pxSpan(px, px + g.f, py + yy, col, a);
+    c.pxFillRect(px, py, px + g.f, py + g.f, col, a);
 }
 void fireball(Canvas& c, const Grid& g, int cx, int cy, float rr, float k, uint32_t seed, uint32_t now) {
     const int n = int(std::ceil(rr * 1.25f)) + 1;

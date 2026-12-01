@@ -88,11 +88,20 @@ void backdrop(Canvas& c, uint32_t now, bool alert, int y0, int y1) {
     const Rect clip = c.pxClip();
     const int xa = std::max(0, clip.x), xb = std::min(c.pw(), clip.x + clip.w);
     const int ya = std::max(py0, clip.y), yb = std::min(py1, clip.y + clip.h);
+    if (c.recording()) {  // (0.91.5: the graphics card - the picture laid over the band, the same pixels: it is opaque)
+        const Rect keep = c.clip();
+        if (xa < xb && ya < yb) {
+            c.setClip(Rect{0, y0, c.width(), y1 - y0});
+            c.pxBlit(*img, -ox, py0 - oy);
+            c.setClip(keep);
+        }
+    } else {
     uint32_t* dst = c.pixels();
     for (int y = ya; y < yb && xa < xb; ++y) {
         const uint32_t* s = img->px.data() + size_t(y - py0 + oy) * size_t(img->w) + size_t(ox + xa);
         uint32_t* d = dst + size_t(y) * size_t(c.pw()) + size_t(xa);
         for (int x = 0, n = xb - xa; x < n; ++x) d[x] = s[x] & 0xFFFFFFu;
+    }
     }
     // a few stars twinkle
     for (uint32_t i = 0; i < 26; ++i) {

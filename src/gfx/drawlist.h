@@ -25,6 +25,7 @@ struct Tex {
         Alpha8,   // uint8_t coverage (letters, masks)
         Index16,  // uint16_t palette indices, 0 = clear (Retrowave's composed art); pal = the colours
         Trgb,     // uint32_t a canvas's own pixels: 0xTTRRGGBB premultiplied, TT = transparency (canvas.h)
+        Index8,   // (0.91.5) uint8_t palette indices, every one opaque (Mobius's cards); pal = the colours
     };
     uint64_t key = 0, version = 0;
     int w = 0, h = 0, stride = 0;  // stride in elements
@@ -50,7 +51,37 @@ enum class Op : uint8_t {
     Copy,        // tex (Trgb, a canvas's own pixels kept in the list): i: x y - copied as they are
     Island,      // tex (Trgb, kept in the list): i: x y - laid over what is there (pieces drawn on the processor: animated
                  // colours, whose shimmer works on the pixels)
+    // (0.91.5, Step 3 part 3) LAYERS: the pieces between a LayerBegin and its LayerEnd are drawn on a picture of their own
+    // (the card: an off-screen texture, clear to start with), and the LayerEnd lays it back with an effect - the passes the
+    // battles make over their own pixels (Retrowave's chunky pixels, Voidfall's grade, the ripple, the hex they are cut to).
+    // Drawn back on a canvas (replay) a layer is what the code did directly: the pieces drawn in place, then the effect in
+    // place through cpu(), and what was under the layer put back outside the hex.
+    // (0.91.5) pictures enlarged / squeezed by the card:
+    Scaled,      // tex (Index8): a picture's rows i[4]..i[5] (of its h) enlarged to i[2] x i[3] real pixels with sharp edges between its
+                 // pixels (art_card.cpp's scaled), its top left at i[0], i[1]; mode 1 dimmed (exhausted); alpha; cpu() draws it
+    Stretch,     // tex (Argb): the picture stretched to i[2] x i[3] (nearest pixel, canvas pxStretch) at i[0], i[1], its colours x
+                 // i[4] / 256; alpha; mode 1: f[0] / f[1] as wide / tall, blended across (the Twilight's Fall cards' turn)
+    LayerBegin,  // i: x0 y0 x1 y1 (its rectangle, real pixels); mode 1: a picture of its own (clear to start with, laid over
+                 // what is under it at the end - the pieces must cover what its effect reads, as a battle's backdrop does),
+                 // 0: in place (the effect works on what is there, the pieces before the layer too; inside a mode 1 layer)
+    LayerEnd,    // mode: the effect (LayerFx); i[4] 1: cut to the hex f[0..2] (centre x y, corner radius R, real pixels -
+                 // mode 1 layers); the effect's own numbers in the rest (see LayerFx); tex: its table (chunky / grade);
+                 // cpu: the effect on a canvas
 };
+
+// (0.91.5) what a LayerEnd does to its layer
+enum LayerFx : uint8_t {
+    kFxNone = 0,
+    kFxChunky = 1,  // i: x0 y0 x1 y1 (the blocks' area, clipped), f[3] block size: each block's average (a block of one colour
+                    // kept), dithered, nearest palette colour (tex: 1024 x 32 table, x = g5 << 5 | b5, y = r5)
+    kFxGrade = 2,   // i: x0 y0 x1 y1; f[3] period of the print lines, f[4] the look (voidfall.h), i[5] the grain's frame;
+                    // tex: 256 x 1 table (r g b)
+    kFxRipple = 3,  // i: x0 y0 x1 y1 (rows shifted inside x0..x1); f[3] amplitude, f[4] the wave's reach, f[5] its centre (game
+                    // units), f[6] the time (ms in the hour), f[7] the canvas's scale (0: the 640 x 480 picture)
+};
+// (a mode 1 layer's end, kFxNone or kFxRipple, cut to the hex: tex = its rows worked out by the processor for the card - a
+// picture (rows of the layer) x 3: row 0 each row's shift, 1 where the hex starts, 2 where it ends (real pixels), each
+// value + 32768 in the red (high byte) and green (low byte) channels)
 
 struct Cmd {
     Op op = Op::Fill;
@@ -87,6 +118,9 @@ struct DrawList {
     uint64_t ownedKey(int x, int y, int w, int h, uint64_t tag) const;
     static uint64_t nextVersion();
     int ownedCount = 0;
+    // (0.91.5) something asked a recording canvas for its pixels (code that works on them, unaware of the list): what it
+    // drew is missing from the list - the frame should be drawn the old way
+    bool tainted = false;
 };
 
 // A key for a picture of the game (an Image): where it is and a sample of its pixels.

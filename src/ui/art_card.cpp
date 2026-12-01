@@ -5,10 +5,12 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <string>
 #include <vector>
 
 #include "engine/data.h"
+#include "gfx/drawlist.h"
 #include "gfx/font.h"
 #include "gfx/image.h"
 #include "gfx/picture.h"
@@ -31,8 +33,9 @@ struct Strip {
     // the last frame scaled for drawing (real pixels)
     Image cache;
     int cacheFrame = -1, cacheW = 0, cacheH = 0, cacheY0 = 0, cacheY1 = 0;
+    uint32_t loads = 0;  // (0.91.5) bumped each time its picture is loaded (the graphics card's copy)
 };
-std::vector<Strip> g_strips;
+std::deque<Strip> g_strips;  // (0.91.5: a deque - a recorded piece keeps a pointer to its strip)
 uint32_t g_clock = 0;
 #ifdef __arm__
 constexpr size_t kMaxLoaded = 6;
@@ -117,6 +120,7 @@ Strip* stripNamed(const std::string& name, int cardW) {
     palettize(img, *s);
     s->frames = img.w / cardW;
     s->ok = true;
+    ++s->loads;
     return s;
 }
 
@@ -163,6 +167,58 @@ const Image& scaled(Strip& s, int cardW, int frame, int pw, int ph, int y0, int 
     }
     s.cacheFrame = frame, s.cacheW = pw, s.cacheH = ph, s.cacheY0 = y0, s.cacheY1 = y1;
     return s.cache;
+}
+
+void blitDim(Canvas& c, const Image& img, int px, int py, int alpha, bool dim);
+
+// (0.91.5) the strip's frame rows y0..y1 enlarged to pw x ph real pixels at (px, py): drawn directly (scaled, blitDim), or
+// recorded for the graphics card - the frame's palette picture (copied into the list), enlarged there the same way
+void cpuScaled(Canvas& c, const dl::Cmd& k) {
+    Strip& s = *static_cast<Strip*>(const_cast<void*>(k.src));
+    if (!s.ok) return;
+    if (k.mode & 2) {  // (the reveal's turn: enlarged to f[2] x f[3], then squeezed into i[2] x i[3] - as squeezeBlit does it)
+        const Image& img = scaled(s, int(k.f[1]), int(k.f[0]), int(k.f[2]), int(k.f[3]), k.i[4], k.i[5]);
+        c.pxStretchPx(img.px.data(), img.w, img.h, k.i[0], k.i[1], k.i[2], k.i[3], int(k.f[4]), k.alpha);
+        return;
+    }
+    blitDim(c, scaled(s, int(k.f[1]), int(k.f[0]), k.i[2], k.i[3], k.i[4], k.i[5]), k.i[0], k.i[1], k.alpha, (k.mode & 1) != 0);
+}
+// (turn: the picture made pw x ph, then squeezed into tw x th with its colours x shade / 256 - only when recording)
+void drawScaled(Canvas& c, Strip& s, int cardW, int frame, int pw, int ph, int y0, int y1, int px, int py, int alpha, bool dim,
+                int tw = 0, int th = 0, int shade = 256) {
+    if (!c.recording()) {
+        blitDim(c, scaled(s, cardW, frame, pw, ph, y0, y1), px, py, alpha, dim);
+        return;
+    }
+    if (alpha <= 0 || pw <= 0 || ph <= 0) return;
+    const Rect cl = c.pxClip();
+    if (px >= cl.x + cl.w || py >= cl.y + cl.h || px + pw <= cl.x || py + ph <= cl.y) return;
+    dl::DrawList& l = *c.recorder();
+    l.owned.emplace_back(size_t(cardW) * size_t(kH) / 4 + 256 + 1, 0u);  // (the frame's indices, then its palette)
+    std::vector<uint32_t>& o = l.owned.back();
+    uint8_t* idx = reinterpret_cast<uint8_t*>(o.data());
+    for (int y = 0; y < kH; ++y) std::memcpy(idx + size_t(y) * size_t(cardW), s.idx.data() + size_t(y) * size_t(s.w) + size_t(frame * cardW), size_t(cardW));
+    uint32_t* pal = o.data() + size_t(cardW) * size_t(kH) / 4 + 1;
+    std::memcpy(pal, s.pal, sizeof s.pal);
+    dl::Tex t;
+    uint64_t key = 1469598103934665603ull;
+    for (char ch : s.name) key = (key ^ uint64_t(uint8_t(ch))) * 1099511628211ull;
+    t.key = (key ^ uint64_t(frame) << 40) * 1099511628211ull;
+    t.version = uint64_t(s.loads);
+    t.w = t.stride = cardW;
+    t.h = kH;
+    t.fmt = dl::Tex::Index8;
+    t.data = idx;
+    t.pal = pal;
+    dl::Cmd& k = c.record(int(dl::Op::Scaled));
+    k.tex = l.addTex(t);
+    k.i[0] = px, k.i[1] = py, k.i[2] = tw > 0 ? tw : pw, k.i[3] = tw > 0 ? th : ph, k.i[4] = y0, k.i[5] = y1;
+    k.f[0] = float(frame), k.f[1] = float(cardW);
+    k.f[2] = float(pw), k.f[3] = float(ph), k.f[4] = float(tw > 0 ? shade : 256);
+    k.mode = uint8_t((dim ? 1 : 0) | (tw > 0 ? 2 : 0));
+    k.alpha = alpha;
+    k.src = &s;
+    k.cpu = cpuScaled;
 }
 
 void blitDim(Canvas& c, const Image& img, int px, int py, int alpha, bool dim) {
@@ -316,20 +372,7 @@ bool relicWords(Canvas& c, int index, Rect r, int alpha, int words) {
 
 void squeezeBlit(Canvas& c, const Image& img, float cxp, float cyp, float kx, float ky, float shadeK, int alpha) {
     const int w = std::max(1, int(float(img.w) * kx)), h = std::max(1, int(float(img.h) * ky));
-    Image out;
-    out.w = w, out.h = h;
-    out.px.resize(size_t(w) * size_t(h));
-    const int sh = int(shadeK * 256.f);
-    for (int y = 0; y < h; ++y) {
-        const int sy = std::min(img.h - 1, y * img.h / h);
-        for (int x = 0; x < w; ++x) {
-            const uint32_t p = img.px[size_t(sy) * size_t(img.w) + size_t(std::min(img.w - 1, x * img.w / w))];
-            const uint32_t a = p >> 24;
-            out.px[size_t(y) * size_t(w) + size_t(x)] =
-                (a << 24) | ((((p >> 16) & 255) * uint32_t(sh) >> 8) << 16) | ((((p >> 8) & 255) * uint32_t(sh) >> 8) << 8) | ((p & 255) * uint32_t(sh) >> 8);
-        }
-    }
-    c.pxBlit(out, int(cxp) - w / 2, int(cyp) - h / 2, alpha);
+    c.pxStretch(img, int(cxp) - w / 2, int(cyp) - h / 2, w, h, int(shadeK * 256.f), alpha);  // (0.91.5: the card stretches it when recorded)
 }
 
 // a card drawn by draw functions, captured as an image in real pixels (the reveal's turn)
@@ -378,7 +421,7 @@ bool draw(Canvas& c, Kind k, int index, Rect r, uint32_t now, int alpha, int wor
     const Rect p = c.toPx(r);
     if (!s || p.w <= 2 || p.h <= 2) return false;
     const int frame = int((now / 100u) % uint32_t(std::max(1, s->frames)));
-    blitDim(c, scaled(*s, cardW(k), frame, p.w, p.h, 0, kH), p.x, p.y, alpha, dim);
+    drawScaled(c, *s, cardW(k), frame, p.w, p.h, 0, kH, p.x, p.y, alpha, dim);
     if (words <= 0) return true;
     const int a = dim ? alpha * 3 / 5 : alpha;
     return k == Kind::Objective ? objectiveWords(c, index, r, a, words) : relicWords(c, index, r, a, words);
@@ -402,6 +445,18 @@ void picture(Canvas& c, Kind k, int index, Rect box, uint32_t now, int alpha, bo
     const int frame = int((now / 100u) % uint32_t(std::max(1, s->frames)));
     // (crop x: scale the full width of the rows, then cut)
     const float kx = float(p.w) / float(x1 - x0);
+    if (c.recording()) {  // (0.91.5: the whole width enlarged by the card, cut by the clip)
+        const int fw = int(float(cw) * kx + 0.5f);
+        const int ox = std::min(fw - p.w, std::max(0, int(float(x0) * kx + 0.5f)));
+        const Rect old = c.clip();
+        Rect cut = c.clip();
+        const int lx = std::max(cut.x, box.x), rx = std::min(cut.x + cut.w, box.x + box.w);
+        const int ty = std::max(cut.y, box.y), by = std::min(cut.y + cut.h, box.y + box.h);
+        c.setClip(Rect{lx, ty, std::max(0, rx - lx), std::max(0, by - ty)});
+        drawScaled(c, *s, cw, frame, fw, p.h, y0, y1, p.x - ox, p.y, alpha, dim);
+        c.setClip(old);
+        return;
+    }
     const Image& full = scaled(*s, cw, frame, int(float(cw) * kx + 0.5f), p.h, y0, y1);
     Image cut;
     cut.w = p.w, cut.h = p.h;
@@ -416,7 +471,7 @@ bool back(Canvas& c, int stage, Rect r, int alpha) {
     Strip* s = stripNamed(stage == 2 ? "back_2" : "back_1", kObjW);
     const Rect p = c.toPx(r);
     if (!s || p.w <= 2 || p.h <= 2) return false;
-    blitDim(c, scaled(*s, kObjW, 0, p.w, p.h, 0, kH), p.x, p.y, alpha, false);
+    drawScaled(c, *s, kObjW, 0, p.w, p.h, 0, kH, p.x, p.y, alpha, false);
     return true;
 }
 
@@ -446,8 +501,33 @@ void reveal(Canvas& c, Kind k, int index, Rect r, int age, uint32_t now, void (*
         const float th = ease(float(age - tTurn) / float(tFace - tTurn)) * kPi;
         const float kx = std::fabs(std::cos(th)), ky = 1.f + 0.05f * std::sin(th);
         const bool showBack = th < kPi * 0.5f;
-        const Image img = showBack ? capture(c, r, [&](Canvas& o, Rect rr) { backFn(o, rr, 255, ctx); })
-                                   : capture(c, r, [&](Canvas& o, Rect rr) { draw(o, k, index, rr, now, 255, 0); });
+        if (!showBack && c.recording()) {  // (0.91.5: the face enlarged and squeezed by the graphics card)
+            Strip* s = stripNamed(nameOf(k, index), cardW(k));
+            const Rect p = c.toPx(r);
+            if (s && p.w > 2 && p.h > 2) {
+                const int pw = c.unscaled() ? r.w : int(std::floor(float(r.w) * c.scale() + 0.5f));
+                const int ph = c.unscaled() ? r.h : int(std::floor(float(r.h) * c.scale() + 0.5f));
+                const float sx = std::max(0.02f, kx);
+                const int w = std::max(1, int(float(pw) * sx)), h = std::max(1, int(float(ph) * ky));
+                const float cxp = float(p.x) + float(p.w) * 0.5f, cyp = float(p.y) + float(p.h) * 0.5f;
+                const int frame = int((now / 100u) % uint32_t(std::max(1, s->frames)));
+                drawScaled(c, *s, cardW(k), frame, pw, ph, 0, kH, int(cxp) - w / 2, int(cyp) - h / 2, 255, false, w, h,
+                           int((0.5f + 0.5f * kx) * 256.f));
+                return;
+            }
+        }
+        // (0.91.5: the side drawn once per tenth of a second - its art's frame - and kept: only the squeeze is new each frame)
+        static Image img;
+        static uint64_t madeFor = 0;
+        uint64_t key = 1469598103934665603ull;
+        for (uint64_t v : {uint64_t(showBack), uint64_t(k), uint64_t(uint32_t(index)), uint64_t(uint32_t(r.w)), uint64_t(uint32_t(r.h)),
+                           uint64_t(c.scale() * 1000.f), uint64_t(showBack ? now / 1000u : now / 100u)})
+            key = (key ^ v) * 1099511628211ull;
+        if (key != madeFor || img.empty()) {
+            img = showBack ? capture(c, r, [&](Canvas& o, Rect rr) { backFn(o, rr, 255, ctx); })
+                           : capture(c, r, [&](Canvas& o, Rect rr) { draw(o, k, index, rr, now, 255, 0); });
+            madeFor = key;
+        }
         const Rect p = c.toPx(r);
         squeezeBlit(c, img, float(p.x) + float(p.w) * 0.5f, float(p.y) + float(p.h) * 0.5f, std::max(0.02f, kx), ky, 0.5f + 0.5f * kx, 255);
         return;

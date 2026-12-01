@@ -19,6 +19,8 @@ App::App(Platform& p, Settings& s)
     : platform_(p), settings_(s), canvas_(std::max(theme::kScreenW, p.desiredWidth()), theme::kScreenH, p.desiredScale()) {
     flip_ = settings_.getBool("flip", false);
     mapOff_ = settings_.getInt("map_gpu", 1) == 0 || std::getenv("TI4_NOGPUMAP") != nullptr;  // (0.91.4: map_gpu=0 keeps it on the processor)
+    // (0.91.5: picture_gpu=0 keeps everything but the map on the processor)
+    pictureOff_ = settings_.getInt("picture_gpu", 1) == 0 || std::getenv("TI4_NOGPUPICTURE") != nullptr;
     Canvas::screenScale() = canvas_.scale();
     theme::screenWRef() = canvas_.width();
     ++Canvas::scaleGeneration();
@@ -100,6 +102,35 @@ Canvas* App::mapRecorder(const Canvas& like) {
     mapList_.h = dh;
     mapUsed_ = true;
     return mapRec_.get();
+}
+
+Canvas* App::pictureRecorder(const Canvas& like) {
+    if (pictureOff_ || mapOff_ || rotateOutput() || like.recording()) return nullptr;
+    int dw = 0, dh = 0;
+    if (!platform_.mapLayer(like.pw(), like.ph(), dw, dh) || dw <= 0 || dh <= 0) return nullptr;
+    if (!mapUsed_) {  // (the frame's first: the list starts again)
+        mapList_.clear();
+        mapList_.w = dw;
+        mapList_.h = dh;
+        mapUsed_ = true;
+    } else if (mapList_.w != dw || mapList_.h != dh) {
+        return nullptr;
+    }
+    const float s = like.scale() * float(dh) / float(like.ph());
+    auto fits = [&](const std::unique_ptr<Canvas>& r) {
+        return r && r->pw() == dw && r->ph() == dh && r->fullWidth() == like.fullWidth() && r->height() == like.height() && std::fabs(r->scale() - s) < 1e-4f;
+    };
+    int k = fits(picRec_[0]) ? 0 : fits(picRec_[1]) ? 1 : -1;
+    if (k < 0) {  // (a new shape: in place of the one not used this frame)
+        k = pictureUsed_ && picRec_[0] ? 1 : 0;
+        picRec_[k].reset(new Canvas(like.fullWidth(), like.height(), s, dw, dh, &mapList_));
+        LOG("app: the picture is recorded for the graphics card at %dx%d (scale %.3f; %d units wide)", dw, dh, double(s), like.fullWidth());
+    }
+    Canvas& r = *picRec_[k];
+    r.setView(like.viewX(), like.width());
+    r.resetClip();
+    pictureUsed_ = true;
+    return &r;
 }
 
 void App::setFlip(bool f) {
@@ -245,7 +276,12 @@ void App::drawPointerLight(const Scene& top) {
     if (!m.active || !m.inside || m.dragging || top.wantsAllButtons() || int32_t(pointerAt_ - keyAt_) < 0) return;
     Rect r;
     hits::Light l = hits::Light::None;
-    if (hits::lit(m.x, m.y, r, l)) drawHoverLight(shownCanvas(), r, l == hits::Light::Round);
+    if (!hits::lit(m.x, m.y, r, l)) return;
+    if (pictureUsed_) {  // (0.91.5: the picture is the card's list - the light goes into it)
+        if (Canvas* rec = pictureRecorder(shownCanvas())) drawHoverLight(*rec, r, l == hits::Light::Round);
+        return;
+    }
+    drawHoverLight(shownCanvas(), r, l == hits::Light::Round);
 }
 
 int App::run() {
@@ -346,23 +382,41 @@ int App::run() {
         if (dirty_ || anim) {
             uint32_t t0 = monotonicMs();
             pcolours::setNow(frameStart);  // (0.62.0: the clock the new colours' finishes run on)
-            hits::clear();  // the screen says again where its rows and buttons are
-            imgcache::nextFrame();  // (0.91.x: the card pictures drawn from here on are this frame's)
-            showSized_ = false;
-            mapUsed_ = false;
-            if (top->wide() || canvas_.width() <= theme::kScreenW) {
-                top->draw(*this, canvas_, frameStart);
-            } else {  // widescreen (0.46.0): a screen laid out for 640 units, centred
-                const int lx = theme::legacyX();
-                canvas_.fillRect(0, 0, lx, canvas_.height(), rgb(0, 0, 0));
-                canvas_.fillRect(lx + theme::kScreenW, 0, canvas_.width() - lx - theme::kScreenW, canvas_.height(), rgb(0, 0, 0));
-                CentredView view(canvas_);
-                top->draw(*this, canvas_, frameStart);
+            auto drawFrame = [&]() {
+                hits::clear();  // the screen says again where its rows and buttons are
+                imgcache::nextFrame();  // (0.91.x: the card pictures drawn from here on are this frame's)
+                showSized_ = false;
+                mapUsed_ = false;
+                pictureUsed_ = false;
+                if (top->wide() || canvas_.width() <= theme::kScreenW) {
+                    top->draw(*this, canvas_, frameStart);
+                } else {  // widescreen (0.46.0): a screen laid out for 640 units, centred
+                    const int lx = theme::legacyX();
+                    canvas_.fillRect(0, 0, lx, canvas_.height(), rgb(0, 0, 0));
+                    canvas_.fillRect(lx + theme::kScreenW, 0, canvas_.width() - lx - theme::kScreenW, canvas_.height(), rgb(0, 0, 0));
+                    CentredView view(canvas_);
+                    top->draw(*this, canvas_, frameStart);
+                }
+                shownSized_ = showSized_ && sizedOn_;  // (0.91.0) the screen drew on the interface size's canvas
+                drawPointerLight(*top);
+            };
+            drawFrame();
+            if (mapUsed_ && mapList_.tainted) {  // (0.91.5) something drew on a recorded canvas's own pixels: this frame the old way
+                static uint32_t logged = 0;
+                if (!logged || frameStart - logged > 10000) {
+                    LOG("app: part of the frame was drawn on the pixels of a canvas recorded for the graphics card - drawn the old way");
+                    logged = frameStart ? frameStart : 1u;
+                }
+                const bool po = pictureOff_, mo = mapOff_;
+                if (pictureUsed_) pictureOff_ = true;
+                else mapOff_ = true;
+                drawFrame();
+                pictureOff_ = po;
+                mapOff_ = mo;
             }
-            shownSized_ = showSized_ && sizedOn_;  // (0.91.0) the screen drew on the interface size's canvas
-            drawPointerLight(*top);
             uint32_t t1 = monotonicMs();
-            platform_.setMapLayer(mapUsed_ ? &mapList_ : nullptr);  // (0.91.4) the map under the picture
+            // (0.91.4) the map under the picture; (0.91.5) or the whole picture in the list
+            platform_.setMapLayer(mapUsed_ ? &mapList_ : nullptr, pictureUsed_);
             platform_.present(shownCanvas(), rotateOutput());
             uint32_t t2 = monotonicMs();
             drawMs_ = drawMs_ * 0.8f + float(t1 - t0) * 0.2f;

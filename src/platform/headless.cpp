@@ -184,7 +184,12 @@ public:
         PixelFormatDesc fmt;
         if (layer_ && !rotate) {  // (0.91.4, TI4_FAKEMAP) as the graphics card would: the map, the picture over it
             Canvas out(c.pw(), c.ph());
-            dl::composite(out, *layer_, c);
+            if (whole_) {  // (0.91.5) the list is the whole picture
+                out.clear(0);
+                if (layer_->w == out.pw() && layer_->h == out.ph()) dl::replay(out, *layer_);
+            } else {
+                dl::composite(out, *layer_, c);
+            }
             convertFrame(out, reinterpret_cast<uint8_t*>(last_.pixels()), last_.width() * 4, last_.width(), last_.height(), fmt, rotate);
         } else {
             convertFrame(c, reinterpret_cast<uint8_t*>(last_.pixels()), last_.width() * 4, last_.width(), last_.height(), fmt, rotate);
@@ -201,7 +206,10 @@ public:
         destH = ph;
         return true;
     }
-    void setMapLayer(const dl::DrawList* l) override { layer_ = l; }
+    void setMapLayer(const dl::DrawList* l, bool whole) override {
+        layer_ = l;
+        whole_ = l && whole;
+    }
 
     bool defaultRotate() const override { return false; }
     std::string rawKeyName(int raw) const override { return "script " + std::to_string(raw); }
@@ -257,6 +265,7 @@ private:
     }
 
     const dl::DrawList* layer_ = nullptr;  // (0.91.4)
+    bool whole_ = false;                     // (0.91.5) the list is the whole picture
     std::string scriptPath_, outDir_;
     std::vector<std::string> lines_;
     size_t pc_ = 0;

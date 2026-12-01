@@ -198,10 +198,10 @@ test: build/host/ti4
 	  && grep -q "interface size 2 - the game screen 1068x600" build/test/uisize/stdout.txt \
 	  || { echo "FAILED: interface size"; tail -5 build/test/uisize/stdout.txt; exit 1; }; echo "ok   interface size (Normal at 1080p: the game screen, cards beside the questions, the menus over it)"
 	@mkdir -p build/test/drawlist && TI4_UITEST_ONLY=drawlist ./build/host/ti4 --uitest build/test/drawlist > build/test/drawlist/stdout.txt 2>&1 \
-	  && grep -q "drawlist: 60 pictures (.*), 0 differ" build/test/drawlist/stdout.txt \
-	  || { echo "FAILED: the map recorded for the graphics card"; grep "drawlist" build/test/drawlist/stdout.txt | tail -6; exit 1; }; echo "ok   the map recorded for the graphics card (drawn back: the same pixels, every tileset and zoom)"
+	  && grep -q "drawlist: 180 pictures (.*), 0 differ" build/test/drawlist/stdout.txt \
+	  || { echo "FAILED: the map recorded for the graphics card"; grep "drawlist" build/test/drawlist/stdout.txt | tail -6; exit 1; }; echo "ok   the map and the battles recorded for the graphics card (drawn back: the same pixels, every tileset and zoom)"
 	@mkdir -p build/test/layered && TI4_UITEST_ONLY=layered ./build/host/ti4 --uitest build/test/layered > build/test/layered/stdout.txt 2>&1 \
-	  || { echo "FAILED: the map under the interface"; grep "layered" build/test/layered/stdout.txt | tail -6; exit 1; }; echo "ok   the map under the interface (the game screen layered as the graphics card shows it = drawn the old way)"
+	  || { echo "FAILED: the map under the interface"; grep "layered" build/test/layered/stdout.txt | tail -6; exit 1; }; echo "ok   the map under the interface, and the whole game screen recorded for the card (= drawn the old way)"
 	@TI4_SIMWAYPOINTS=1 ./build/host/ti4 --simulate 8 6 77 2>/dev/null | grep -E "waypoints|simulated"
 	@./build/host/ti4 --simulate 30 0 1 2>/dev/null | tail -1
 	@python3 tools/ppm2png.py build/test

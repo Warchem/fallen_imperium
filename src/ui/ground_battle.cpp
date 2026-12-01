@@ -12,6 +12,7 @@
 #include "engine/query.h"
 #include "gfx/font.h"
 #include "ui/battle_fx.h"
+#include "gfx/drawlist.h"
 #include "ui/ground_units.h"
 #include "ui/icons.h"
 #include "ui/painted.h"
@@ -218,7 +219,8 @@ struct GroundBattle::Impl {
     std::unique_ptr<Canvas> bg;
     Rect bgArea{0, 0, 0, 0};
     pxship::Grid grid;  // Retrowave (0.49.0): the fight's pixel grid - the unit pictures are pixel art on it (f 0: pictures)
-    std::vector<uint32_t> saved;
+    battlefx::Stage stage;  // (0.91.5) the frame over the area
+    uint64_t bgVersion = 0;  // (0.91.5) the graphics card's copy of the land
 
     float X(float x) const { return cx + x * R; }
     float Y(float y) const { return cy + y * R; }
@@ -1344,6 +1346,7 @@ struct GroundBattle::Impl {
         (void)g;
         bg = std::make_unique<Canvas>(area.w, area.h, scale);  // (0.27.0: at the screen's real size)
         bgArea = area;
+        bgVersion = dl::DrawList::nextVersion();
         Canvas& b = *bg;
         const float saveCx = cx, saveCy = cy;
         cx = float(area.w) / 2.f;
@@ -2796,33 +2799,19 @@ void GroundBattle::draw(Canvas& c, const Game& g, Rect area, uint32_t now, const
     m.update(now);
     m.growPatches();  // 0.44.0
     const Rect keep = c.clip();
-    c.setClip(area);
-    // (0.27.0: in real pixels)
-    const int W = c.pw();
-    uint32_t* px = c.pixels();
-    const Rect pa = c.toPx(area);
-    const int ax0 = std::max(0, pa.x), ax1 = std::min(W, pa.x + pa.w);
-    const int ay0 = std::max(0, pa.y), ay1 = std::min(c.ph(), pa.y + pa.h);
-    if (ax1 <= ax0 || ay1 <= ay0) {
+    // (0.91.5) the fight is a frame of its own over the area, drawn directly or recorded as layers (battle_fx.h)
+    if (!battlefx::stageOpen(c, area, m.stage)) {
         c.setClip(keep);
         return;
     }
-    m.saved.resize(size_t(ax1 - ax0) * size_t(ay1 - ay0));
-    for (int y = ay0; y < ay1; ++y)
-        std::copy(px + size_t(y) * size_t(W) + ax0, px + size_t(y) * size_t(W) + ax1, m.saved.begin() + long(size_t(y - ay0) * size_t(ax1 - ax0)));
-    const uint32_t* bp = m.bg->pixels();
-    const int bw = m.bg->pw(), bh = m.bg->ph();
-    for (int y = ay0; y < std::min(ay1, pa.y + bh); ++y) {
-        const int bx0 = ax0 - pa.x, bx1 = std::min(bw, ax1 - pa.x);
-        if (bx1 > bx0) std::copy(bp + size_t(y - pa.y) * size_t(bw) + bx0, bp + size_t(y - pa.y) * size_t(bw) + bx1, px + size_t(y) * size_t(W) + ax0);
-    }
+    battlefx::stageBackdrop(c, area, *m.bg, uint64_t(uintptr_t(&m)) * 0x9E3779B97F4A7C15ull ^ 0x4744ull, m.bgVersion);
     m.landAnim(c, now);  // 0.43.2
     m.drawCraters(c, now);  // 0.44.0
     // Retrowave (0.49.0): the grid of the chunky pass below - the unit pictures go on it as pixel art
     m.grid = pxship::Grid{};
-    if (retro::on())
-        retro::chunkyGrid(c, Rect{int(m.cx - m.R), int(m.cy - m.R * 0.87f), int(2.f * m.R) + 1, int(1.74f * m.R) + 1}, std::max(2, int(m.R / 70.f)),
-                          m.grid.x, m.grid.y, m.grid.f);
+    const Rect hexBox{int(m.cx - m.R), int(m.cy - m.R * 0.87f), int(2.f * m.R) + 1, int(1.74f * m.R) + 1};
+    if (retro::on()) retro::chunkyGrid(c, hexBox, std::max(2, int(m.R / 70.f)), m.grid.x, m.grid.y, m.grid.f);
+    if (retro::on() || retro::hd()) battlefx::effectOpen(c);
     // everything on the ground, back to front
     struct Item {
         float y;
@@ -2879,28 +2868,13 @@ void GroundBattle::draw(Canvas& c, const Game& g, Rect area, uint32_t now, const
     m.weather(c, now);
     m.specialWeather(c, now);  // 0.44.0
     if (retro::hd()) {  // Voidfall (0.33.1): the void's tendrils reach over the field; the painted look
-        const Rect hexBox{int(m.cx - m.R), int(m.cy - m.R * 0.87f), int(2.f * m.R) + 1, int(1.74f * m.R) + 1};
         voidfall::tendrils(c, hexBox, now, uint32_t(m.def) + 57u, 3, 0.6f, 140);
-        voidfall::grade(c, hexBox);
+        battlefx::effectGrade(c, hexBox, now / 33u + 1u);  // (0.91.5: the grain from the time)
     }
     // Retrowave (0.26.0): the fight in chunky pixels - drawn small, enlarged
-    if (retro::on()) retro::chunky(c, Rect{int(m.cx - m.R), int(m.cy - m.R * 0.87f), int(2.f * m.R) + 1, int(1.74f * m.R) + 1}, std::max(2, int(m.R / 70.f)));
+    if (retro::on()) battlefx::effectChunky(c, hexBox, std::max(2, int(m.R / 70.f)));
     // outside the hex: what was there before
-    const float pcx = c.fX(m.cx), pcy = c.fY(m.cy), pR = c.fx(m.R);
-    for (int y = ay0; y < ay1; ++y) {
-        const float dy = std::fabs(float(y) + 0.5f - pcy);
-        int xl = ax1, xr = ax1;
-        if (dy <= pR * kSqrt3 / 2.f) {
-            const float half = pR - dy / kSqrt3;
-            xl = std::max(ax0, int(pcx - half));
-            xr = std::min(ax1, int(pcx + half));
-        }
-        uint32_t* line = px + size_t(y) * size_t(W);
-        const uint32_t* sv = m.saved.data() + size_t(y - ay0) * size_t(ax1 - ax0);
-        if (xl > ax0) std::copy(sv, sv + (xl - ax0), line + ax0);
-        if (xr < ax1 && xr >= ax0) std::copy(sv + (xr - ax0), sv + (ax1 - ax0), line + xr);
-        else if (xl >= ax1) std::copy(sv, sv + (ax1 - ax0), line + ax0);
-    }
+    battlefx::stageClose(c, area, m.stage, m.cx, m.cy, m.R, battlefx::Ripple());
     {
         float xs[7], ys[7];
         for (int i = 0; i <= 6; ++i) {

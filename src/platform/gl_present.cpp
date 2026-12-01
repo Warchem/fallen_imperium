@@ -147,6 +147,7 @@ struct Presenter::Impl {
     std::unique_ptr<MapRenderer> map;  // (0.91.4)
     const dl::DrawList* underlay = nullptr;
     bool layered = false;  // the last picture went over a map
+    bool wholeNext = false, whole = false;  // (0.91.5) the next / the last frame: the list was the whole picture
     int tw = 0, th = 0;  // the textures' size
     int x = 0, y = 0, w = 0, h = 0, mode = 0;  // where the last picture went, and how
     std::string info;
@@ -286,6 +287,18 @@ bool Presenter::draw(const uint32_t* px, int w, int h, int dw, int dh, int x, in
     Impl& m = *impl_;
     if (!m.ready || !px || w <= 0 || h <= 0 || dw <= 0 || dh <= 0) return m.ready;
     Gl& g = m.gl;
+    if (m.wholeNext && m.underlay && m.map && m.map->ready()) {  // (0.91.5) the list is the whole picture: nothing to upload
+        m.wholeNext = false;
+        m.x = x, m.y = y, m.w = destW, m.h = destH;
+        m.mode = destW == w && destH == h ? 0 : (destW % w == 0 && destH % h == 0 && destW / w == destH / h) ? 1 : 2;
+        const dl::DrawList* under = m.underlay;
+        m.underlay = nullptr;
+        m.layered = true;
+        m.whole = true;
+        return paint(dw, dh, under);
+    }
+    m.wholeNext = false;
+    m.whole = false;
     g.PixelStorei(kUnpackAlignment, 4);
     g.PixelStorei(kUnpackRowLength, 0);
     // the canvas's 0x00RRGGBB words are B, G, R, 0 in memory: BGRA bytes (the fast upload on every driver)
@@ -320,7 +333,7 @@ bool Presenter::redraw(int dw, int dh) { return paint(dw, dh, nullptr); }
 // the window: black, the map (drawn from the list, or the last one again), the picture
 bool Presenter::paint(int dw, int dh, const dl::DrawList* under) {
     Impl& m = *impl_;
-    if (!m.ready || m.tw <= 0) return m.ready;
+    if (!m.ready || (m.tw <= 0 && !m.whole)) return m.ready;
     Gl& g = m.gl;
     g.BindFramebuffer(kFramebuffer, 0);
     g.Disable(kScissorTest);
@@ -341,6 +354,14 @@ bool Presenter::paint(int dw, int dh, const dl::DrawList* under) {
         g.Disable(kScissorTest);
         g.Disable(kDepthTest);
         g.Disable(kCullFace);
+    }
+    if (m.whole) {  // (0.91.5) the list was the whole picture
+        const GLenum err = g.GetError();
+        if (err != kNoError) {
+            std::fprintf(stderr, "gl_present: GL error 0x%04X\n", err);
+            return false;
+        }
+        return true;  // (a map that failed: this frame is lost, the next ones are the processor's)
     }
     if (m.layered) {
         g.Enable(kBlend);
@@ -387,7 +408,10 @@ bool Presenter::initMap(GetProc get, std::string& why) {
     return false;
 }
 bool Presenter::mapReady() const { return impl_->map && impl_->map->ready(); }
-void Presenter::setUnderlay(const dl::DrawList* l) { impl_->underlay = l; }
+void Presenter::setUnderlay(const dl::DrawList* l, bool whole) {
+    impl_->underlay = l;
+    impl_->wholeNext = l && whole;
+}
 std::string Presenter::mapStats() const { return impl_->map ? impl_->map->stats() : std::string("no map renderer"); }
 
 bool Presenter::testMap(const dl::DrawList& l, int dw, int dh, std::vector<uint32_t>& out) {

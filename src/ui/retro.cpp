@@ -986,11 +986,16 @@ void chunkyGrid(const Canvas& c, Rect area, int f, int& ox, int& oy, int& fpx) {
     oy = std::max(area.y, cl.y);
 }
 
-void chunky(Canvas& c, Rect area, int f) {
-    if (f < 2 || !available()) return;
-    Pack& pk = pack();
-    // nearest palette colour for every 5-bit-per-channel colour, made once
+namespace {
+// nearest palette colour for every 5-bit-per-channel colour, made once per set of art
+std::vector<uint16_t>& chunkyLut() {
     static std::vector<uint16_t> lut;
+    static const Pack* madeFor = nullptr;
+    Pack& pk = pack();
+    if (madeFor != &pk) {
+        lut.clear();
+        madeFor = &pk;
+    }
     if (lut.empty()) {
         lut.resize(32768);
         for (int i = 0; i < 32768; ++i) {
@@ -1008,12 +1013,49 @@ void chunky(Canvas& c, Rect area, int f) {
             lut[size_t(i)] = uint16_t(best);
         }
     }
+    return lut;
+}
+}  // namespace
+
+bool chunkyArea(const Canvas& c, Rect area, int f, int& x0, int& y0, int& x1, int& y1, int& fpx) {
+    if (f < 2 || !available()) return false;
+    pack();
     // (0.27.0: in real pixels; the blocks stay the same size on the screen - 0.48.0: with the sharp art, as fine as its pixels)
     area = c.toPx(area);
-    f = kK > 1 ? std::max(2, int(std::lround(c.fx(float(f)) / float(kK)))) : std::max(2, c.S(f));
+    fpx = kK > 1 ? std::max(2, int(std::lround(c.fx(float(f)) / float(kK)))) : std::max(2, c.S(f));
     const Rect cl = c.pxClip();
-    const int x0 = std::max(area.x, cl.x), y0 = std::max(area.y, cl.y);
-    const int x1 = std::min(area.x + area.w, cl.x + cl.w), y1 = std::min(area.y + area.h, cl.y + cl.h);
+    x0 = std::max(area.x, cl.x), y0 = std::max(area.y, cl.y);
+    x1 = std::min(area.x + area.w, cl.x + cl.w), y1 = std::min(area.y + area.h, cl.y + cl.h);
+    return x1 > x0 && y1 > y0;
+}
+
+const uint32_t* chunkyTable() {
+    if (!available()) return nullptr;
+    static std::vector<uint32_t> table;
+    static const void* madeFor = nullptr;
+    Pack& pk = pack();
+    const std::vector<uint16_t>& lut = chunkyLut();
+    if (madeFor != &pk || table.empty()) {
+        madeFor = &pk;
+        table.resize(32768);
+        for (int i = 0; i < 32768; ++i) {  // (index r5 << 10 | g5 << 5 | b5 = row r5, column g5 << 5 | b5)
+            table[size_t(i)] = pk.pal[lut[size_t(i)]] & 0xFFFFFFu;
+        }
+    }
+    return table.data();
+}
+uint64_t chunkyTableKey() { return 0x63686B00ull + uint64_t(uintptr_t(&pack())) * 31u + uint64_t(kK); }
+
+void chunky(Canvas& c, Rect area, int f) {
+    int x0, y0, x1, y1, fpx;
+    if (!chunkyArea(c, area, f, x0, y0, x1, y1, fpx)) return;
+    chunkyPx(c, x0, y0, x1, y1, fpx);
+}
+
+void chunkyPx(Canvas& c, int x0, int y0, int x1, int y1, int f) {
+    if (f < 2 || !available() || x1 <= x0 || y1 <= y0) return;
+    Pack& pk = pack();
+    const std::vector<uint16_t>& lut = chunkyLut();
     uint32_t* px = c.pixels();
     const int W = c.pw();
     for (int by = y0; by < y1; by += f)

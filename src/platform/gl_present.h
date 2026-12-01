@@ -47,8 +47,9 @@ public:
     bool initMap(GetProc get, std::string& why);
     bool mapReady() const;
     // the map for the next draw(): drawn over the picture's rect, the picture laid over it through its transparency byte
-    // (canvas.h). nullptr (or after one draw): the picture alone, as before.
-    void setUnderlay(const dl::DrawList* l);
+    // (canvas.h). nullptr (or after one draw): the picture alone, as before. (0.91.5) whole: the list is the whole picture -
+    // draw() then uploads nothing and draws no picture over it.
+    void setUnderlay(const dl::DrawList* l, bool whole = false);
     std::string mapStats() const;
     // (tests: TI4_UITEST_ONLY=glcheck) the list alone drawn into the drawable's top left on black, its l.w x l.h pixels
     // read back (0x00RRGGBB, top row first); dw x dh = the drawable (at least the list's size)

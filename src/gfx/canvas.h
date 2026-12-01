@@ -130,11 +130,19 @@ public:
     // The same in real pixels (for code that works on the pixels themselves).
     void pxPixel(int x, int y, uint32_t c, int a = 255);
     void pxSpan(int x0, int x1, int y, uint32_t c, int a = 255);  // [x0, x1)
+    // [x0, x1) x [y0, y1): its spans (0.91.5: one piece in a draw list - the pixel-art ships' blocks)
+    void pxFillRect(int x0, int y0, int x1, int y1, uint32_t c, int a = 255);
     void pxBlit(const Image& img, int x, int y, int a = 255);
     // another canvas's pixels, as they are, with their top left at real pixel (x, y) (0.47.0: pop-up windows)
     void pxCopy(const Canvas& src, int x, int y);
     void pxBlitTint(const Image& img, int x, int y, uint32_t c, int a = 255);
     void pxBlitShade(const Image& img, int x, int y, uint32_t c, int a = 255, bool mirror = false);
+    // (0.91.5) a picture stretched to w x h real pixels (each pixel the nearest of the picture's), its colours x shade / 256
+    // (the transparency kept), its top left at (x, y). mode 1 (the Twilight's Fall cards' turn): kx / ky as wide / tall,
+    // blended across between the two nearest columns (tf_cards.cpp's squeeze)
+    void pxStretch(const Image& img, int x, int y, int w, int h, int shade = 256, int a = 255, int mode = 0, float kx = 1.f, float ky = 1.f);
+    void pxStretchPx(const uint32_t* px, int iw, int ih, int x, int y, int w, int h, int shade, int a, int mode = 0, float kx = 1.f,
+                     float ky = 1.f);
     // (0.91.4) the same from a picture's pixels (w x h, premultiplied 0xAARRGGBB rows) - a draw list's replay
     void pxBlitPx(const uint32_t* px, int w, int h, int x, int y, int a = 255);
     void pxBlitTintPx(const uint32_t* px, int w, int h, int x, int y, uint32_t c, int a = 255);
@@ -163,7 +171,6 @@ private:
     int cx0_, cy0_, cx1_, cy1_;
     int savedCx0_ = -1, savedCx1_ = -1;
     void span(int x0, int x1, int y, uint32_t c, int a) { pxSpan(x0, x1, y, c, a); }
-    void pxFillRect(int x0, int y0, int x1, int y1, uint32_t c, int a);
     void pxRoundRect(int x, int y, int w, int h, int r, uint32_t c, int a);
     void pxFrameRoundRect(int x, int y, int w, int h, int r, int t, uint32_t c, int a);
     void pxLine(float x0, float y0, float x1, float y1, uint32_t c, float thick, int a);

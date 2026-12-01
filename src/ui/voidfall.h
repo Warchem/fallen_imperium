@@ -53,7 +53,14 @@ void drawSkyPulse(Canvas& c, const SkyPulse& p, int x0, int y0, uint32_t now, in
 void tendrils(Canvas& c, Rect area, uint32_t now, uint32_t seed, int count, float reach, int alpha);
 // The painted look over an area (real pixels): violet shadows, warm lights and the box art's diagonal
 // print lines.
-void grade(Canvas& c, Rect area);
+// grain: Cosmic Hatred's film grain (0: a new one every call; 0.91.5: the battles pass one from the time)
+void grade(Canvas& c, Rect area, uint32_t grain = 0);
+// (0.91.5) the same in real pixels (x0..x1 / y0..y1 already clipped), the print lines every `period` pixels
+void gradePx(Canvas& c, int x0, int y0, int x1, int y1, int period, uint32_t grain = 0);
+int gradePeriod(const Canvas& c);  // (the print lines' period on this canvas)
+// (0.91.5) the graphics card's copy of the grade: 256 colours, (r, g, b) = what each channel value becomes (0x00RRGGBB)
+const uint32_t* gradeTable();
+uint64_t gradeTableKey();
 // A ship's engine flame: from (x, y) away along dir (-1 = to the left), len / width in game units.
 void flame(Canvas& c, float x, float y, float dir, float len, float width, uint32_t now, uint32_t seed, int alpha = 255);
 

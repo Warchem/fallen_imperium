@@ -70,6 +70,14 @@ int artScale();
 // factor blocks, each block takes its average colour moved onto the
 // Retrowave palette with ordered dithering.
 void chunky(Canvas& c, Rect area, int factor);
+// (0.91.5) the same in real pixels: the area x0..x1 / y0..y1 (already clipped) in blocks of f pixels from its top left
+void chunkyPx(Canvas& c, int x0, int y0, int x1, int y1, int f);
+// (0.91.5) where chunky() works and with which block size (real pixels; false: it does nothing)
+bool chunkyArea(const Canvas& c, Rect area, int factor, int& x0, int& y0, int& x1, int& y1, int& f);
+// (0.91.5) the graphics card's copy of the colour table: 1024 x 32 colours (0x00RRGGBB), x = g5 << 5 | b5, y = r5 - the palette
+// colour nearest each 5-bit colour; nullptr without the art
+const uint32_t* chunkyTable();
+uint64_t chunkyTableKey();  // (changes with the art: the 640 x 480 or the sharp set)
 // The grid chunky(c, area, factor) cuts into: its origin and block size in real pixels (0.49.0: the pixel-art ships
 // are drawn on it, so the pass leaves them as they are).
 void chunkyGrid(const Canvas& c, Rect area, int factor, int& ox, int& oy, int& fpx);
