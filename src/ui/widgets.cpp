@@ -145,8 +145,12 @@ void drawPanel(Canvas& c, Rect r, uint32_t fill, uint32_t border, int radius, in
     c.frameRoundRect(r.x, r.y, r.w, r.h, radius, border, 1);
 }
 
+namespace {
+int g_badgePad = 10;  // (0.91.2, from the Spanish edition) 6 while a hint bar too wide for the screen is drawn
+}
+
 int buttonBadgeWidth(const std::string& label) {
-    return std::max(20, textWidth(FONT_SMB, keyLabel(label)) + 10);
+    return std::max(20, textWidth(FONT_SMB, keyLabel(label)) + g_badgePad);
 }
 
 int drawButtonBadge(Canvas& c, int x, int y, const std::string& label, bool lit) {
@@ -173,6 +177,14 @@ void drawHintBar(Canvas& c, const std::vector<std::pair<std::string, std::string
     int gap = 14;
     if (width(*f, gap) > c.width() - 6) gap = 9;
     if (width(*f, gap) > c.width() - 6) f = &FONT_XS;
+    if (width(*f, gap) > c.width() - 6) gap = 5;  // (0.91.2: and closer still - from the Spanish edition)
+    struct Pad {  // (0.91.2) and still too wide: narrower badges
+        bool on;
+        explicit Pad(bool b) : on(b) {
+            if (on) g_badgePad = 6;
+        }
+        ~Pad() { g_badgePad = 10; }
+    } pad(width(*f, gap) > c.width() - 6);
     int x = 10;
     for (const auto& hint : hints) {
         const int x0 = x;

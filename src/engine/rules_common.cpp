@@ -187,9 +187,13 @@ std::string checkMovePlan(const Game& g, int p, int active, const std::vector<in
     // Waypoints (0.56.0): routes the player chose, checked here; the units part is checked as before
     const std::map<int, std::vector<int>> routes = moveRoutes(plan);
     const std::vector<int> data = routes.empty() ? plan : moveUnitsOnly(plan);
+    // (0.91.2, fixes 54 - R1, owner 2026-11-30: LRR 58.4e "The ship can move out of the active system and back into it if its move
+    // value is high enough") ships already in the active system may fly out and back in on a route the player sets (Waypoints) -
+    // to pick up units on the way
+    const bool r1 = g.fixes >= 54;
     for (const auto& rt : routes) {
         const int from = rt.first;
-        if (from < 0 || from >= nsys || from == active) return "Bad route.";
+        if (from < 0 || from >= nsys || (from == active && !r1)) return "Bad route.";
         if (rt.second.size() > 12) return "That route is too long.";
         for (size_t k = 0; k < rt.second.size(); ++k) {
             const int st = rt.second[k];
@@ -224,10 +228,19 @@ std::string checkMovePlan(const Game& g, int p, int active, const std::vector<in
         if (from < 0 || from >= nsys) return "Bad system.";
         // LRR 95.1: moving ships may pick up ground forces from the active system's planets too (to land on
         // another planet there - 0.30.0, owner); its space area and ships don't move
-        if (from == active && loc < 0) return "Units already in the active system don't move.";
+        // (fixes 54, R1) - except its ships on a route out and back (LRR 58.4e); its fighters and ground forces stay
+        const bool activeTrip = r1 && from == active && routeOf(active) != nullptr;
+        if (from == active && loc < 0) {
+            if (!activeTrip)
+                return r1 && t >= 0 && t < kUnitTypes && movesAsShip(g, p, UnitType(t)) && UnitType(t) != UnitType::Fighter
+                           ? "Ships already in the active system move only out and back, on a route you set: use Waypoints."
+                           : "Units already in the active system don't move.";
+            if (t < 0 || t >= kUnitTypes || !movesAsShip(g, p, UnitType(t)) || UnitType(t) == UnitType::Fighter)
+                return "Only ships fly out of the active system and back - its fighters and ground forces stay where they are.";
+        }
         // (owner 2026-11-11: not the pick-up from the active system's planets - its token is this activation's; that
         // pick-up was always refused since 0.30.0. Refused answers are never saved, so old games replay unchanged)
-        if (g.systems[from].hasToken(p) && !(from == active && loc >= 0) && !g.fx.dominusOrb && !(heroActive(g, p, "nomad") && flagshipIn(g, p, from)) &&
+        if (g.systems[from].hasToken(p) && !(from == active && (loc >= 0 || activeTrip)) && !g.fx.dominusOrb && !(heroActive(g, p, "nomad") && flagshipIn(g, p, from)) &&
             !freeholdAt(g, p, from))  // (0.82.2) Freehold Starport (Nokar monument): theirs may leave and carry units
             return "Units can't leave a system that has your command token.";
         if (t < 0 || t >= kUnitTypes || k <= 0) return "Bad units.";
@@ -413,7 +426,7 @@ std::string checkMovePlan(const Game& g, int p, int active, const std::vector<in
         std::map<int, int> cargoFrom;
         for (size_t i = 0; i < data.size(); i += 4) {
             const int from = data[i], t = data[i + 2], k = data[i + 3];
-            if (!g.systems[from].hasToken(p)) continue;
+            if (!g.systems[from].hasToken(p) || (r1 && from == active)) continue;  // (fixes 54: the active system's token is this activation's)
             if (UnitType(t) == UnitType::Flagship) continue;
             if (movesAsShip(g, p, UnitType(t)) && UnitType(t) != UnitType::Fighter) return "Only your flagship can leave a system with your command token (Ahk-Syl Siven).";
             cargoFrom[from] += k;
@@ -474,6 +487,23 @@ std::string checkMovePlan(const Game& g, int p, int active, const std::vector<in
                       : "Only " + std::to_string(b) + (b == 1 ? " ship" : " ships") + " can move 1 further.";
     }
     if (mendosaUsed > 1) return "Captain Mendosa can only speed up one ship.";
+    // (fixes 54, R1) the fighters and ground forces the active system's flying ships carry there - what the ships staying can't hold -
+    // ride out and back with them
+    if (r1 && takeSpace.count(active)) {
+        Force left = g.systems[size_t(active)].space[size_t(p)];
+        const Force& go = takeSpace[active];
+        for (int t = 0; t < kUnitTypes; ++t) left.n[t] = uint8_t(left.n[t] - go.n[t]);
+        const int ride = std::max(0, overflowOf(g, p, active, left) - capacityOverflow(g, p, active));
+        if (ride > 0) {
+            int tripCap = 0;
+            for (const Mover& m : carriers)
+                if (m.sys == active) tripCap += m.k * std::max(0, int(unitDef(g, p, m.t).capacity));
+            if (ride > tripCap)
+                return "The ships flying out of " + sysLabel(g, active) + " carry fighters or ground forces there that the ships staying can't hold - "
+                       "they fly along, and there isn't room for them.";
+            carried += ride;
+        }
+    }
     carried += fighterSlots(g, p, fightersCarried);
     if (carried > capacity + mechOnly) {
         // (0.90.03, owner 2026-11-30 "I can't move that unit ... on another planet in that tile") ground forces on the active
@@ -482,7 +512,7 @@ std::string checkMovePlan(const Game& g, int p, int active, const std::vector<in
         bool fromActive = false, shipMoving = false;
         for (size_t i = 0; i + 3 < data.size(); i += 4) {
             if (data[i] == active && data[i + 1] >= 0) fromActive = true;
-            if (data[i] != active && data[i + 1] < 0 && data[i + 2] != int(UnitType::Fighter) &&
+            if ((data[i] != active || r1) && data[i + 1] < 0 && data[i + 2] != int(UnitType::Fighter) &&  // (fixes 54: out and back)
                 (isShip(UnitType(data[i + 2])) || movesAsShip(g, p, UnitType(data[i + 2]))))
                 shipMoving = true;
         }
@@ -546,6 +576,7 @@ std::string checkMovePlan(const Game& g, int p, int active, const std::vector<in
     std::set<int> touched;
     for (auto& it : takeSpace) touched.insert(it.first);
     for (int s : touched) {
+        if (r1 && s == active) continue;              // (fixes 54: they fly back - their cargo rode along, above)
         if (capacityOverflow(g, p, s) > 0) continue;  // already over (e.g. during setup): leave it
         Force left = g.systems[s].space[p];
         const Force& take = takeSpace[s];
@@ -564,6 +595,8 @@ std::string checkMovePlan(const Game& g, int p, int active, const std::vector<in
     // one happens there, else right after the move - Rules::fleetDeferSys_)
     Force after = g.systems[active].space[p];
     for (int t = 0; t < kUnitTypes; ++t) after.n[t] = uint8_t(after.n[t] + arriving.n[t]);
+    if (r1 && takeSpace.count(active))  // (fixes 54: the ships that flew out and back were there already)
+        for (int t = 0; t < kUnitTypes; ++t) after.n[t] = uint8_t(after.n[t] - takeSpace[active].n[t]);
     if ((g.fixes < 22 || fleetStrict) && fleetUse(g, p, active, after) > fleetLimit(g, p) && fleetUse(g, p, active, after) > fleetUseIn(g, p, active))
         return "Your fleet pool allows only " + std::to_string(fleetLimit(g, p)) + " non-fighter ships in a system" +
                (fightersFree(g, p) ? " (fighters beyond capacity count too)." : ".");
@@ -593,6 +626,49 @@ std::string strandWarning(const Game& g, int p, int active, const std::vector<in
     std::string where = strict.substr(strict.rfind(" in ") + 4);
     if (!where.empty() && where.back() == '.') where.pop_back();
     return "Fighters or ground forces left behind in " + where + " have no capacity there: they will be removed.";
+}
+
+// (0.91.2, fixes 54 - R1, LRR 58.4e) can a ship of p's with capacity in the active system fly out and back in through a system with
+// p's fighters or ground forces to pick up - or with p's ground forces on the active system's planets (to land them on another planet
+// there)? toLand: and a planet here that isn't p's to land them on - the Movement question is asked for that alone (a home
+// system activated to produce asks nothing new). The route itself is the player's.
+bool roundTripPickup(const Game& g, int p, int act, bool toLand) {
+    if (act < 0 || act >= int(g.systems.size()) || p < 0 || p >= g.numPlayers) return false;
+    if (toLand) {  // only when there is a planet here to land on that isn't p's already (not for every activation of a home system)
+        bool target = false;
+        for (int16_t pl : g.systems[size_t(act)].planets)
+            if (g.planets[size_t(pl)].owner != p && !isDMZ(g, pl)) target = true;
+        if (!target) return false;
+    }
+    const Force& f = g.systems[size_t(act)].space[size_t(p)];
+    std::vector<UnitType> types;
+    for (int t = 0; t < kUnitTypes; ++t) {
+        const UnitType ut = UnitType(t);
+        if (!f.n[t] || ut == UnitType::Fighter || !movesAsShip(g, p, ut) || unitDef(g, p, ut).capacity <= 0) continue;
+        types.push_back(ut);
+    }
+    if (types.empty()) return false;
+    // ground forces on the active system's own planets: flown out and back, they land on another planet there
+    bool here = false;
+    for (int16_t pl : g.systems[size_t(act)].planets)
+        if (g.planets[size_t(pl)].units[size_t(p)].groundForces() > 0) here = true;
+    const int bonus = moveBonusMax(g, p);
+    for (size_t s = 0; s < g.systems.size(); ++s) {
+        const SystemState& sy = g.systems[s];
+        if (int(s) == act || sy.isHyperlane() || !passableFor(g, p, int(s))) continue;
+        bool units = sy.space[size_t(p)].count(UnitType::Fighter) > 0 || sy.space[size_t(p)].groundForces() > 0;
+        for (int16_t pl : sy.planets)
+            if (g.planets[size_t(pl)].units[size_t(p)].groundForces() > 0) units = true;
+        if (sy.hasToken(p)) units = false;  // (nothing leaves a system with our command token)
+        if (!units && !here) continue;
+        const int there = travelCost(g, p, act, int(s));
+        if (there >= (1 << 20)) continue;
+        const int back = travelCost(g, p, int(s), act);
+        if (back >= (1 << 20)) continue;
+        for (UnitType ut : types)
+            if (there + back <= moveValue(g, p, act, ut) + bonus) return true;
+    }
+    return false;
 }
 
 bool combatAhead(const Game& g, int p, int sys) {

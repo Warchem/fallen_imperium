@@ -65,9 +65,15 @@ int drawFrame(Canvas& c, const std::string& title, const std::string& context, i
         const size_t cut = context.find(kRedNote);
         const std::string dim = context.substr(0, cut), red = cut == std::string::npos ? "" : context.substr(cut + 1);
         int n = 0;
-        for (const std::string& line : wrapText(FONT_SM, dim, r.w - 24)) {
-            if (n++ >= 3) break;
-            drawText(c, FONT_SM, r.x + 12, y, line, theme::dim);
+        // (0.91.2, from the Spanish edition: four lines when there is no red reminder - the panel's height already allowed
+        // them - and "..." when even that is cut)
+        const std::vector<std::string> dimLines = wrapText(FONT_SM, dim, r.w - 24);
+        const int maxDim = red.empty() ? 4 : 3;
+        for (const std::string& line : dimLines) {
+            if (n >= maxDim) break;
+            const bool last = n == maxDim - 1 && int(dimLines.size()) > maxDim;
+            drawText(c, FONT_SM, r.x + 12, y, last ? fitText(FONT_SM, line + " ...", r.w - 24) : line, theme::dim);
+            ++n;
             y += 15;
         }
         for (const std::string& line : red.empty() ? std::vector<std::string>() : wrapText(FONT_SM, red, r.w - 24)) {
@@ -1504,7 +1510,9 @@ void centre(Canvas& c, float cx, float cy, float r, const std::string& label, co
     }
     c.fillCircle(cx, cy, r, fill);
     c.ring(cx, cy, r, 2.f, lit ? rgb(255, 236, 160) : rgb(110, 114, 130));
-    drawTextAligned(c, FONT_MDB, int(cx - r), int(cy) - (sub.empty() ? 9 : 14), int(2.f * r), Align::Center, label, ink);
+    // (0.91.2, from the Spanish edition: a label wider than the hub in the bold medium letters - then the small bold ones)
+    const FontData& lf = textWidth(FONT_MDB, label) <= int(2.f * r) - 8 ? FONT_MDB : FONT_SMB;
+    drawTextAligned(c, lf, int(cx - r), int(cy) - (sub.empty() ? 9 : 14) + (&lf == &FONT_MDB ? 0 : 2), int(2.f * r), Align::Center, label, ink);
     if (!sub.empty()) drawTextAligned(c, FONT_XS, int(cx - r), int(cy) + 5, int(2.f * r), Align::Center, fitText(FONT_XS, sub, int(2.f * r) - 6), ink);
 }
 }  // namespace radial
@@ -1818,6 +1826,16 @@ public:
             if (anyShip) shipSystems.push_back(int(s));
         }
         for (int s : shipSystems) addSystemRows(s, false);
+        // (0.91.2, fixes 54 - R1, LRR 58.4e) the ships with capacity already here may fly out and back in on a route (Waypoints)
+        if (act >= 0 && g.fixes >= 54 && roundTripPickup(g, p, act)) {
+            for (int t = 0; t < kUnitTypes; ++t) {
+                const UnitType ut = UnitType(t);
+                if (!g.systems[size_t(act)].space[size_t(p)].n[t] || ut == UnitType::Fighter || !movesAsShip(g, p, ut) || unitDef(g, p, ut).capacity <= 0)
+                    continue;
+                carriers.push_back({act, moveValue(g, p, act, ut) + moveBonusMax(g, p)});  // (round trips: the pick-ups below)
+            }
+            if (addTripRows()) shipSystems.push_back(act);
+        }
         shipSystems_ = shipSystems;
         // Systems a moving carrier passes through: fighters and ground forces can be picked up there.
         for (size_t s = 0; s < g.systems.size(); ++s) {
@@ -1983,7 +2001,7 @@ protected:
     std::vector<int> selectedSources() const {
         std::vector<int> out;
         for (const Row& r : rows_)
-            if (!r.header && r.value > 0 && r.b == -1 && r.a != d_.system && movesAsShip(g_, d_.player, UnitType(r.c)) &&
+            if (!r.header && r.value > 0 && r.b == -1 && (r.a != d_.system || g_.fixes >= 54) && movesAsShip(g_, d_.player, UnitType(r.c)) &&
                 std::find(out.begin(), out.end(), r.a) == out.end() &&
                 std::find(shipSystems_.begin(), shipSystems_.end(), r.a) != shipSystems_.end())
                 out.push_back(r.a);
@@ -2205,6 +2223,33 @@ protected:
         }
     }
 
+    // (fixes 54, R1) the active system's ships with capacity, to fly out and back: false if there are none
+    bool addTripRows() {
+        const int p = d_.player, act = d_.system;
+        const Force& f = g_.systems[size_t(act)].space[size_t(p)];
+        bool header = false;
+        for (int t = 0; t < kUnitTypes; ++t) {
+            const UnitType ut = UnitType(t);
+            if (!f.n[t] || ut == UnitType::Fighter || !movesAsShip(g_, p, ut) || unitDef(g_, p, ut).capacity <= 0) continue;
+            if (!header) {
+                Row h;
+                h.header = true;
+                h.label = "Out of " + systemLabel(act) + keyText(" and back (route: X)");
+                h.a = act;
+                rows_.push_back(h);
+                header = true;
+            }
+            Row r;
+            r.label = std::string("  ") + (ut == UnitType::SpaceDock ? "Floating factories" : unitLabel(g_, p, ut, true));
+            r.sub = std::to_string(f.n[t]) + " here, move " + std::to_string(moveValue(g_, p, act, ut));
+            r.max = f.n[t];
+            r.a = act;
+            r.b = -1;
+            r.c = t;
+            rows_.push_back(r);
+        }
+        return header;
+    }
     void addSystemRows(int s, bool pickupOnly) {
         const int p = d_.player, act = d_.system;
         const Force& f = g_.systems[s].space[p];
@@ -2282,6 +2327,25 @@ protected:
             if (std::find(moving.begin(), moving.end(), rt.first) == moving.end()) continue;
             for (int st : rt.second) answer_.data.insert(answer_.data.end(), {kWaypointTuple, rt.first, st, 0});
         }
+        // (fixes 54, R1) the active system's ships out and back with no route set: when the units picked up elsewhere are all in one
+        // system next door they can all fly to and back from, that system is the route
+        const int act = d_.system;
+        auto rt = routes_.find(act);
+        if (act >= 0 && g_.fixes >= 54 && std::find(moving.begin(), moving.end(), act) != moving.end() && (rt == routes_.end() || rt->second.empty())) {
+            std::set<int> from;
+            for (const Row& r : rows_)
+                if (!r.header && r.value > 0 && r.a != act && std::find(shipSystems_.begin(), shipSystems_.end(), r.a) == shipSystems_.end())
+                    from.insert(r.a);
+            if (from.size() == 1) {
+                const std::vector<int> via{*from.begin()};
+                bool all = true;
+                for (const Row& r : rows_)
+                    if (!r.header && r.value > 0 && r.a == act && r.b == -1 &&
+                        !shipReachVia(g_, d_.player, act, via, act, UnitType(r.c), moveBonusMax(g_, d_.player)).ok)
+                        all = false;
+                if (all) answer_.data.insert(answer_.data.end(), {kWaypointTuple, act, via[0], 0});
+            }
+        }
     }
     std::vector<std::string> routeLines() const {
         std::vector<std::string> out;
@@ -2313,8 +2377,8 @@ protected:
     }
     std::vector<std::string> summaryCore() {
         Force arriving;
-        for (const Row& r : rows_)
-            if (!r.header && r.value > 0) arriving.add(UnitType(r.c), r.value);
+        for (const Row& r : rows_)  // (fixes 54: not the ships flying out of here and back - they are here already)
+            if (!r.header && r.value > 0 && !(r.a == d_.system && r.b == -1)) arriving.add(UnitType(r.c), r.value);
         Force after = g_.systems[d_.system].space[d_.player];
         for (int t = 0; t < kUnitTypes; ++t) after.n[t] = uint8_t(after.n[t] + arriving.n[t]);
         const int cap = forceCapacity(g_, d_.player, after);  // ships and floating factories
@@ -2344,7 +2408,11 @@ protected:
     bool hasSuggestion() const override { return true; }
     void suggest() override {
         Answer s = aiAnswer(g_, d_, rng_);
-        routes_.clear();  // (the suggestion takes the automatic routes)
+        routes_.clear();  // (the suggestion takes the automatic routes - and the routes it sets: fixes 54, out of here and back)
+        for (const auto& rt : moveRoutes(s.data)) {
+            routes_[rt.first] = rt.second;
+            for (int st : rt.second) addPickupRows(st);
+        }
         syncMap();
         for (Row& r : rows_)
             if (!r.header) r.value = 0;

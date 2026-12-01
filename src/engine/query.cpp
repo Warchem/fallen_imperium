@@ -2987,6 +2987,10 @@ std::vector<int> routeNextSteps(const Game& g, int p, int from, const std::vecto
     const int last = via.empty() ? from : via.back();
     if (last != from && !canPassThrough(g, p, last, from, false)) return out;  // (it can only end there)
     for (int v : routeNeighbors(g, p, last)) {
+        if (from == to && v == to) {  // (fixes 54, R1) out of the active system and back: it ends the route once it has left
+            if (!via.empty() && canEnter(g, p, v)) out.push_back(v);
+            continue;
+        }
         if (v == from || std::find(via.begin(), via.end(), v) != via.end()) continue;
         if (v == to) {
             if (canEnter(g, p, v)) out.push_back(v);

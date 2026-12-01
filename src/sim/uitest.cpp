@@ -7645,6 +7645,178 @@ int landCheck(const std::string& outDir) {
     return bad == 0 ? done : 0;
 }
 
+// (0.91.2, fixes 54 - R1, owner 2026-11-30 "sure we can do that": LRR 58.4e "The ship can move out of the active system and back into
+// it if its move value is high enough") TI4_UITEST_ONLY=tripcheck. The player (Carrier II: move 2) has one carrier in the plain
+// system X (2 planets: A theirs with 2 infantry, B unclaimed) and no other ship anywhere; Y, next to X, has their planet with 3
+// infantry. 1 (rules 54, the move screen, keys): the Movement question comes up for the carrier alone; on the screen: the carrier
+// and 2 infantry from Y - the route through Y is set by itself; they land on B. 2 (rules 53): no Movement question (nothing could
+// move in) and a route out of X is refused. 3 (rules 54): the same move without a route - the game says to set one. 4 (rules 54, the
+// computer): it flies out through Y and back on its own and takes B. 5 (rules 54): X's planets both theirs, the carrier only - no
+// Movement question (an activation to produce asks nothing new). 6 (rules 54): 5 infantry aboard in X - they ride along: 1 more
+// fits (6), 2 more don't. 7 (rules 54): as 1, the route made in Waypoint Mode (X; A on Y, A on X to end it).
+int tripCheck(const std::string& outDir) {
+    using namespace ti;
+    int bad = 0, done = 0;
+    auto report = [&](const char* name, bool ok, const std::string& what) {
+        std::printf("tripcheck: %s - %s: %s\n", name, what.c_str(), ok ? "OK" : "WRONG");
+        bad += ok ? 0 : 1;
+        ++done;
+    };
+    const int f = 1;
+    for (int kase = 1; kase <= 7; ++kase) {
+        int home = -1, X = -1, A = -1, B = -1, Y = -1, YP = -1;
+        bool activated = false, moveAsked = false, landed = false;
+        std::string why1, why2, uiWhy;
+        std::vector<int> uiData;
+        MuCase c;
+        c.name = "trip";
+        c.fixes = kase == 2 ? 53 : 54;
+        c.act = 0;  // a tactical action
+        c.factions = {-1, findFaction("hacan")};
+        c.setup = [&](Game& g) {
+            home = g.players[f].homeSystem;
+            X = muPlainNext(g, home, 2);
+            if (X < 0) return false;
+            for (size_t n = 1; n <= 3 && Y < 0; ++n) {
+                Y = muPlainNext(g, X, n);
+                if (Y == home) Y = -1;
+            }
+            if (Y < 0) return false;
+            A = g.systems[size_t(X)].planets[0];
+            B = g.systems[size_t(X)].planets[1];
+            YP = g.systems[size_t(Y)].planets[0];
+            for (size_t y = 0; y < g.systems.size(); ++y) g.systems[y].space[f] = Force();  // no other ship anywhere
+            g.planets[size_t(A)].owner = int8_t(f);
+            g.planets[size_t(A)].units[f].add(UnitType::Infantry, 2);
+            if (kase == 5) g.planets[size_t(B)].owner = int8_t(f);
+            g.planets[size_t(YP)].owner = int8_t(f);
+            g.planets[size_t(YP)].units[f].add(UnitType::Infantry, 3);
+            g.systems[size_t(X)].space[f].add(UnitType::Carrier, 1);
+            if (kase == 6) g.systems[size_t(X)].space[f].add(UnitType::Infantry, 5);
+            Player& pl = g.players[f];
+            if (!pl.hasTech(findTech("cv2"))) pl.techs.push_back(int16_t(findTech("cv2")));
+            for (int u = 0; u < kUnitCount; ++u)  // (move 2)
+                if (!std::strcmp(kUnits[u].key, "carrier2")) pl.unit[int(UnitType::Carrier)] = int16_t(u);
+            pl.tactic = std::max<int>(pl.tactic, 2);
+            return true;
+        };
+        c.drive = [&](const Game& g, const Decision& d, Answer& a) {
+            if (d.player != f) return false;
+            if (d.tag == Tag::Activate && !activated) {
+                activated = true;
+                a = Answer{};
+                a.picks = {X};
+                return true;
+            }
+            if (d.tag == Tag::ActivateConfirm && activated) {
+                a = Answer{};
+                a.picks = {1};
+                return true;
+            }
+            if (d.kind == DecisionKind::Move && d.tag == Tag::Movement && activated && !moveAsked) {
+                moveAsked = true;
+                if (kase == 4) return false;  // (the computer answers)
+                const std::vector<int> viaY = {X, -1, int(UnitType::Carrier), 1, Y, YP, int(UnitType::Infantry), 2, kWaypointTuple, X, Y, 0};
+                const std::vector<int> noRoute = {X, -1, int(UnitType::Carrier), 1, Y, YP, int(UnitType::Infantry), 2};
+                if (kase == 1 || kase == 7) {  // the move screen: Right on the carrier, Down, Right x2 on Y's infantry, START
+                    MapView map;
+                    map.setViewport(Rect{0, 22, 420, 430});
+                    map.setCursor(g, X);
+                    std::unique_ptr<DecisionUI> ui = makeDecisionUI(g, d, map);
+                    if (!outDir.empty() && kase == 1) saveUi(g, *ui, map, outDir + "/tripcheck_move.ppm");
+                    bool doneUi = false;
+                    auto press = [&](Btn b) {
+                        Input in;
+                        in.beginFrame();
+                        in.handle(b, true, 100);
+                        if (ui->update(in, 100)) doneUi = true;
+                    };
+                    press(Btn::Right);
+                    if (kase == 7) {  // Waypoint Mode from the carrier's row: out to Y, back to X
+                        press(Btn::X);
+                        map.setCursor(g, Y);
+                        press(Btn::A);
+                        if (!outDir.empty()) saveUi(g, *ui, map, outDir + "/tripcheck_waypoints.ppm");
+                        map.setCursor(g, X);
+                        press(Btn::A);
+                    }
+                    for (Btn b : {Btn::Down, Btn::Right, Btn::Right, Btn::Start}) press(b);
+                    if (!outDir.empty()) saveUi(g, *ui, map, outDir + (kase == 1 ? "/tripcheck_move_set.ppm" : "/tripcheck_move_wp.ppm"));
+                    uiData = ui->answer().data;
+                    a = ui->answer();
+                    if (!doneUi) uiWhy = "the screen didn't confirm";
+                    else if (d.validate) uiWhy = d.validate(a);
+                    return true;
+                }
+                a = Answer{};
+                if (kase == 3) {
+                    Answer t;
+                    t.data = noRoute;
+                    if (d.validate) why1 = d.validate(t);
+                    return true;  // (nothing moves)
+                }
+                if (kase == 6) {
+                    Answer t1, t2;
+                    t1.data = {X, -1, int(UnitType::Carrier), 1, Y, YP, int(UnitType::Infantry), 1, kWaypointTuple, X, Y, 0};
+                    t2.data = viaY;
+                    if (d.validate) why1 = d.validate(t1), why2 = d.validate(t2);
+                    a.data = t1.data;
+                    return true;
+                }
+                a.data = viaY;
+                return true;
+            }
+            if (d.tag == Tag::LandForces && activated && kase != 4) {
+                landed = true;
+                a = Answer{};
+                const int inSpace = g.systems[size_t(X)].space[f].count(UnitType::Infantry);
+                if (inSpace > 0) a.data = {B, int(UnitType::Infantry), inSpace};
+                return true;
+            }
+            return false;
+        };
+        MuResult r = muRun(c);
+        const Game& g = r.end;
+        const int onB = B >= 0 ? g.planets[size_t(B)].units[f].count(UnitType::Infantry) : -1;
+        const int onY = YP >= 0 ? g.planets[size_t(YP)].units[f].count(UnitType::Infantry) : -1;
+        bool flew = false;
+        for (const std::string& l : r.log)
+            if (l.find("flew out through") != std::string::npos) flew = true;
+        const std::string refused = r.refused.empty() ? "" : ", REFUSED: " + r.refused[0];
+        if (kase == 1 || kase == 7) {
+            bool routed = false;
+            for (size_t i = 0; i + 3 < uiData.size(); i += 4)
+                if (uiData[i] == kWaypointTuple && uiData[i + 1] == X && uiData[i + 2] == Y) routed = true;
+            report(kase == 1 ? "1 the carrier flies out to Y and back for 2 infantry (the move screen sets the route), they land on B"
+                             : "7 ... the route made in Waypoint Mode",
+                   r.setUp && r.acted && moveAsked && uiWhy.empty() && routed && flew && landed && onB == 2 && onY == 1 && g.planets[size_t(B)].owner == f &&
+                       r.refused.empty(),
+                   std::string(moveAsked ? "move asked" : "move NOT asked") + (routed ? ", route set" : ", NO route") +
+                       (uiWhy.empty() ? "" : " (" + uiWhy + ")") + ", " + std::to_string(onB) + " on B, " + std::to_string(onY) + " left on Y" + refused);
+        } else if (kase == 2) {
+            Game g53 = r.atAct;
+            const std::string w = checkMovePlan(g53, f, X, {X, -1, int(UnitType::Carrier), 1, Y, YP, int(UnitType::Infantry), 2, kWaypointTuple, X, Y, 0});
+            report("2 rules 53: no Movement question, a route out of the active system refused", r.setUp && r.acted && !moveAsked && !w.empty() && r.refused.empty(),
+                   std::string(moveAsked ? "move asked" : "no move question") + ", the route: " + (w.empty() ? "accepted" : w) + refused);
+        } else if (kase == 3) {
+            report("3 without a route: refused, the game says to set one", r.setUp && r.acted && moveAsked && why1.find("Waypoints") != std::string::npos,
+                   why1.empty() ? std::string("accepted") : why1);
+        } else if (kase == 4) {
+            report("4 the computer flies out and back for ground forces and takes B", r.setUp && r.acted && moveAsked && flew && g.planets[size_t(B)].owner == f && r.refused.empty(),
+                   std::string(flew ? "flew out and back" : "did NOT fly") + ", B's owner " + std::to_string(B >= 0 ? g.planets[size_t(B)].owner : -9) + ", " +
+                       std::to_string(onB) + " on B" + refused);
+        } else if (kase == 5) {
+            report("5 nothing to land on: no Movement question for the carrier alone", r.setUp && r.acted && !moveAsked && r.refused.empty(),
+                   std::string(moveAsked ? "move asked" : "no move question") + refused);
+        } else {
+            report("6 5 infantry aboard ride along: 1 more fits, 2 more don't", r.setUp && r.acted && moveAsked && why1.empty() && !why2.empty() && r.refused.empty(),
+                   "1 more: " + (why1.empty() ? std::string("accepted") : why1) + "; 2 more: " + (why2.empty() ? std::string("accepted") : why2) + refused);
+        }
+    }
+    std::printf("tripcheck: %d cases, %d wrong\n", done, bad);
+    return bad == 0 ? done : 0;
+}
+
 // (0.91.0, the plan after 0.90.0 Step 1) the end-of-turn step. TI4_UITEST_ONLY=endturn: a 4-player game through GameSession with
 // seat 0 a person (answered by the computer), to the end of round 2:
 //  1. rules 53, step on: "End your turn?" after each of the person's actions (never after a pass, never for a bot's seat); "Negotiate
@@ -58853,6 +59025,7 @@ int runUiTest(const std::string& outDir) {
         if (std::string(only) == "artcards") return artCardCheck(outDir) > 0 ? 0 : 1;  // (0.89.93) Mobius's cards
         if (std::string(only) == "tfdebug") return tfDebugCheck(outDir) > 0 ? 0 : 1;
         if (std::string(only) == "landcheck") return landCheck(outDir) > 0 ? 0 : 1;  // (0.90.03) ground forces in the activated system
+        if (std::string(only) == "tripcheck") return tripCheck(outDir) > 0 ? 0 : 1;  // (0.91.2, fixes 54 - R1) out of the active system and back
         if (std::string(only) == "endturn") return endTurnCheck(outDir) > 0 ? 0 : 1;  // (0.91.0) the end-of-turn step  // (0.89.88) the Twilight's Fall debug pass
         if (std::string(only) == "tfmon") return tfMonCheck(outDir) > 0 ? 0 : 1;      // (0.89.88) Monuments+ in Twilight's Fall
         if (std::string(only) == "tfmonscreens") return tfMonumentScreens(outDir) > 0 ? 0 : 1;  // (0.89.88) ... its screens

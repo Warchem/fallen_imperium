@@ -188,6 +188,9 @@ test: build/host/ti4
 	  || { echo "FAILED: Mobius's cards"; tail -3 build/test/artcards/stdout.txt; exit 1; }; echo "ok   Mobius's cards (every objective and relic has its picture; every text fits)"
 	@mkdir -p build/test/landcheck && TI4_UITEST_ONLY=landcheck ./build/host/ti4 --uitest build/test/landcheck > build/test/landcheck/stdout.txt 2>&1 \
 	  || { echo "FAILED: ground forces in the activated system"; grep "landcheck" build/test/landcheck/stdout.txt | tail -5; exit 1; }; echo "ok   ground forces in the activated system (land from space; picked up by a ship moving in)"
+	@mkdir -p build/test/tripcheck && TI4_UITEST_ONLY=tripcheck ./build/host/ti4 --uitest build/test/tripcheck > build/test/tripcheck/stdout.txt 2>&1 \
+	  && grep -q "tripcheck: 7 cases, 0 wrong" build/test/tripcheck/stdout.txt \
+	  || { echo "FAILED: out of the active system and back"; grep "tripcheck" build/test/tripcheck/stdout.txt | tail -8; exit 1; }; echo "ok   out of the active system and back (rule 58.4e: the move screen, Waypoints, the computer, capacity)"
 	@mkdir -p build/test/endturn && TI4_UITEST_ONLY=endturn ./build/host/ti4 --uitest build/test/endturn > build/test/endturn/stdout.txt 2>&1 \
 	  && grep -q "endturn: 3 cases, 0 wrong" build/test/endturn/stdout.txt \
 	  || { echo "FAILED: the end-of-turn step"; grep "endturn" build/test/endturn/stdout.txt | tail -5; exit 1; }; echo "ok   the end-of-turn step (end turn, negotiate first, undo; off in Options)"

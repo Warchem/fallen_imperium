@@ -48,6 +48,8 @@ void Talk::start(const Side& a, const Side& b, uint32_t now, uint32_t seed) {
     sp_[0] = speech::Speech();
     sp_[1] = speech::Speech();
     laidW_ = laidH_ = -1;
+    scroll_[0] = scroll_[1] = 0.f;
+    lastDraw_ = 0;
     t0_ = now;
     seed_ = seed;
     startB_ = kStartA + uint32_t(a.line.size()) * 1000U / 55U + speech::replyPause(int(a.line.size()));  // (until the lines are laid out)
@@ -177,7 +179,16 @@ void Talk::draw(Canvas& c, Rect area, int bottom, uint32_t now) {
             }
         }
         const int shown = t >= from ? speech::typed(sp_[k], t - from) : 0;
-        speech::draw(c, sp_[k], text.x, text.y, shown, now, a);
+        // (0.91.2, from the Spanish edition) words too long for the box even in the smallest letters scroll up a whole line
+        // at a time as they are typed, so the line being typed is always inside the box (they used to run over its bottom edge)
+        const int dy = int(scrollFor(k, text.h, shown, now) + 0.5f);
+        const Rect oldClip = c.clip();
+        if (sp_[k].height > text.h) {
+            const int top = std::max(text.y - 1, oldClip.y), bot = std::min(box.y + box.h - 2, oldClip.y + oldClip.h);
+            const int lft = std::max(box.x + 2, oldClip.x), rgt = std::min(box.x + box.w - 2, oldClip.x + oldClip.w);
+            c.setClip(Rect{lft, top, std::max(0, rgt - lft), std::max(0, bot - top)});
+        }
+        speech::draw(c, sp_[k], text.x, text.y - dy, shown, now, a);
         if (typing || (t >= from && (now / 380U) % 2U == 0U && t < from + typeMs(sp_[k]) + 900U)) {
             // the cursor after the last letter typed
             int cxp = text.x, cyp = text.y, lh = 10;
@@ -188,9 +199,43 @@ void Talk::draw(Canvas& c, Rect area, int bottom, uint32_t now) {
                 cyp = text.y + wd.y;
                 lh = wd.font->lineHeight;
             }
-            c.fillRect(cxp + 1, cyp + 1, 5, std::max(6, lh - 3), nameCol, a * 200 / 255);
+            c.fillRect(cxp + 1, cyp + 1 - dy, 5, std::max(6, lh - 3), nameCol, a * 200 / 255);
         }
+        if (sp_[k].height > text.h) c.setClip(oldClip);
     }
+    lastDraw_ = now;
+}
+
+// (0.91.2) how far side k's words are scrolled up: 0 while they fit; else the top of the first line that keeps the line
+// being typed (or the last line, once all is typed) inside the box, eased there in ~90 ms
+float Talk::scrollFor(int k, int boxH, int shown, uint32_t now) {
+    const speech::Speech& sp = sp_[k];
+    if (sp.height <= boxH || sp.words.empty()) {
+        scroll_[k] = 0.f;
+        return 0.f;
+    }
+    // the lines: a word at x 0 (after the first) starts a new one; a line's top = its words' highest y
+    std::vector<int> tops;
+    int cur = 0;
+    for (size_t i = 0; i < sp.words.size(); ++i) {
+        const speech::Word& wd = sp.words[i];
+        if (i == 0 || wd.x == 0) tops.push_back(wd.y);
+        else tops.back() = std::min(tops.back(), wd.y);
+        if (shown < 0 || wd.start < shown) cur = int(tops.size()) - 1;
+    }
+    const int curBottom = cur + 1 < int(tops.size()) ? tops[size_t(cur) + 1] : sp.height;
+    int target = 0;
+    for (int j = 0; j <= cur; ++j)
+        if (curBottom - tops[size_t(j)] <= boxH) {
+            target = tops[size_t(j)];
+            break;
+        }
+    if (target == 0 && curBottom > boxH) target = tops[size_t(cur)];  // (a single line taller than the box: show its top)
+    const uint32_t dt = lastDraw_ == 0 || int32_t(now - lastDraw_) < 0 ? 0U : std::min(now - lastDraw_, 200U);
+    const float step = std::min(1.f, float(dt) / 90.f);
+    scroll_[k] += (float(target) - scroll_[k]) * step;
+    if (std::abs(float(target) - scroll_[k]) < 0.5f) scroll_[k] = float(target);
+    return scroll_[k];
 }
 
 bool foughtBefore(const ti::Game& g, int a, int b, const std::string& combatText) {

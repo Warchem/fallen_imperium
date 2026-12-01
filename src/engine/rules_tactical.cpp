@@ -51,7 +51,7 @@ bool anyShipCanReach(const Game& g, int p, int sys) {
             shipReach(g, p, int(s), sys, UnitType::SpaceDock, moveBonusMax(g, p)).ok)
             return true;
     }
-    return false;
+    return g.fixes >= 54 && roundTripPickup(g, p, sys, true);  // (fixes 54, R1) the ships here fly out and back for units on the way
 }
 
 bool enemyUnitsIn(const Game& g, int p, int sys) {
@@ -108,6 +108,9 @@ void Rules::tacticalAction(int p) {
                      {{0, "Back", "Choose another system or action."},
                       {1, "Activate it anyway", "Spends a tactic token. The system stays activated until the status phase."}},
                      mendosa ? "Only with Captain Mendosa: after the activation, 1 ship can move as fast as the fastest ship on the board."
+                     : onPlanets && G.fixes >= 54  // (fixes 54, R1: the ships here may fly out and back - here none can, or nothing to land on)
+                         ? "Activating it would do nothing this turn: your ground forces on its planets can only go to another planet here "
+                           "aboard a ship that moves in (rule 95.1) or one that flies out of here and back (rule 58.4e)."
                      : onPlanets
                          ? "Activating it would do nothing this turn: your ground forces on its planets can only go to another planet here "
                            "aboard a ship that moves in (rule 95.1) - your ships already here don't move."
@@ -419,6 +422,8 @@ void Rules::movement(int p, int sys) {
     d.tag = Tag::Movement;
     d.prompt = "Move ships into " + sysName(sys);
     d.context = "Ships can't leave systems that hold your command tokens. They can pick up units on the way.";
+    if (G.fixes >= 54 && roundTripPickup(G, p, sys))  // (fixes 54, R1 - LRR 58.4e)
+        d.context += " Ships already here can fly out and back to pick up units: set their route with Waypoints.";
     d.system = sys;
     const Game* gp = &G;
     // (0.43.0, fixes 2: a person may leave units without capacity behind - the move screen warns first)
@@ -442,6 +447,8 @@ void Rules::movement(int p, int sys) {
     };
     auto hold = std::make_unique<Hold>(fleetHold_);
     Force moved;
+    Force movedIn;  // (fixes 54, R1) without the ships that flew out of here and back - the feed's words
+    bool trip = false;
     std::vector<int16_t> origins;
     int nightbloomFrom = -1;  // (0.89.1) Nightbloom (Il Sai Lakoe's flagship): where it started
     if (tfOn() && tfKingIs(G, p, "greentf"))
@@ -516,6 +523,8 @@ void Rules::movement(int p, int sys) {
         dst.dmg[t] = uint8_t(dst.dmg[t] + movedDamaged);
         dst.galv[t] = uint8_t(dst.galv[t] + movedGalv);
         moved.add(ut, k);
+        if (from == sys && loc < 0) trip = true;
+        else movedIn.add(ut, k);
         if (std::find(origins.begin(), origins.end(), from) == origins.end()) origins.push_back(int16_t(from));
         // Transported units don't roll (LRR 41.2a); carried fighters have r.ok == false.
         const bool colishNow = colishFirst && i == colishIdx;
@@ -561,13 +570,20 @@ void Rules::movement(int p, int sys) {
         e.player = int8_t(p);
         e.system = int16_t(sys);
         e.from = origins;
+        e.from.erase(std::remove(e.from.begin(), e.from.end(), int16_t(sys)), e.from.end());  // (fixes 54: ships out and back - no arrow)
         e.text = pn(p) + " moves " + unitList(moved, &G, p) + " into " + sysName(sys) + ".";
+        if (trip)  // (fixes 54, R1 - only games where ships flew out of the active system and back)
+            e.text = movedIn.empty() ? pn(p) + "'s ships in " + sysName(sys) + " fly out and back."
+                                     : pn(p) + " moves " + unitList(movedIn, &G, p) + " into " + sysName(sys) + ".";
         E.emit(e);
     }
     for (const auto& rt : routes) {  // (only games where someone used Waypoint Mode have these lines)
         std::string via;
         for (int st : rt.second) via += (via.empty() ? "" : ", ") + sysName(st);
-        say(p, "The ships from " + sysName(rt.first) + " took the route through " + via + ".", sys);
+        if (rt.first == sys)  // (fixes 54, R1 - LRR 58.4e)
+            say(p, "The ships in " + sysName(sys) + " flew out through " + via + " and back.", sys);
+        else
+            say(p, "The ships from " + sysName(rt.first) + " took the route through " + via + ".", sys);
     }
     persMoveNear(p, sys);
     if (G.fx.crucible) riftShips.clear();  // Crucible: no gravity rift rolls this movement

@@ -1,5 +1,27 @@
-RULES-CHECK - version 0.91.1 (no new questions: 0.91.1 changes no rules; R1 from 0.91.0 and T1 from 0.90.02 still open)
+RULES-CHECK - version 0.91.2 (R1 answered and built; one new question, Q1; T1 from 0.90.02 still open)
 ===========================================================================================================================
+
+0.91.2 - OUT OF THE ACTIVE SYSTEM AND BACK (rules level 54 for new games - saved games keep what they did).
+R1 (your answer 2026-11-30: "sure we can do that"): done. Ships that start in the active system may fly
+   out and back in if their move is high enough (58.4e), picking up units on the way (95.1) - in the
+   systems they pass through and on the active system's own planets. How I built it:
+   - They need a route (Waypoints). When the units they pick up are all in one system next door, the
+     move screen sets the route through it by itself.
+   - Fighters and ground forces in the active system's space area don't move; what the ships staying
+     there can't hold rides along with the ships flying out and back and counts against their
+     capacity on the way.
+   - The move screen lists only ships with a capacity under "Out of ... and back" (a ship without one
+     gains nothing by the trip); the rules accept any ship on a route (not fighters).
+   - When no other ship could move in, the game now asks the move question for them alone - but only
+     when the active system has a planet that isn't yours to land on (see Q1).
+   - The computer players: a carrier already in the system they activate fetches the ground forces
+     the planets there still need from a system next door (no gravity rift, no move boost on the
+     way; their home planets keep theirs, other planets keep one).
+Q1 (a question): moving ground forces between two of YOUR planets in the active system with only the
+   ships already there (fly out and back, then land on the other planet) is legal by R1. When no other
+   ship could move in, the game doesn't ask the move question just for that - otherwise activating your
+   home system to build would ask it every time a carrier II is there. If another ship can move in,
+   the move screen offers it as usual. Is that the right balance, or should it always be asked?
 
 0.91.0 - THE END-OF-TURN STEP AND YOUR GROUND-FORCES REPORT (rules level 53 for new games - saved games keep what they did).
 The end-of-turn step: after a person's action, "End your turn?" - End turn, or Negotiate first.

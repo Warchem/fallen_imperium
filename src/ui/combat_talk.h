@@ -38,10 +38,12 @@ public:
 private:
     void layoutLines(int textW, int textH);
     uint32_t endTime() const;
+    float scrollFor(int k, int boxH, int shown, uint32_t now);
     Side s_[2];
     speech::Speech sp_[2];
     int laidW_ = -1, laidH_ = -1;
-    uint32_t t0_ = 0, seed_ = 0, startB_ = 0;
+    float scroll_[2] = {0.f, 0.f};  // (0.91.2) words too long for the box scroll up a line at a time
+    uint32_t t0_ = 0, seed_ = 0, startB_ = 0, lastDraw_ = 0;
     bool on_ = false, said_[2] = {false, false};
 };
 

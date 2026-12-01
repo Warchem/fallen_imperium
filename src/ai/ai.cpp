@@ -966,6 +966,7 @@ Plan buildPlan(const Game& g, int p, int sys, bool forActivation) {
 
     // Choose ships: warships to beat any enemy fleet, carriers for ground forces.
     std::vector<int> move;
+    std::vector<int> trip;  // (fixes 54, R1) the ships here out and back, their pick-ups and route - added to plan.move at the end
     Force arriving;
     int capacityFrom[256] = {};  // per origin system (index < 256)
     int riftShips = 0;  // ships that come through a gravity rift (0.42.0)
@@ -1261,6 +1262,79 @@ Plan buildPlan(const Game& g, int p, int sys, bool forActivation) {
                     if (c.from < 256) capacityFrom[c.from] -= k;
                 }
             }
+        }
+    }
+    // (0.91.2, fixes 54 - R1, LRR 58.4e "The ship can move out of the active system and back into it if its move value is high enough")
+    // the ships with capacity already here fly to a system next door and back for the ground forces still wanted - from that system or
+    // from our own planets here (no gravity rift, no move boost on the way; checked with what moves in)
+    if (gfWanted > 0 && !targets.empty() && level > 0.f && g.fixes >= 54 && aiTune("trip", 1.f) > 0.f) {
+        std::vector<UnitType> types;
+        for (int t = 0; t < kUnitTypes; ++t)
+            if (mine.n[t] && t != int(UnitType::Fighter) && movesAsShip(g, p, UnitType(t)) && unitDef(g, p, UnitType(t)).capacity > 0)
+                types.push_back(UnitType(t));
+        struct Take {
+            int from, loc, type, n;
+            long gi;  // the ground force group (-1: a planet here)
+        };
+        std::vector<Take> here;
+        for (int16_t pl : target.planets) {
+            if (types.empty() || g.planets[size_t(pl)].owner != p) continue;
+            const Force& pf = g.planets[size_t(pl)].units[size_t(p)];
+            int spare = std::max(0, pf.groundForces() - 1);
+            for (UnitType ut : {UnitType::Infantry, UnitType::Mech}) {
+                const int k = std::min(spare, int(pf.count(ut)));
+                if (k > 0) here.push_back({sys, pl, int(ut), k, -1});
+                spare -= k;
+            }
+        }
+        int bestS = -1, bestN = 0;
+        std::vector<UnitType> bestFly;
+        std::vector<Take> bestTakes;
+        for (int s : types.empty() ? std::vector<int>() : routeNeighbors(g, p, sys)) {
+            if (s == sys || g.systems[size_t(s)].isHyperlane() || !passableFor(g, p, s)) continue;
+            std::vector<UnitType> fly;
+            for (UnitType ut : types) {
+                const Reach r = shipReachVia(g, p, sys, std::vector<int>{s}, sys, ut, 0);
+                if (r.ok && !r.viaRift && !r.needsBonus) fly.push_back(ut);
+            }
+            if (fly.empty()) continue;
+            std::vector<Take> takes;
+            for (size_t i = 0; i < gfs.size(); ++i)
+                if (gfs[i].from == s && gfLeft[i] > 0 && isGroundForce(UnitType(gfs[i].type))) takes.push_back({s, gfs[i].loc, gfs[i].type, gfLeft[i], long(i)});
+            takes.insert(takes.end(), here.begin(), here.end());
+            int n = 0;
+            for (const Take& t : takes) n += t.n;
+            if (n > bestN) {
+                bestN = n;
+                bestS = s;
+                bestFly = fly;
+                bestTakes = takes;
+            }
+        }
+        for (int want = std::min(bestN, gfWanted); bestS >= 0 && want > 0 && trip.empty(); --want) {
+            std::vector<int> t1;
+            for (UnitType ut : bestFly) t1.insert(t1.end(), {sys, -1, int(ut), int(mine.count(ut))});
+            int left = want;
+            for (const Take& tk : bestTakes) {
+                const int k = std::min(left, tk.n);
+                if (k <= 0) continue;
+                t1.insert(t1.end(), {tk.from, tk.loc, tk.type, k});
+                left -= k;
+            }
+            t1.insert(t1.end(), {kWaypointTuple, sys, bestS, 0});
+            std::vector<int> with = move;
+            with.insert(with.end(), t1.begin(), t1.end());
+            if (!checkMovePlan(g, p, sys, with, false, true).empty()) continue;
+            trip = t1;
+            left = want;
+            for (const Take& tk : bestTakes) {
+                const int k = std::min(left, tk.n);
+                if (k <= 0) continue;
+                arriving.add(UnitType(tk.type), k);
+                if (tk.gi >= 0) gfLeft[size_t(tk.gi)] -= k;
+                left -= k;
+            }
+            gfWanted -= want;
         }
     }
     // (0.59.1: carrying every ground force out of the Creuss home was tried and made them slower - 2.1 planets in round 1
@@ -2029,6 +2103,12 @@ Plan buildPlan(const Game& g, int p, int sys, bool forActivation) {
         }
     }
     plan.move = move;
+    if (!trip.empty()) {  // (fixes 54, R1) with what moves in after all
+        std::vector<int> with = move;
+        with.insert(with.end(), trip.begin(), trip.end());
+        if (checkMovePlan(g, p, sys, with, false, true).empty()) plan.move = with;
+        else trip.clear();
+    }
     if (std::getenv("TI4_GUARDDEBUG") && guardWeight(g) > 0.f && threatAt(aiThreats(g, p), sys))
         std::fprintf(stderr, "guard p%d plan into %s: final value %.1f, %zu moves\n", p, kSystems[target.def].name, plan.value, move.size() / 4);
     // Wormhole Weavers (Creuss faction trait, 0.59.0 - owner: make the trait do what it says): a strike that reaches
@@ -2195,7 +2275,8 @@ Plan buildPlan(const Game& g, int p, int sys, bool forActivation) {
             }
         }
     }
-    if (move.empty() && !((hasProductionIn(g, p, sys) || duha > 0) && plan.value > 0) && !landsAnyway && awaken <= 0.f) plan.value = 0;
+    if (move.empty() && (trip.empty() || plan.move.empty()) && !((hasProductionIn(g, p, sys) || duha > 0) && plan.value > 0) && !landsAnyway && awaken <= 0.f)
+        plan.value = 0;
     // (0.59.1, owner: the Creuss park ships in their empty Gate - 7 of 30 games in round 1) a system with no planets
     // right beside the home: going there buys one step and costs a command token, unless there is a fight or a build
     if (plan.value > 0 && isFaction(g, p, "ghost") && aiTune("creussgate", 1.f) > 0.f && enemy < 0 && g.systems[size_t(sys)].planets.empty() &&
@@ -3071,11 +3152,102 @@ Answer aiTokens(const Game& g, const Decision& d) {
 
 namespace {
 
+// (0.91.2, fixes 54 - R1, LRR 58.4e "The ship can move out of the active system and back into it if its move value is high enough")
+// the carriers already in the active system fly to a system next door and back, to fetch the ground forces the planets here still
+// need after this move (from that system, or from our own planets here - landed on another planet after the move). Opportunistic:
+// the plan that chose this activation doesn't count on it. A route without gravity rifts or move boosts; home planets keep theirs,
+// other planets keep one; checked with the move's own validator.
+void aiTripPickups(const Game& g, int p, int act, std::vector<int>& data) {
+    if (g.fixes < 54 || aiLevelScale(g) <= 0.f || aiTune("trip", 1.f) <= 0.f || act < 0) return;
+    const SystemState& as = g.systems[size_t(act)];
+    for (size_t i = 0; i + 3 < data.size(); i += 4)
+        if ((data[i] == act && data[i + 1] < 0) || (data[i] == kWaypointTuple && data[i + 1] == act)) return;
+    int need = 0;
+    for (int16_t pl : as.planets) {
+        if (g.planets[size_t(pl)].owner == p || isDMZ(g, pl) || (as.custodians && !g.custodiansRemoved)) continue;
+        int def = 0;
+        for (int q = 0; q < g.numPlayers; ++q)
+            if (q != p) def += g.planets[size_t(pl)].units[size_t(q)].groundForces();
+        need += def > 0 ? def * 2 + 1 : 1;
+    }
+    int have = as.space[size_t(p)].groundForces();
+    for (size_t i = 0; i + 3 < data.size(); i += 4)
+        if (data[i] >= 0 && data[i + 2] >= 0 && data[i + 2] < kUnitTypes && isGroundForce(UnitType(data[i + 2]))) have += data[i + 3];
+    const int shortBy = need - have;
+    if (shortBy <= 0) return;
+    std::vector<UnitType> types;
+    for (int t = 0; t < kUnitTypes; ++t) {
+        const UnitType ut = UnitType(t);
+        if (as.space[size_t(p)].n[t] && ut != UnitType::Fighter && movesAsShip(g, p, ut) && unitDef(g, p, ut).capacity > 0) types.push_back(ut);
+    }
+    if (types.empty()) return;
+    struct Take {
+        int sys, loc, type, n;
+    };
+    auto spareOn = [&](int pl, std::vector<Take>& out, int sys) {
+        if (g.planets[size_t(pl)].owner != p || isHomePlanet(g, pl)) return;
+        const Force& f = g.planets[size_t(pl)].units[size_t(p)];
+        int spare = std::max(0, f.groundForces() - 1);
+        for (UnitType ut : {UnitType::Infantry, UnitType::Mech}) {
+            const int k = std::min(spare, int(f.count(ut)));
+            if (k > 0) out.push_back({sys, pl, int(ut), k});
+            spare -= k;
+        }
+    };
+    std::vector<Take> here;  // our planets in the active system
+    for (int16_t pl : as.planets) spareOn(pl, here, act);
+    int bestS = -1, bestN = 0;
+    std::vector<Take> bestTakes;
+    std::vector<UnitType> bestTypes;
+    for (int s : routeNeighbors(g, p, act)) {
+        const SystemState& sy = g.systems[size_t(s)];
+        if (s == act || sy.isHyperlane() || !passableFor(g, p, s)) continue;
+        std::vector<UnitType> fly;
+        for (UnitType ut : types) {
+            const Reach r = shipReachVia(g, p, act, std::vector<int>{s}, act, ut, 0);
+            if (r.ok && !r.viaRift && !r.needsBonus) fly.push_back(ut);
+        }
+        if (fly.empty()) continue;
+        std::vector<Take> takes = here;
+        if (!sy.hasToken(p)) {
+            for (UnitType ut : {UnitType::Infantry, UnitType::Mech})
+                if (sy.space[size_t(p)].count(ut)) takes.push_back({s, -1, int(ut), int(sy.space[size_t(p)].count(ut))});
+            for (int16_t pl : sy.planets) spareOn(pl, takes, s);
+        }
+        int n = 0;
+        for (const Take& t : takes) n += t.n;
+        if (n > bestN) {
+            bestN = n;
+            bestS = s;
+            bestTakes = takes;
+            bestTypes = fly;
+        }
+    }
+    if (bestS < 0 || bestN <= 0) return;
+    for (int want = std::min(bestN, shortBy + 1); want > 0; --want) {
+        std::vector<int> trial = data;
+        for (UnitType ut : bestTypes) trial.insert(trial.end(), {act, -1, int(ut), int(as.space[size_t(p)].count(ut))});
+        int left = want;
+        for (const Take& t : bestTakes) {  // (infantry first: they are listed before mechs)
+            const int k = std::min(left, t.n);
+            if (k <= 0) continue;
+            trial.insert(trial.end(), {t.sys, t.loc, t.type, k});
+            left -= k;
+        }
+        trial.insert(trial.end(), {kWaypointTuple, act, bestS, 0});
+        if (checkMovePlan(g, p, act, trial, false, true).empty()) {
+            data.swap(trial);
+            return;
+        }
+    }
+}
+
 Answer aiMove(const Game& g, const Decision& d) {
     Plan p = buildPlan(g, d.player, d.system, false);
     Answer a;
     a.data = p.move;
     if (g.modules & kModBlueReverie) aiPharFixMove(g, d.player, d.system, a.data);  // (0.85.0) Sedtra: ground forces aboard
+    aiTripPickups(g, d.player, d.system, a.data);  // (fixes 54, R1) out of the active system and back for ground forces
     if (std::getenv("TI4_AIDEBUG") && !checkMovePlan(g, d.player, d.system, a.data, false, true).empty())
         std::fprintf(stderr, "AIMOVE %s into %s: %s (%zu moves)\n", playerName(g, d.player).c_str(), kSystems[g.systems[d.system].def].name,
                      checkMovePlan(g, d.player, d.system, a.data, false, true).c_str(), a.data.size() / 4);

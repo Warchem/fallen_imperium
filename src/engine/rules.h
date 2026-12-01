@@ -159,6 +159,8 @@ std::string checkMovePlan(const Game& g, int p, int active, const std::vector<in
 std::string strandWarning(const Game& g, int p, int active, const std::vector<int>& data);
 // 0.58.5: a legal move that takes the active system over the fleet pool - what happens then ("" when it doesn't)
 std::string fleetOverWarning(const Game& g, int p, int active, const std::vector<int>& data);
+// (0.91.2, fixes 54 - R1, LRR 58.4e) can a ship in the active system fly out and back in to pick up units on the way?
+bool roundTripPickup(const Game& g, int p, int act, bool toLand = false);
 // 0.58.5: will a combat (space or ground) happen in the active system after this player's move?
 bool combatAhead(const Game& g, int p, int sys);
 // fleetStrict (0.45.0): keep within the fleet pool even where the rules allow going over (the bots' own planning)

@@ -1,7 +1,31 @@
 FALLEN IMPERIUM - Miyoo Mini Plus homebrew
 (an unofficial fan project of Twilight Imperium)
 Not affiliated with or endorsed by Asmodee or Fantasy Flight Games.
-Version 0.91.1 - Pre-Beta
+Version 0.91.2 - Pre-Beta
+
+NEW IN 0.91.2 - out of the active system and back (rule 58.4e), and fixes
+from the Spanish edition
+  - Ships already in the system you activate may fly out and back in, if
+    their move is high enough (rule 58.4e) - to pick up ground forces next
+    door, or from another planet of that system, and land them on a
+    planet there. On the move screen they are listed under "Out of ... and
+    back": choose them and the units to pick up. When those units are all
+    in one system next door, the route through it is set for you;
+    otherwise set it with Waypoints (X): choose a system on the way, then
+    the active system again to end the route. Fighters and ground forces
+    already aboard ride along (they count against the ships' capacity).
+  - When nothing else could move in, the game now asks the move question
+    for those ships alone - if there is a planet in the system that isn't
+    yours to land on (activating your home to build asks nothing new).
+  - The computer players use it too: a carrier already in the system they
+    activate fetches the ground forces the planets there still need from
+    the next system.
+  - New games only: saved games play on as they did.
+  - From the Spanish edition: the combat talk box scrolls a long line one
+    line at a time; button hints that don't fit squeeze closer and then
+    use narrower buttons; a long question keeps up to 4 lines; the
+    Breakthrough cards that say "exhaust this card" now carry the exhaust
+    mark like the one that says "exhaust it".
 
 NEW IN 0.91.1 - Step 2 of the plan after 0.90: every processor core
 (Windows and Steam Deck)

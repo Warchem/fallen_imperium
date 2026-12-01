@@ -36,7 +36,8 @@ const BreakthroughDef* defOf(int faction) {
     return faction >= 0 && faction < kFactionCount ? breakthroughOf(kFactions[faction].key) : nullptr;
 }
 
-bool exhausts(const BreakthroughDef& b) { return std::strstr(b.text, "xhaust it") != nullptr; }
+// (0.91.2) "exhaust this card" too - 19 of the 20 cards say it that way (the check found only "exhaust it")
+bool exhausts(const BreakthroughDef& b) { return std::strstr(b.text, "xhaust it") || std::strstr(b.text, "xhaust this card"); }
 
 // The frame: the card shading from colour a (left) to colour b (right), in strips clipped to the card's outline.
 void frame(Canvas& c, Rect r, int rad, uint32_t a, uint32_t b) {
