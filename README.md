@@ -44,7 +44,7 @@ friends).
 The full list, version by version, is in `GUIDE.txt` (in the download, and `package/README.txt` here). Games
 started with an older version keep their own rules, so old saves replay exactly as before.
 
-- **0.91.6 - three Twilight's Fall fixes.** The Scepter of Emelpar now works on the Twilight's Fall cards' secondaries;
+- **0.91.6 - three Twilight's Fall fixes, and the last Miyoo Mini build.** The Scepter of Emelpar now works on the Twilight's Fall cards' secondaries;
   the Fracture appears in Twilight's Fall games without Thunder's Edge (Unravel, Planesplitter); the Technology screen
   in that mode shows only Wavelength and Antimatter. Every relic checked in simulations.
 - **0.91.5 - the battles and the whole game screen on the graphics card (Windows and Steam Deck).** The space and
@@ -114,9 +114,9 @@ printed text.
 - **Windows:** unzip `TI4-Windows-<version>.zip` and run `TwilightImperium.exe`.
 - **Steam Deck / Linux:** unpack `TI4-SteamDeck-<version>.tar.gz` and run `TwilightImperium.sh` (on the Deck you
   can add it to Steam as a non-Steam game). See `README.txt` inside the download.
-- **Miyoo Mini Plus (OnionOS):** unzip `TI4-Miyoo-0.90.02.zip` onto the SD card (it goes into
-  `App/TwilightImperium`) and start it from the Apps list. 0.90.02 (fixes on top of 0.90.0) is the last Miyoo build:
-  later versions are for Windows and the Steam Deck only.
+- **Miyoo Mini Plus (OnionOS):** unzip `TI4-Miyoo-0.91.6.zip` onto the SD card (it goes into
+  `App/TwilightImperium`) and start it from the Apps list. 0.91.6 (with the Twilight's Fall fixes) is the last Miyoo
+  build, for good: later versions are for Windows and the Steam Deck only. Git tag `miyoo-last` rebuilds it.
 - `GUIDE.txt` (in the download, and `package/README.txt` here) explains the controls and lists what is new in
   each version.
 

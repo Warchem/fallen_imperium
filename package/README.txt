@@ -5,6 +5,10 @@ Version 0.91.6 - Pre-Beta
 
 NEW IN 0.91.6 - three Twilight's Fall bugs you found (rules level 56 for new
 games - saved games keep what they did)
+  - Miyoo Mini: this is the LAST Miyoo build, for good. It has everything up
+    to 0.91.6 (the end-of-turn step, card pictures when choosing, these
+    fixes); the graphics-card drawing and the interface sizes are for the
+    Windows and Steam Deck versions only.
   - The Scepter of Emelpar now works on the Twilight's Fall cards'
     secondaries: when you follow one, the game asks whether to exhaust the
     Scepter and take the token from your reinforcements instead. It already

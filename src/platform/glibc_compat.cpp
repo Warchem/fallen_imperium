@@ -52,3 +52,51 @@ uint32_t arc4random(void) {
 }
 }
 #endif
+
+// (0.91.6, the last Miyoo build) The Miyoo's glibc is older than the build machine's: since 0.91.1 the program asked for
+// clock_gettime from glibc 2.17 (std::chrono's clocks - timing code in the PC screens, compiled into every build) and
+// __cxa_thread_atexit_impl from glibc 2.18 (libstdc++ registers the destructors of `thread_local` objects with it - the
+// rules' and the bots' caches became thread_local for the bot thread). Both are supplied here, from GLIBC_2.4 pieces: the
+// clock by the system call itself, the destructors on a per-thread list that a pthread key runs when the thread ends (the
+// main thread's are left to the end of the program, as nothing in them must happen before it).
+#if defined(__arm__) && defined(__GLIBC__)
+#include <pthread.h>
+#include <cstdlib>
+#include <sys/syscall.h>
+#include <unistd.h>
+
+extern "C" {
+int clock_gettime(clockid_t id, struct timespec* ts) { return int(syscall(SYS_clock_gettime, id, ts)); }
+
+namespace {
+struct TlsDtor {
+    void (*fn)(void*);
+    void* obj;
+    TlsDtor* next;
+};
+__thread TlsDtor* g_tlsDtors = nullptr;
+pthread_key_t g_tlsKey;
+pthread_once_t g_tlsOnce = PTHREAD_ONCE_INIT;
+void runTlsDtors(void*) {
+    while (TlsDtor* d = g_tlsDtors) {  // last registered first, as glibc does
+        g_tlsDtors = d->next;
+        d->fn(d->obj);
+        std::free(d);
+    }
+}
+void makeTlsKey() { pthread_key_create(&g_tlsKey, runTlsDtors); }
+}  // namespace
+
+int __cxa_thread_atexit_impl(void (*fn)(void*), void* obj, void* /*dso*/) {
+    pthread_once(&g_tlsOnce, makeTlsKey);
+    TlsDtor* d = static_cast<TlsDtor*>(std::malloc(sizeof(TlsDtor)));
+    if (!d) return -1;
+    d->fn = fn;
+    d->obj = obj;
+    d->next = g_tlsDtors;
+    g_tlsDtors = d;
+    pthread_setspecific(g_tlsKey, reinterpret_cast<void*>(1));  // (not null, so the key's destructor runs at the thread's end)
+    return 0;
+}
+}
+#endif

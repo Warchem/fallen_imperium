@@ -30,7 +30,11 @@ constexpr float kPi = 3.14159265f;
 // difference gives the coverage, so a design can be laid over anything and faded)
 // (0.91.x, Step 2: 40 MB filled up and everything was made again - 192 MB on a PC, the least recently drawn going first)
 imgcache::Cache& cache() {
+#if defined(__arm__)
+    static imgcache::Cache m(40u * 1024 * 1024);  // (0.91.6, the last Miyoo build: its 103 MB of memory - 0.90.02's limit)
+#else
     static imgcache::Cache m(192u * 1024 * 1024);
+#endif
     return m;
 }
 // w x h in layout units, drawn at `scale` real pixels a unit; round > 0: everything outside a rounded rectangle of that radius

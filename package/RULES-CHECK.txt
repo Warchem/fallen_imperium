@@ -5,6 +5,7 @@ RULES-CHECK - version 0.91.6 (no new questions; T1 from 0.90.02 still open)
    - Scepter of Emelpar: also for the Twilight's Fall cards' secondaries (a token from the reinforcements instead).
    - The Fracture in Twilight's Fall games without Thunder's Edge: Unravel and Planesplitter put it into play.
    - Maw of Worlds, the Prophet's Tears and Quantumcore stay out of Twilight's Fall's relic deck (as before).
+   - Miyoo Mini: 0.91.6 is the last Miyoo build (your 2026-12-01 message: "the final miyoo update for good").
 
 0.91.5 - no rule changes (the battles and the rest of the game screen drawn by the graphics card). Saved games and new
    games play exactly as in 0.91.4.
