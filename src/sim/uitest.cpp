@@ -7653,7 +7653,8 @@ int landCheck(const std::string& outDir) {
 // move in) and a route out of X is refused. 3 (rules 54): the same move without a route - the game says to set one. 4 (rules 54, the
 // computer): it flies out through Y and back on its own and takes B. 5 (rules 54): X's planets both theirs, the carrier only - no
 // Movement question (an activation to produce asks nothing new). 6 (rules 54): 5 infantry aboard in X - they ride along: 1 more
-// fits (6), 2 more don't. 7 (rules 54): as 1, the route made in Waypoint Mode (X; A on Y, A on X to end it).
+// fits (6), 2 more don't. 7 (rules 54): as 1, the route made in Waypoint Mode (X; A on Y, A on X to end it). 8 (rules 55, the owner's
+// answer to Q1 "Game should always ask"): as 5 - the Movement question comes up (A's infantry can go to B by the carrier).
 int tripCheck(const std::string& outDir) {
     using namespace ti;
     int bad = 0, done = 0;
@@ -7663,14 +7664,14 @@ int tripCheck(const std::string& outDir) {
         ++done;
     };
     const int f = 1;
-    for (int kase = 1; kase <= 7; ++kase) {
+    for (int kase = 1; kase <= 8; ++kase) {
         int home = -1, X = -1, A = -1, B = -1, Y = -1, YP = -1;
         bool activated = false, moveAsked = false, landed = false;
         std::string why1, why2, uiWhy;
         std::vector<int> uiData;
         MuCase c;
         c.name = "trip";
-        c.fixes = kase == 2 ? 53 : 54;
+        c.fixes = kase == 2 ? 53 : kase == 8 ? 55 : 54;
         c.act = 0;  // a tactical action
         c.factions = {-1, findFaction("hacan")};
         c.setup = [&](Game& g) {
@@ -7688,7 +7689,7 @@ int tripCheck(const std::string& outDir) {
             for (size_t y = 0; y < g.systems.size(); ++y) g.systems[y].space[f] = Force();  // no other ship anywhere
             g.planets[size_t(A)].owner = int8_t(f);
             g.planets[size_t(A)].units[f].add(UnitType::Infantry, 2);
-            if (kase == 5) g.planets[size_t(B)].owner = int8_t(f);
+            if (kase == 5 || kase == 8) g.planets[size_t(B)].owner = int8_t(f);
             g.planets[size_t(YP)].owner = int8_t(f);
             g.planets[size_t(YP)].units[f].add(UnitType::Infantry, 3);
             g.systems[size_t(X)].space[f].add(UnitType::Carrier, 1);
@@ -7715,7 +7716,7 @@ int tripCheck(const std::string& outDir) {
             }
             if (d.kind == DecisionKind::Move && d.tag == Tag::Movement && activated && !moveAsked) {
                 moveAsked = true;
-                if (kase == 4) return false;  // (the computer answers)
+                if (kase == 4 || kase == 8) return false;  // (the computer answers)
                 const std::vector<int> viaY = {X, -1, int(UnitType::Carrier), 1, Y, YP, int(UnitType::Infantry), 2, kWaypointTuple, X, Y, 0};
                 const std::vector<int> noRoute = {X, -1, int(UnitType::Carrier), 1, Y, YP, int(UnitType::Infantry), 2};
                 if (kase == 1 || kase == 7) {  // the move screen: Right on the carrier, Down, Right x2 on Y's infantry, START
@@ -7766,7 +7767,7 @@ int tripCheck(const std::string& outDir) {
                 a.data = viaY;
                 return true;
             }
-            if (d.tag == Tag::LandForces && activated && kase != 4) {
+            if (d.tag == Tag::LandForces && activated && kase != 4 && kase != 8) {
                 landed = true;
                 a = Answer{};
                 const int inSpace = g.systems[size_t(X)].space[f].count(UnitType::Infantry);
@@ -7808,6 +7809,9 @@ int tripCheck(const std::string& outDir) {
         } else if (kase == 5) {
             report("5 nothing to land on: no Movement question for the carrier alone", r.setUp && r.acted && !moveAsked && r.refused.empty(),
                    std::string(moveAsked ? "move asked" : "no move question") + refused);
+        } else if (kase == 8) {
+            report("8 rules 55: the same - the Movement question is asked", r.setUp && r.acted && moveAsked && r.refused.empty(),
+                   std::string(moveAsked ? "move asked" : "NO move question") + refused);
         } else {
             report("6 5 infantry aboard ride along: 1 more fits, 2 more don't", r.setUp && r.acted && moveAsked && why1.empty() && !why2.empty() && r.refused.empty(),
                    "1 more: " + (why1.empty() ? std::string("accepted") : why1) + "; 2 more: " + (why2.empty() ? std::string("accepted") : why2) + refused);

@@ -28,9 +28,11 @@
 #include <dxgi1_2.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <string>
@@ -40,6 +42,7 @@
 #include "core/keymap.h"
 #include "core/log.h"
 #include "core/settings.h"
+#include "platform/gl_present.h"
 #include "platform/platform.h"
 
 namespace {
@@ -61,7 +64,7 @@ public:
         HINSTANCE inst = GetModuleHandleW(nullptr);
         WNDCLASSEXW wc{};
         wc.cbSize = sizeof wc;
-        wc.style = CS_HREDRAW | CS_VREDRAW;
+        wc.style = CS_HREDRAW | CS_VREDRAW | CS_OWNDC;  // (0.91.3: OWNDC for OpenGL)
         wc.lpfnWndProc = &Win32Platform::wndProc;
         wc.hInstance = inst;
         wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
@@ -141,6 +144,7 @@ public:
     }
 
     void shutdown() override {
+        glDrop(nullptr);   // (0.91.3: the OpenGL context goes before its window)
         release(dx_.tex);  // (0.61.2: the DirectX swap chain goes before its window)
         release(dx_.swap);
         release(dx_.ctx);
@@ -174,7 +178,8 @@ public:
         GetClientRect(hwnd_, &cr);
         if (cr.right < kW / 2 || cr.bottom < kH / 2) return lastScale_;
         float s = std::min(float(cr.right) / float(kW), float(cr.bottom) / float(kH));
-        s = std::max(1.f, std::min(3.f, std::floor(s * 100.f) / 100.f));
+        // (0.91.3) with OpenGL a bigger screen gets the rest by the graphics card's bicubic enlargement
+        s = std::max(1.f, std::min(gl_.on ? kMaxScaleGl : 3.f, std::floor(s * 100.f) / 100.f));
         lastScale_ = s;
         return s;
     }
@@ -189,10 +194,37 @@ public:
         return lastWidth_;
     }
 
+    // (0.91.3) TI4_PRESENTBENCH=1: the time present() takes, in the log every 300 frames
+    struct Bench {
+        Bench(double* tot, int* n) : tot_(tot), n_(n), on_(std::getenv("TI4_PRESENTBENCH") != nullptr), t0_(std::chrono::steady_clock::now()) {}
+        ~Bench() {
+            if (!on_) return;
+            *tot_ += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0_).count();
+            if (++*n_ == 300) {
+                LOG("present: %.2f ms a frame (300 frames)", *tot_ / 300.0);
+                *tot_ = 0;
+                *n_ = 0;
+            }
+        }
+        double* tot_;
+        int* n_;
+        bool on_;
+        std::chrono::steady_clock::time_point t0_;
+    };
+    double benchMs_ = 0;
+    int benchN_ = 0;
     void present(const Canvas& c, bool rotate180) override {
+        Bench bench(&benchMs_, &benchN_);
         const int w = c.pw(), h = c.ph();
         unitsW_ = c.fullWidth();
         unitsH_ = c.height();  // (0.91.0: the interface size - not always 480 units tall)
+        // (0.91.3, the plan after 0.90.0 Step 3) OpenGL: the picture straight from the canvas to the graphics card
+        if (!rotate180 && glPresent(c.pixels(), w, h)) {
+            fw_ = w;
+            fh_ = h;
+            synced_ = true;
+            return;
+        }
         if (w != fw_ || h != fh_) {
             fw_ = w;
             fh_ = h;
@@ -264,12 +296,13 @@ public:
         if (hwnd_) GetClientRect(hwnd_, &cr);
         char buf[640];
         std::snprintf(buf, sizeof buf,
-                      "Backend: Windows window (GDI)\n"
+                      "Backend: Windows window (%s)\n"
                       "Window: %ldx%ld%s, picture %dx%d (%s)\n"
                       "Controls: %s; controller: %s\n"
                       "Keys: WASD camera, arrows move, Space A, Backspace B, Esc menu, Tab map\n"
                       "Mouse: point, left click A, right drag camera, right click B, wheel zoom",
-                      long(cr.right), long(cr.bottom), fullscreen_ ? " (full screen)" : "", fw_, fh_, sharp_ ? "sharp" : "original",
+                      gl_.on ? glp_.info().c_str() : dx_.swap ? "DirectX 11" : "GDI", long(cr.right), long(cr.bottom), fullscreen_ ? " (full screen)" : "", fw_, fh_,
+                      sharp_ ? "sharp" : "original",
                       controller_ ? "controller" : "keyboard & mouse", padConnected_ ? "connected" : "none");
         return buf;
     }
@@ -290,6 +323,138 @@ private:
         std::wstring w;
         for (; *s; ++s) w += wchar_t(static_cast<unsigned char>(*s));
         return w;
+    }
+
+    // ---- OpenGL presentation (0.91.3, the plan after 0.90.0 Step 3: the final picture on the graphics card): a 3.3 core context on
+    // the window (WGL, opengl32.dll loaded at run time), the canvas uploaded as a texture each frame and drawn by glp::Presenter -
+    // pixel for pixel when made for the window, else enlarged there (bicubic); SwapBuffers waits for the screen's refresh. Tried
+    // first; any failure - an old driver, Windows' own GDI OpenGL - and DirectX (then GDI) take over for the rest of the game. The
+    // settings line "renderer=dx" or "renderer=gdi" (or gdi=1) skips it.
+    struct Gl {
+        HMODULE lib = nullptr;
+        HDC dc = nullptr;
+        HGLRC rc = nullptr;
+        bool tried = false, on = false;
+        HGLRC(WINAPI* createContext)(HDC) = nullptr;
+        BOOL(WINAPI* deleteContext)(HGLRC) = nullptr;
+        BOOL(WINAPI* makeCurrent)(HDC, HGLRC) = nullptr;
+        PROC(WINAPI* getProc)(LPCSTR) = nullptr;
+    } gl_;
+    glp::Presenter glp_;
+    static HMODULE& glLib() {
+        static HMODULE m = nullptr;
+        return m;
+    }
+    using WglGetProc = PROC(WINAPI*)(LPCSTR);
+    static WglGetProc& wglProc() {
+        static WglGetProc f = nullptr;
+        return f;
+    }
+    // wglGetProcAddress knows the functions after OpenGL 1.1 only (and answers 0-3 / -1 for "no"); 1.1's come from opengl32.dll
+    static void* glProc(const char* name) {
+        void* p = wglProc() ? reinterpret_cast<void*>(wglProc()(name)) : nullptr;
+        const intptr_t v = reinterpret_cast<intptr_t>(p);
+        if (v == 0 || v == 1 || v == 2 || v == 3 || v == -1) p = glLib() ? reinterpret_cast<void*>(GetProcAddress(glLib(), name)) : nullptr;
+        return p;
+    }
+    bool glInit() {
+        if (gl_.on) return true;
+        if (gl_.tried) return false;
+        gl_.tried = true;
+        const char* env = std::getenv("TI4_RENDERER");
+        const std::string pick = env ? std::string(env) : settings_ ? settings_->get("renderer") : std::string();
+        if (pick == "dx" || pick == "gdi" || (settings_ && settings_->getInt("gdi", 0) == 1)) {
+            LOG("win32: renderer=%s - no OpenGL", pick.empty() ? "gdi" : pick.c_str());
+            return false;
+        }
+        auto fail = [&](const char* why) {
+            LOG("win32: OpenGL presentation off (%s) - DirectX / GDI", why);
+            glDrop(nullptr);
+            return false;
+        };
+        gl_.lib = LoadLibraryW(L"opengl32.dll");
+        if (!gl_.lib) return fail("no opengl32.dll");
+        auto get = [&](auto& fn, const char* name) {
+            fn = reinterpret_cast<std::remove_reference_t<decltype(fn)>>(reinterpret_cast<void*>(GetProcAddress(gl_.lib, name)));
+            return fn != nullptr;
+        };
+        if (!get(gl_.createContext, "wglCreateContext") || !get(gl_.deleteContext, "wglDeleteContext") || !get(gl_.makeCurrent, "wglMakeCurrent") ||
+            !get(gl_.getProc, "wglGetProcAddress"))
+            return fail("opengl32.dll without its wgl functions");
+        glLib() = gl_.lib;
+        wglProc() = gl_.getProc;
+        gl_.dc = GetDC(hwnd_);
+        PIXELFORMATDESCRIPTOR pfd{};
+        pfd.nSize = sizeof pfd;
+        pfd.nVersion = 1;
+        pfd.dwFlags = PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER;
+        pfd.iPixelType = PFD_TYPE_RGBA;
+        pfd.cColorBits = 32;
+        pfd.cAlphaBits = 8;
+        pfd.iLayerType = PFD_MAIN_PLANE;
+        const int pf = gl_.dc ? ChoosePixelFormat(gl_.dc, &pfd) : 0;
+        if (!pf || !SetPixelFormat(gl_.dc, pf, &pfd)) return fail("no OpenGL pixel format");
+        HGLRC tmp = gl_.createContext(gl_.dc);
+        if (!tmp || !gl_.makeCurrent(gl_.dc, tmp)) {
+            if (tmp) gl_.deleteContext(tmp);
+            return fail("no OpenGL context");
+        }
+        using CreateAttribs = HGLRC(WINAPI*)(HDC, HGLRC, const int*);
+        const CreateAttribs createAttribs = reinterpret_cast<CreateAttribs>(glProc("wglCreateContextAttribsARB"));
+        if (createAttribs) {
+            const int attribs[] = {0x2091 /*MAJOR*/, 3, 0x2092 /*MINOR*/, 3, 0x9126 /*PROFILE_MASK*/, 0x1 /*CORE*/, 0};
+            gl_.rc = createAttribs(gl_.dc, nullptr, attribs);
+        }
+        gl_.makeCurrent(gl_.dc, gl_.rc);
+        gl_.deleteContext(tmp);
+        if (!gl_.rc) return fail(createAttribs ? "no OpenGL 3.3 core context" : "OpenGL older than 3.x");
+        std::string why;
+        if (!glp_.init(&Win32Platform::glProc, why)) return fail(why.c_str());
+        using SwapInterval = BOOL(WINAPI*)(int);
+        const SwapInterval swapInterval = reinterpret_cast<SwapInterval>(glProc("wglSwapIntervalEXT"));
+        const bool vsync = swapInterval && swapInterval(1);
+        gl_.on = true;
+        LOG("win32: OpenGL presentation%s - %s", vsync ? " with vsync" : " without vsync", glp_.info().c_str());
+        return true;
+    }
+    void glDrop(const char* why) {
+        if (why) LOG("win32: OpenGL presentation off (%s) - DirectX / GDI from here on", why);
+        if (gl_.rc) {
+            glp_.shutdown();
+            gl_.makeCurrent(gl_.dc, nullptr);
+            gl_.deleteContext(gl_.rc);
+        }
+        gl_.rc = nullptr;
+        gl_.on = false;
+    }
+    bool glPresent(const uint32_t* px, int fw, int fh) {
+        if (!glInit()) return false;
+        RECT cr;
+        GetClientRect(hwnd_, &cr);
+        const int cw = cr.right, ch = cr.bottom;
+        if (cw <= 0 || ch <= 0) return true;  // (minimised: nothing to show)
+        int w, h;  // where the picture goes - as paint() - and the mouse mapping with it
+        if (fw <= cw && fh <= ch && fw > kW) {
+            w = fw;
+            h = fh;
+        } else {
+            w = cw;
+            h = int(int64_t(cw) * fh / fw);
+            if (h > ch) {
+                h = ch;
+                w = int(int64_t(ch) * fw / fh);
+            }
+        }
+        destX_ = (cw - w) / 2;
+        destY_ = (ch - h) / 2;
+        destW_ = w;
+        destH_ = h;
+        if (!glp_.draw(px, fw, fh, cw, ch, destX_, destY_, w, h)) {
+            glDrop("an OpenGL error");
+            return false;
+        }
+        SwapBuffers(gl_.dc);
+        return true;
     }
 
     // ---- DirectX presentation (0.61.2): a flip-model swap chain the size of the window; each frame the picture is copied into a
@@ -325,9 +490,10 @@ private:
         if (dx_.swap) return true;
         if (dx_.tried) return false;
         dx_.tried = true;
-        if (settings_ && settings_->getInt("gdi", 0) == 1) {
+        const char* env = std::getenv("TI4_RENDERER");  // (0.91.3: or renderer=gdi)
+        if ((settings_ && settings_->getInt("gdi", 0) == 1) || (env ? std::string(env) == "gdi" : settings_ && settings_->get("renderer") == "gdi")) {
             dx_.failed = true;
-            LOG("win32: gdi=1 - GDI presentation");
+            LOG("win32: gdi - GDI presentation");
             return false;
         }
         dx_.lib = LoadLibraryW(L"d3d11.dll");
@@ -701,7 +867,7 @@ private:
             case WM_PAINT: {
                 PAINTSTRUCT ps;
                 HDC dc = BeginPaint(hwnd_, &ps);
-                if (!dx_.swap) paint(dc);  // (0.61.2: the DirectX swap chain shows the next frame by itself)
+                if (!dx_.swap && !gl_.on && !frame_.empty()) paint(dc);  // (0.61.2 / 0.91.3: DirectX / OpenGL show the next frame by themselves)
                 EndPaint(hwnd_, &ps);
                 return 0;
             }
@@ -832,6 +998,7 @@ private:
     bool quitRequested_ = false;
     bool timerSet_ = false;
     bool sharp_ = true, controller_ = false, wide_ = true;
+    static constexpr float kMaxScaleGl = 3.f;  // (0.91.3: see desiredScale)
     mutable float lastScale_ = 1.f;
     mutable int lastWidth_ = kW;
     int unitsW_ = kW;  // the presented picture's width in game units (widescreen)

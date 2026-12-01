@@ -189,7 +189,7 @@ test: build/host/ti4
 	@mkdir -p build/test/landcheck && TI4_UITEST_ONLY=landcheck ./build/host/ti4 --uitest build/test/landcheck > build/test/landcheck/stdout.txt 2>&1 \
 	  || { echo "FAILED: ground forces in the activated system"; grep "landcheck" build/test/landcheck/stdout.txt | tail -5; exit 1; }; echo "ok   ground forces in the activated system (land from space; picked up by a ship moving in)"
 	@mkdir -p build/test/tripcheck && TI4_UITEST_ONLY=tripcheck ./build/host/ti4 --uitest build/test/tripcheck > build/test/tripcheck/stdout.txt 2>&1 \
-	  && grep -q "tripcheck: 7 cases, 0 wrong" build/test/tripcheck/stdout.txt \
+	  && grep -q "tripcheck: 8 cases, 0 wrong" build/test/tripcheck/stdout.txt \
 	  || { echo "FAILED: out of the active system and back"; grep "tripcheck" build/test/tripcheck/stdout.txt | tail -8; exit 1; }; echo "ok   out of the active system and back (rule 58.4e: the move screen, Waypoints, the computer, capacity)"
 	@mkdir -p build/test/endturn && TI4_UITEST_ONLY=endturn ./build/host/ti4 --uitest build/test/endturn > build/test/endturn/stdout.txt 2>&1 \
 	  && grep -q "endturn: 3 cases, 0 wrong" build/test/endturn/stdout.txt \

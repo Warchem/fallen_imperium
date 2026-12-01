@@ -1,7 +1,29 @@
 FALLEN IMPERIUM - Miyoo Mini Plus homebrew
 (an unofficial fan project of Twilight Imperium)
 Not affiliated with or endorsed by Asmodee or Fantasy Flight Games.
-Version 0.91.2 - Pre-Beta
+Version 0.91.3 - Pre-Beta
+
+NEW IN 0.91.3 - Step 3 of the plan after 0.90, part 1: the picture on the
+graphics card (Windows and Steam Deck)
+  - The finished picture now goes to the graphics card (OpenGL) and is
+    fitted to the window there: pixel for pixel when it was made for the
+    window, with square sharp pixels at a whole-number enlargement, and
+    with a sharp bicubic filter otherwise. On a 4K screen the Windows
+    version used to enlarge the picture pixel by pixel on the processor
+    (blocky, and slow); now the graphics card does it. Frames still wait
+    for the screen's refresh (no tearing).
+  - Windows and the Steam Deck use the same way of showing the picture,
+    the ground for the next parts of Step 3 (the map, then everything
+    else, drawn by the graphics card).
+  - A graphics driver without OpenGL 3.3 keeps the old way by itself
+    (DirectX or GDI on Windows, SDL's renderer on the Steam Deck). To
+    choose the old way anyway, add a line to settings.cfg in your profile
+    folder: renderer=dx or renderer=gdi (Windows), renderer=sdl (Steam
+    Deck). The system information screen says which way is in use.
+  - Your answer to RULES-CHECK Q1: when you activate a system where your
+    ships could fly out and back in, the move question now always comes up
+    - also to carry ground forces between your own planets there (new
+    games only).
 
 NEW IN 0.91.2 - out of the active system and back (rule 58.4e), and fixes
 from the Spanish edition

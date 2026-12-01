@@ -4,7 +4,7 @@ An unofficial fan-made digital version of **Twilight Imperium 4th Edition** for 
 (Linux) and the Miyoo Mini Plus handheld, played against computer opponents (3 to 8 players, or hot-seat with
 friends).
 
-**Current version: 0.91.2 (Pre-Beta).** Downloads are on the [Releases](../../releases) page.
+**Current version: 0.91.3 (Pre-Beta).** Downloads are on the [Releases](../../releases) page.
 
 > Unofficial fan project. Twilight Imperium is a trademark of Fantasy Flight Games; this project is not
 > affiliated with or endorsed by Fantasy Flight Games or Asmodee. It is free and not for sale.
@@ -44,6 +44,11 @@ friends).
 The full list, version by version, is in `GUIDE.txt` (in the download, and `package/README.txt` here). Games
 started with an older version keep their own rules, so old saves replay exactly as before.
 
+- **0.91.3 - the picture on the graphics card (Windows and Steam Deck).** The finished picture goes to the graphics card
+  (OpenGL) and is fitted to the window there: pixel for pixel when it fits, sharp square pixels at a whole-number
+  enlargement, a sharp bicubic filter otherwise (4K screens no longer get a blocky enlargement on the processor); the
+  first part of drawing with the graphics card. Older drivers keep DirectX / GDI / SDL's renderer by themselves. Also:
+  the move question for ships flying out and back always comes up (new games).
 - **0.91.2 - out of the active system and back (rule 58.4e).** Ships already in the system you activate may fly out
   and back in if their move is high enough, picking up ground forces next door or from another planet of that system
   to land on a planet there; the move screen lists them and sets a one-stop route by itself (or use Waypoints), and the

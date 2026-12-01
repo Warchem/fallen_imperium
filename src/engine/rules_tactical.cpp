@@ -51,7 +51,9 @@ bool anyShipCanReach(const Game& g, int p, int sys) {
             shipReach(g, p, int(s), sys, UnitType::SpaceDock, moveBonusMax(g, p)).ok)
             return true;
     }
-    return g.fixes >= 54 && roundTripPickup(g, p, sys, true);  // (fixes 54, R1) the ships here fly out and back for units on the way
+    // (fixes 54, R1) the ships here fly out and back for units on the way - only with a planet here to land on that isn't ours; fixes
+    // 55 (owner 2026-11-30, RULES-CHECK 0.91.2 Q1: "Game should always ask") also to move ground forces between our own planets here
+    return g.fixes >= 54 && roundTripPickup(g, p, sys, g.fixes < 55);
 }
 
 bool enemyUnitsIn(const Game& g, int p, int sys) {

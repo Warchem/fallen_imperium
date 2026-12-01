@@ -20,6 +20,7 @@
 #include <dlfcn.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <map>
@@ -35,6 +36,7 @@
 #include "core/keymap.h"
 #include "core/log.h"
 #include "core/settings.h"
+#include "platform/gl_present.h"
 #include "platform/platform.h"
 
 namespace {
@@ -71,7 +73,19 @@ struct Api {
     void (*GetVersion)(SDL_version*);
     void (*SetWindowSize)(SDL_Window*, int, int);
     void (*SetWindowPosition)(SDL_Window*, int, int);
+    // (0.91.3, Step 3) the picture on the graphics card through OpenGL
+    int (*GL_SetAttribute)(SDL_GLattr, int);
+    void (*GL_ResetAttributes)();
+    SDL_GLContext (*GL_CreateContext)(SDL_Window*);
+    void (*GL_DeleteContext)(SDL_GLContext);
+    int (*GL_MakeCurrent)(SDL_Window*, SDL_GLContext);
+    int (*GL_SetSwapInterval)(int);
+    void (*GL_SwapWindow)(SDL_Window*);
+    void* (*GL_GetProcAddress)(const char*);
+    void (*GL_GetDrawableSize)(SDL_Window*, int*, int*);
 };
+void* (*g_glProc)(const char*) = nullptr;  // (for glp::Presenter's look-ups)
+void* glProc(const char* name) { return g_glProc ? g_glProc(name) : nullptr; }
 
 // Raw codes in KeyEvent: keyboard = SDL keycode, pad buttons and axes above these.
 constexpr int kRawPad = 0x20000, kRawAxis = 0x21000;
@@ -200,6 +214,17 @@ public:
         sym(api_.SetWindowSize, "SDL_SetWindowSize");
         sym(api_.SetWindowPosition, "SDL_SetWindowPosition");
         if (!ok) return false;
+        // (0.91.3) OpenGL - optional: without it the picture goes through SDL's renderer as before
+        auto opt = [&](auto& fn, const char* name) { fn = reinterpret_cast<std::remove_reference_t<decltype(fn)>>(dlsym(lib_, name)); };
+        opt(api_.GL_SetAttribute, "SDL_GL_SetAttribute");
+        opt(api_.GL_ResetAttributes, "SDL_GL_ResetAttributes");
+        opt(api_.GL_CreateContext, "SDL_GL_CreateContext");
+        opt(api_.GL_DeleteContext, "SDL_GL_DeleteContext");
+        opt(api_.GL_MakeCurrent, "SDL_GL_MakeCurrent");
+        opt(api_.GL_SetSwapInterval, "SDL_GL_SetSwapInterval");
+        opt(api_.GL_SwapWindow, "SDL_GL_SwapWindow");
+        opt(api_.GL_GetProcAddress, "SDL_GL_GetProcAddress");
+        opt(api_.GL_GetDrawableSize, "SDL_GL_GetDrawableSize");
 
         if (api_.Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_EVENTS) != 0) {
             LOG("sdl2: SDL_Init failed: %s", api_.GetError());
@@ -231,8 +256,17 @@ public:
         if (dh > 0 && dw * 3 > dh * 4) winW_ = std::min(dw - 40, winH_ * dw / dh);
         std::string title = std::string("Fallen Imperium ") + TI4_VERSION;
         // (full screen: the window is made screen-sized too, for desktops without a window manager)
+        const Uint32 flags = SDL_WINDOW_RESIZABLE | (full ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+        // (0.91.3, the plan after 0.90.0 Step 3) OpenGL 3.3 first: the picture is scaled on the graphics card; TI4_RENDERER=sdl (or
+        // the settings line renderer=sdl, read at the next start) keeps SDL's renderer
+        const char* pick = std::getenv("TI4_RENDERER");
+        if (glWanted(pick) && glInit(title, full ? dw : winW_, full ? dh : winH_, flags)) {
+            LOG("sdl2: display %dx%d, window %dx%d%s - %s", dw, dh, winW_, winH_, full ? " (full screen)" : "", glp_.info().c_str());
+            finishInit(dw, dh);
+            return true;
+        }
         win_ = api_.CreateWindow(title.c_str(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, full ? dw : winW_,
-                                 full ? dh : winH_, SDL_WINDOW_RESIZABLE | (full ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0));
+                                 full ? dh : winH_, flags);
         if (!win_) {
             LOG("sdl2: SDL_CreateWindow failed: %s", api_.GetError());
             return false;
@@ -249,16 +283,105 @@ public:
         }
         // (0.27.0: no logical size - present() works out where the picture goes, so a
         // sharp picture lands pixel for pixel and the mouse can be mapped back)
+        LOG("sdl2: display %dx%d, window %dx%d%s", dw, dh, winW_, winH_, full ? " (full screen)" : "");
+        finishInit(dw, dh);
+        return true;
+    }
+    void finishInit(int dw, int dh) {
         SDL_version v{};
         api_.GetVersion(&v);
         preciseWheel_ = v.major > 2 || (v.major == 2 && (v.minor > 0 || v.patch >= 18));
         deck_ = std::getenv("SteamDeck") != nullptr || (dw == 1280 && dh == 800);
         for (int i = 0; i < api_.NumJoysticks(); ++i) openPad(i);
-        LOG("sdl2: display %dx%d, window %dx%d%s", dw, dh, winW_, winH_, full ? " (full screen)" : "");
+    }
+
+    // ---- (0.91.3) OpenGL presentation: a 3.3 core context on the window, the picture as a texture (glp::Presenter), swapped in
+    // step with the screen. Any failure: the window is made again for SDL's renderer.
+    static bool glWanted(const char* pick) {
+        if (pick && !std::strcmp(pick, "sdl")) return false;
+        if (pick && !std::strcmp(pick, "gl")) return true;
+        // (the settings file isn't read yet at this point: the line "renderer=sdl" is looked for in it directly)
+        if (FILE* f = std::fopen("settings.cfg", "r")) {
+            char line[256];
+            bool sdl = false;
+            while (std::fgets(line, sizeof line, f))
+                if (!std::strncmp(line, "renderer=sdl", 12)) sdl = true;
+            std::fclose(f);
+            if (sdl) return false;
+        }
         return true;
+    }
+    bool glInit(const std::string& title, int w, int h, Uint32 flags) {
+        if (!api_.GL_SetAttribute || !api_.GL_CreateContext || !api_.GL_DeleteContext || !api_.GL_MakeCurrent || !api_.GL_SwapWindow ||
+            !api_.GL_GetProcAddress || !api_.GL_GetDrawableSize) {
+            LOG("sdl2: this SDL has no OpenGL functions - SDL's renderer");
+            return false;
+        }
+        api_.GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+        api_.GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
+        api_.GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+        api_.GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+        api_.GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
+        api_.GL_SetAttribute(SDL_GL_STENCIL_SIZE, 0);
+        win_ = api_.CreateWindow(title.c_str(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h, flags | SDL_WINDOW_OPENGL);
+        if (!win_) {
+            LOG("sdl2: no OpenGL window (%s) - SDL's renderer", api_.GetError());
+            if (api_.GL_ResetAttributes) api_.GL_ResetAttributes();
+            return false;
+        }
+        std::string why;
+        ctx_ = api_.GL_CreateContext(win_);
+        if (!ctx_) why = std::string("no OpenGL 3.3 context: ") + api_.GetError();
+        else if (api_.GL_MakeCurrent(win_, ctx_) != 0) why = std::string("MakeCurrent: ") + api_.GetError();
+        else {
+            g_glProc = api_.GL_GetProcAddress;
+            if (glp_.init(&glProc, why)) {
+                vsync_ = api_.GL_SetSwapInterval && api_.GL_SetSwapInterval(1) == 0;
+                LOG("sdl2: OpenGL presentation%s - %s", vsync_ ? " with vsync" : " without vsync", glp_.info().c_str());
+                return true;
+            }
+        }
+        LOG("sdl2: OpenGL presentation off (%s) - SDL's renderer", why.c_str());
+        glDrop();
+        api_.DestroyWindow(win_);
+        win_ = nullptr;
+        if (api_.GL_ResetAttributes) api_.GL_ResetAttributes();
+        return false;
+    }
+    void glDrop() {
+        if (ctx_) {
+            glp_.shutdown();
+            api_.GL_MakeCurrent(win_, nullptr);
+            api_.GL_DeleteContext(ctx_);
+        }
+        ctx_ = nullptr;
+    }
+    // the drawable's size in real pixels (the OpenGL path or SDL's renderer)
+    void outputSize(int& w, int& h) const {
+        w = kW;
+        h = kH;
+        if (ctx_) api_.GL_GetDrawableSize(win_, &w, &h);
+        else if (ren_) api_.GetRendererOutputSize(ren_, &w, &h);
+    }
+    // (0.91.3) a picture made for this window goes pixel for pixel; else as big as fits, keeping its shape
+    SDL_Rect placeFor(int w, int h, int ow, int oh) const {
+        int dw, dh;
+        if (w > kW && w <= ow && h <= oh) {
+            dw = w;
+            dh = h;
+        } else {
+            dw = ow;
+            dh = int(int64_t(ow) * h / std::max(1, w));
+            if (dh > oh) {
+                dh = oh;
+                dw = int(int64_t(oh) * w / std::max(1, h));
+            }
+        }
+        return SDL_Rect{(ow - dw) / 2, (oh - dh) / 2, dw, dh};
     }
 
     void shutdown() override {
+        glDrop();
         if (tex_) api_.DestroyTexture(tex_);
         if (ren_) api_.DestroyRenderer(ren_);
         if (win_) api_.DestroyWindow(win_);
@@ -331,7 +454,53 @@ public:
         }
     }
 
+    // (0.91.3) TI4_PRESENTBENCH=1: the time present() takes, in the log every 300 frames
+    struct Bench {
+        Bench(double* tot, int* n) : tot_(tot), n_(n), on_(std::getenv("TI4_PRESENTBENCH") != nullptr), t0_(std::chrono::steady_clock::now()) {}
+        ~Bench() {
+            if (!on_) return;
+            *tot_ += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0_).count();
+            if (++*n_ == 300) {
+                LOG("present: %.2f ms a frame (300 frames)", *tot_ / 300.0);
+                *tot_ = 0;
+                *n_ = 0;
+            }
+        }
+        double* tot_;
+        int* n_;
+        bool on_;
+        std::chrono::steady_clock::time_point t0_;
+    };
+    double benchMs_ = 0;
+    int benchN_ = 0;
     void present(const Canvas& c, bool rotate180) override {
+        Bench bench(&benchMs_, &benchN_);
+        if (ctx_) {  // (0.91.3) on the graphics card
+            const int w = c.pw(), h = c.ph();
+            const uint32_t* src = c.pixels();
+            if (rotate180) {
+                const size_t n = size_t(w) * size_t(h);
+                frame_.resize(n);
+                for (size_t i = 0; i < n; ++i) frame_[i] = src[n - 1 - i];
+                src = frame_.data();
+            }
+            int ow = kW, oh = kH;
+            outputSize(ow, oh);
+            unitsW_ = c.fullWidth();
+            unitsH_ = c.height();
+            dest_ = placeFor(w, h, ow, oh);
+            if (glp_.draw(src, w, h, ow, oh, dest_.x, dest_.y, dest_.w, dest_.h)) {
+                api_.GL_SwapWindow(win_);
+                return;
+            }
+            LOG("sdl2: OpenGL error - SDL's renderer from here on");
+            glDrop();
+            ren_ = api_.CreateRenderer(win_, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
+            vsync_ = ren_ != nullptr;
+            if (!ren_) ren_ = api_.CreateRenderer(win_, -1, SDL_RENDERER_SOFTWARE);
+            tex_ = nullptr;
+            tw_ = th_ = 0;
+        }
         if (!ren_) return;
         const int w = c.pw(), h = c.ph();
         if (!tex_ || w != tw_ || h != th_) {  // the picture's size changed (0.27.0)
@@ -356,22 +525,10 @@ public:
         // where it goes: pixel for pixel when it was made for this screen, else as big as fits
         // (keeping the picture's shape: 4:3, or wider on a widescreen, 0.46.0)
         int ow = kW, oh = kH;
-        api_.GetRendererOutputSize(ren_, &ow, &oh);
+        outputSize(ow, oh);
         unitsW_ = c.fullWidth();
         unitsH_ = c.height();  // (0.91.0: the interface size - not always 480 units tall)
-        int dw, dh;
-        if (w > kW && w <= ow && h <= oh) {
-            dw = w;
-            dh = h;
-        } else {
-            dw = ow;
-            dh = int(int64_t(ow) * h / std::max(1, w));
-            if (dh > oh) {
-                dh = oh;
-                dw = int(int64_t(oh) * w / std::max(1, h));
-            }
-        }
-        dest_ = SDL_Rect{(ow - dw) / 2, (oh - dh) / 2, dw, dh};
+        dest_ = placeFor(w, h, ow, oh);
         api_.SetRenderDrawColor(ren_, 0, 0, 0, 255);
         api_.RenderClear(ren_);
         api_.RenderCopy(ren_, tex_, nullptr, &dest_);
@@ -379,19 +536,21 @@ public:
     }
 
     float desiredScale() const override {
-        if (!sharp_ || !ren_) return 1.f;
+        if (!sharp_ || (!ren_ && !ctx_)) return 1.f;
         int ow = kW, oh = kH;
-        api_.GetRendererOutputSize(ren_, &ow, &oh);
+        outputSize(ow, oh);
         if (ow < kW / 2 || oh < kH / 2) return 1.f;
         float s = std::min(float(ow) / float(kW), float(oh) / float(kH));
-        return std::max(1.f, std::min(3.f, std::floor(s * 100.f) / 100.f));
+        return std::max(1.f, std::min(maxScale(), std::floor(s * 100.f) / 100.f));
     }
+    // (0.91.3) how sharp the game draws at most - the rest of a bigger screen is enlarged on the graphics card
+    float maxScale() const { return ctx_ ? kMaxScaleGl : 3.f; }
 
     // widescreen (0.46.0): the window's shape at 480 units tall (4:3 and narrower: 640)
     int desiredWidth() const override {
-        if (!wide_ || !ren_) return kW;
+        if (!wide_ || (!ren_ && !ctx_)) return kW;
         int ow = kW, oh = kH;
-        api_.GetRendererOutputSize(ren_, &ow, &oh);
+        outputSize(ow, oh);
         if (ow < kW / 2 || oh < kH / 2) return kW;
         return std::max(kW, std::min(kMaxW, int(float(kH) * float(ow) / float(oh))));
     }
@@ -440,10 +599,11 @@ public:
         char buf[512];
         std::snprintf(buf, sizeof buf,
                       "Backend: SDL2 (Linux / Steam Deck)%s\n"
+                      "Picture: %s\n"
                       "Pad: A B X Y, L1/R1, L2/R2, View START, Menu MENU, stick click SELECT\n"
                       "Keys: WASD camera, arrows, Space A, Backspace B, Esc menu, Tab map, Q/E, Z/C, Enter START, R SELECT\n"
                       "Pads found: %d",
-                      fullscreen() ? " - full screen" : "", pads_);
+                      fullscreen() ? " - full screen" : "", ctx_ ? glp_.info().c_str() : "SDL renderer", pads_);
         return buf;
     }
 
@@ -458,7 +618,10 @@ public:
 private:
     static constexpr int kW = 640, kH = 480;
     static constexpr int kMaxW = 1120;  // ~21:9; anything wider gets bars at the sides
+    static constexpr float kMaxScaleGl = 3.f;  // (0.91.3: see desiredScale)
     bool vsync_ = false;
+    SDL_GLContext ctx_ = nullptr;  // (0.91.3) the OpenGL presentation's context
+    glp::Presenter glp_;
 
     bool fullscreen() const { return win_ && (api_.GetWindowFlags(win_) & SDL_WINDOW_FULLSCREEN); }
 
@@ -466,7 +629,7 @@ private:
     void toGame(int wx, int wy, float& x, float& y) const {
         int ww = 1, wh = 1, ow = 1, oh = 1;
         api_.GetWindowSize(win_, &ww, &wh);
-        api_.GetRendererOutputSize(ren_, &ow, &oh);
+        outputSize(ow, oh);
         const float px = float(wx) * float(ow) / float(std::max(1, ww)), py = float(wy) * float(oh) / float(std::max(1, wh));
         x = dest_.w > 0 ? (px - float(dest_.x)) * float(unitsW_) / float(dest_.w) : px;
         y = dest_.h > 0 ? (py - float(dest_.y)) * float(unitsH_) / float(dest_.h) : py;
