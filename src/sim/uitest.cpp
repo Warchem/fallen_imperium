@@ -42,6 +42,7 @@
 #include "ui/info_screens.h"
 #include "gfx/drawlist.h"
 #include "ui/map_view.h"
+#include "game/fog.h"
 #include "ui/retro.h"
 #include "ui/title_hatred.h"
 #include "ui/title_synth.h"
@@ -1751,6 +1752,167 @@ int monumentTEScreens(const std::string& outDir) {
     std::printf("uitest: monte_screen_all / seraph / more / epiphany, monte_planets, monte_station_map0-2, monte_station_tile (%s)\n",
                 g.systems[size_t(st)].d().name);
     return 9;
+}
+
+// (0.91.7, TI4_UITEST_ONLY=flights) Step 4's flying fleets: bot games played until moves of each kind come up - a long way
+// (2+ systems passed), a jump (a wormhole or a system off the board), fleets from several systems at once, a retreat - each
+// drawn on the map at 0, 20, ... 100% of its flight (flight_<kind>_<k>.ppm), the long one in every tileset at 45%
+// (flight_long_tileset<t>.ppm) and under the fog for a seat that sees only its end (flight_fog_<k>.ppm). Checks: every leg's
+// systems follow one another (next door, or a wormhole / off-board jump); the units are left out of where they go until the end.
+int flightScreens(const std::string& outDir) {
+    struct Caught {
+        ti::Game g;
+        ti::Event ev;
+    };
+    std::map<std::string, Caught> got;
+    int legs = 0, bad = 0;
+    auto isJump = [](const ti::Game& g, int a, int b) {
+        const ti::SystemState& x = g.systems[size_t(a)];
+        const ti::SystemState& y = g.systems[size_t(b)];
+        return x.offBoard || y.offBoard || hexDistance(x.pos, y.pos) != 1;
+    };
+    for (uint64_t seed = 9101; seed < 9112 && got.size() < 4; ++seed) {
+        ti::Engine e;
+        ti::Setup s;
+        s.players = 6;
+        s.human = 0;
+        s.seed = seed;
+        s.draft = 0;
+        e.start(s);
+        ti::Rng rng(seed * 7);
+        for (int steps = 0; e.waiting() && steps < 30000 && got.size() < 4; ++steps) {
+            e.answer(ti::aiAnswer(e.game(), e.decision(), rng));
+            for (const ti::Event& ev : e.takeEvents()) {
+                if ((ev.kind != ti::EventKind::Move && ev.kind != ti::EventKind::Retreat) || ev.flights.empty()) continue;
+                const ti::Game& g = e.game();
+                bool longWay = false, jump = false;
+                for (const auto& fl : ev.flights) {
+                    ++legs;
+                    std::vector<int> path{fl.from};
+                    for (int16_t v : fl.via) path.push_back(v);
+                    path.push_back(fl.to);
+                    {  // a jump that is no wormhole and no system off the board: the route was not found
+                        const ti::SystemState& x = g.systems[size_t(path[0])];
+                        const ti::SystemState& y = g.systems[size_t(path[1])];
+                        const std::vector<int> adj0 = ti::routeNeighbors(g, ev.player >= 0 ? ev.player : 0, path[0]);
+                        if (path.size() == 2 && fl.units.ships() > 0 && !x.offBoard && !y.offBoard && hexDistance(x.pos, y.pos) != 1 &&
+                            std::find(adj0.begin(), adj0.end(), path[1]) == adj0.end()) {
+                            ++bad;
+                            if (bad <= 6)
+                                std::printf("uitest: flights: no route found %d -> %d (%d apart): %s\n", path[0], path[1], hexDistance(x.pos, y.pos),
+                                            ev.text.c_str());
+                        }
+                    }
+                    for (size_t i = 0; i + 1 < path.size(); ++i) {
+                        const int a = path[i], b = path[i + 1];
+                        const auto& adj = g.systems[size_t(a)].adj;
+                        if (std::find(adj.begin(), adj.end(), int16_t(b)) == adj.end() && !isJump(g, a, b)) {
+                            ++bad;
+                            std::printf("uitest: flights: leg %d -> %d is not a way (step %d -> %d)\n", fl.from, fl.to, a, b);
+                        }
+                        if (isJump(g, a, b)) jump = true;
+                    }
+                    if (fl.via.size() >= 2 && fl.units.ships() >= 3) longWay = true;
+                }
+                std::string kind = ev.kind == ti::EventKind::Retreat ? "retreat"
+                                   : jump                             ? "jump"
+                                   : ev.flights.size() >= 2           ? "several"
+                                   : longWay                          ? "long"
+                                                                      : "";
+                if (!kind.empty() && !got.count(kind)) got[kind] = Caught{g, ev};
+            }
+        }
+    }
+    int shots = 0;
+    const int keep = retro::tileset();
+    for (const auto& kv : got) {
+        const ti::Game& g = kv.second.g;
+        const ti::Event& ev = kv.second.ev;
+        auto frame = [&](float progress, const std::string& name, const fog::View* fv, int zoom = 2) {
+            MapView map;
+            map.setViewport(Rect{0, 22, 640, 458});
+            map.setZoom(zoom);
+            map.setCursor(g, ev.flights[0].to);
+            map.setFog(fv);
+            for (const auto& fl : ev.flights) map.fly(g, ev.player >= 0 ? ev.player : ti::kNeutral, fl.from, fl.to, fl.via, fl.units, 1000, 1000);
+            Canvas c(640, 480, testScale());
+            drawSpaceBackground(c, false);
+            map.draw(c, fv ? fv->hidden() : g, 1000 + uint32_t(progress * 1000.f));
+            savePpm(c, outDir + "/" + name + ".ppm");
+            ++shots;
+        };
+        retro::setTileset(0);
+        for (int k = 0; k <= 5; ++k) frame(float(k) * 0.2f, "flight_" + kv.first + "_" + std::to_string(k), nullptr);
+        if (const char* anim = std::getenv("TI4_FLIGHT_FRAMES")) {  // (preview clips: frames at 30 a second, zoom 3, in a tileset)
+            const int ts = std::atoi(anim);
+            retro::setTileset(ts >= 0 && ts < retro::kTilesets ? ts : 0);
+            const int n = 60;  // 2 s: the flight takes 1.5 s, then the arrival
+            MapView map;
+            map.setViewport(Rect{0, 0, 640, 480});
+            map.setZoom(3);
+            {  // the camera between where the first leg starts and where it ends
+                float x0, y0, x1, y1;
+                hexToPixel(g.systems[size_t(ev.flights[0].from)].pos, 1.f, x0, y0);
+                hexToPixel(g.systems[size_t(ev.flights[0].to)].pos, 1.f, x1, y1);
+                map.setCamera((x0 + x1) * 0.5f, (y0 + y1) * 0.5f, map.tileSize());
+            }
+            for (const auto& fl : ev.flights) map.fly(g, ev.player >= 0 ? ev.player : ti::kNeutral, fl.from, fl.to, fl.via, fl.units, 1000, 1500);
+            for (int k = 0; k < n; ++k) {
+                char nm[64];
+                std::snprintf(nm, sizeof nm, "/flightanim_%s_%03d.ppm", kv.first.c_str(), k);
+                Canvas c(640, 480, testScale());
+                drawSpaceBackground(c, false);
+                map.draw(c, g, 1000 + uint32_t(k) * 33u);
+                savePpm(c, outDir + nm);
+            }
+            retro::setTileset(0);
+        }
+        std::string where;
+        for (const auto& fl : ev.flights) {
+            where += " " + std::to_string(fl.from);
+            for (int16_t v : fl.via) where += ">" + std::to_string(v);
+            where += ">" + std::to_string(fl.to) + " (" + std::to_string(fl.units.ships()) + " ships)";
+        }
+        std::printf("uitest: flights: %s -%s: %s\n", kv.first.c_str(), where.c_str(), ev.text.c_str());
+        if (kv.first == "long") {
+            for (int t = 0; t < retro::kTilesets; ++t) {
+                retro::setTileset(t);
+                frame(0.45f, "flight_long_tileset" + std::to_string(t), nullptr);
+            }
+            retro::setTileset(0);
+            for (int z : {0, 1, 3}) frame(0.45f, "flight_long_zoom" + std::to_string(z), nullptr, z);
+            // under the fog: a seat with units only where the fleet goes sees it come out of the mist
+            fog::View fv;
+            int viewer = -1;
+            for (int q = 0; q < g.numPlayers && viewer < 0; ++q) {  // (one who sees where it goes but not where it came from)
+                if (q == ev.player) continue;
+                fv.refresh(g, q, uint64_t(q) + 1);
+                if (fv.sees(ev.flights[0].to) && !fv.sees(ev.flights[0].from)) viewer = q;
+            }
+            static ti::Game g2;  // (else: a copy where a seat holds only the system they fly to - and sees little else)
+            if (viewer < 0) {
+                g2 = g;
+                const int to = ev.flights[0].to;
+                viewer = ev.player == 0 ? 1 : 0;
+                for (int q = 0; q < g.numPlayers; ++q)
+                    if (q != ev.player && !g.systems[size_t(to)].space[size_t(q)].empty()) viewer = q;
+                for (size_t sy = 0; sy < g2.systems.size(); ++sy)
+                    if (int(sy) != to) g2.systems[sy].space[size_t(viewer)] = ti::Force();
+                for (auto& pl : g2.planets)
+                    if (pl.system != to) {
+                        pl.units[size_t(viewer)] = ti::Force();
+                        if (pl.owner == viewer) pl.owner = -1;
+                    }
+                fv.refresh(g2, viewer, 99);
+            }
+            std::printf("uitest: flights: fog seen by seat %d (start %s, end %s)\n", viewer, fv.sees(ev.flights[0].from) ? "seen" : "hidden",
+                        fv.sees(ev.flights[0].to) ? "seen" : "hidden");
+            for (int k = 1; k <= 4; ++k) frame(float(k) * 0.2f, "flight_fog_" + std::to_string(k), &fv);
+        }
+    }
+    retro::setTileset(keep);
+    std::printf("uitest: flights: %d legs checked, %d not a way; kinds found: %d (%d pictures)\n", legs, bad, int(got.size()), shots);
+    return bad == 0 && got.size() >= 3 ? shots : 0;
 }
 
 // (0.89.88, TI4_UITEST_ONLY=tfmonscreens) Monuments+ in Twilight's Fall: the Monuments screen with the kings' monuments raised (the Halo
@@ -59868,6 +60030,7 @@ int runUiTest(const std::string& outDir) {
         if (std::string(only) == "endturn") return endTurnCheck(outDir) > 0 ? 0 : 1;  // (0.91.0) the end-of-turn step  // (0.89.88) the Twilight's Fall debug pass
         if (std::string(only) == "tfmon") return tfMonCheck(outDir) > 0 ? 0 : 1;      // (0.89.88) Monuments+ in Twilight's Fall
         if (std::string(only) == "tfmonscreens") return tfMonumentScreens(outDir) > 0 ? 0 : 1;  // (0.89.88) ... its screens
+        if (std::string(only) == "flights") return flightScreens(outDir) > 0 ? 0 : 1;  // (0.91.7, Step 4) fleets that fly
         if (std::string(only) == "monumentdrafts") return monumentDrafts(outDir) > 0 ? 0 : 1;  // (Monuments+ drafts, the 0.82.0 plan)
         if (std::string(only) == "monuments") return monumentScreens(outDir) >= 4 && monumentAbilityScreen(outDir) && monumentNewScreens(outDir) >= 4 ? 0 : 1;  // (0.82.0 Monuments+)
         if (std::string(only) == "monnew") return monumentNewScreens(outDir) >= 5 && monumentCardScreens(outDir) >= 8 ? 0 : 1;  // (0.82.0: Nefishh, Freeport, KVD-14, menu; the cards)

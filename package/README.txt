@@ -1,7 +1,27 @@
-FALLEN IMPERIUM - Miyoo Mini Plus homebrew
+FALLEN IMPERIUM - for Windows and the Steam Deck
 (an unofficial fan project of Twilight Imperium)
 Not affiliated with or endorsed by Asmodee or Fantasy Flight Games.
-Version 0.91.6 - Pre-Beta
+Version 0.91.7 - Pre-Beta
+
+NEW IN 0.91.7 - fleets that fly across the map (Step 4, part 1)
+  - When ships move, they fly there along their route instead of an arrow
+    pointing the way: they leave their tile in a row, string out into a
+    column on the way (gentle curves through the turns, engine trails, a
+    soft shadow under them) and close up again where they arrive. A faint
+    dashed line ahead shows where they are going.
+  - The route is the one the move really took: the one you chose in
+    Waypoint Mode, otherwise the way the rules picked - through a gravity
+    rift when that is how they got there.
+  - Through a wormhole they fly into its symbol, vanish in a ring of its
+    colour and come out of the other one; the same for the Creuss gate and
+    other systems off the board.
+  - Fleets from several systems fly at once; a retreat flies off too. The
+    ships show up in the system they went to only when they get there.
+  - Under the fog of war a fleet shows only over the systems you can see,
+    coming out of the mist at the edge of your sight.
+  - A longer way takes a little longer to watch (Slow / Normal / Fast and
+    holding A work as before).
+  - The Miyoo Mini build is retired: 0.91.6 was the last one.
 
 NEW IN 0.91.6 - three Twilight's Fall bugs you found (rules level 56 for new
 games - saved games keep what they did)
@@ -3771,11 +3791,12 @@ NEW IN 0.10.0
     players; Difficulty (Easy / Normal / Hard / Competitive since 0.12.1) and watching an all-computer
     game (New game > Your seat > Computer).
 
-INSTALL (OnionOS)
-  Copy the "TwilightImperium" folder into the "App" folder on your SD card,
-  replacing the old one. Open Apps > Twilight Imperium.
-  Games saved in earlier versions can't be continued in 0.12.0 (the game
-  will say so) - please start a new game.
+INSTALL
+  Windows: unzip the folder anywhere and start TwilightImperium.exe (see
+  README.txt next to it). Steam Deck / Linux: unpack the folder and start
+  TwilightImperium.sh (README.txt there says how to add it to Steam).
+  (The Miyoo Mini Plus version ended with 0.91.6: copy its
+  "TwilightImperium" folder into the "App" folder on the SD card.)
 
 STARTING A GAME
   New game has five rows; A (or a click) on a row opens its window:
@@ -3804,8 +3825,8 @@ WATCHING THE COMPUTER PLAYERS
   - Lower right: the strategy card being taken or played (flashing), or a
     command token for a tactical action.
   - The activated system flashes in the player's colour - bright RED and
-    blinking when enemy forces are there (a fight is coming). Arrows show
-    ships moving in.
+    blinking when enemy forces are there (a fight is coming). The ships
+    moving in fly there along their route (0.91.7).
   - Combat panel on the right: both sides' units, every dice roll (green =
     hit) and who wins.
   - Top bar: whose turn it is and who plays next.

@@ -2363,9 +2363,11 @@ struct Route {
 };
 // deep: the Deepwrought flagship - through systems with our units even with other players' units there, and each such
 // system passed through adds 1 to its move (the step out of it is free)
-Route bestRoute(const Game& g, int p, int from, int to, bool allowRift, bool ignoreShips = false, bool deep = false) {
+Route bestRoute(const Game& g, int p, int from, int to, bool allowRift, bool ignoreShips = false, bool deep = false,
+                std::vector<int>* prev = nullptr) {  // (0.91.7) prev: the system before each one on its best route (the map's fleets)
     const int n = int(g.systems.size());
     std::vector<Route> dist(n);
+    if (prev) prev->assign(size_t(n), -1);
     std::vector<char> done(n, 0);
     dist[from].cost = 0;
     auto better = [](const Route& a, const Route& b) {
@@ -2396,7 +2398,10 @@ Route bestRoute(const Game& g, int p, int from, int to, bool allowRift, bool ign
             bool touching = !a.offBoard && !b.offBoard && hexDistance(a.pos, b.pos) == 1;
             Route r{dist[u].cost + (uRift || deepStep || lane ? 0 : 1), dist[u].exits + (uRift ? 1 : 0), dist[u].rolls + (uRift && riftRolls(g, p, u) ? 1 : 0),
                     dist[u].storm || ionStormStep(g, u, v), dist[u].wormhole || (!touching && wormholesOf(g, u) && wormholesOf(g, v))};
-            if (better(r, dist[v])) dist[v] = r;
+            if (better(r, dist[v])) {
+                dist[v] = r;
+                if (prev) (*prev)[size_t(v)] = u;
+            }
         }
     }
     return dist[to];
@@ -2451,6 +2456,23 @@ Route pathRoute(const Game& g, int p, int from, const std::vector<int>& via, int
     return r;
 }
 }  // namespace
+// (0.91.7, the map's flying fleets) the systems a ship of type t passes through from 'from' to 'to' on the route the move
+// rules take (rift: the route may leave gravity rifts - as shipReach chose) - not 'from' or 'to'; empty when they are next
+// to each other or no route is found (the map then draws a straight flight). Reads only.
+std::vector<int16_t> flightStops(const Game& g, int p, int from, int to, UnitType t, bool rift) {
+    std::vector<int16_t> out;
+    const int n = int(g.systems.size());
+    if (from < 0 || to < 0 || from >= n || to >= n || from == to) return out;
+    ReachTypeScope reachType(int(t));
+    std::vector<int> prev;
+    if (bestRoute(g, p, from, to, rift, false, false, &prev).cost >= (1 << 20) &&
+        bestRoute(g, p, from, to, true, true, false, &prev).cost >= (1 << 20))
+        return out;
+    for (int v = prev[size_t(to)], guard = 0; v >= 0 && v != from && guard < n; v = prev[size_t(v)], ++guard) out.push_back(int16_t(v));
+    std::reverse(out.begin(), out.end());
+    return out;
+}
+
 // (0.44.7) can p's ships end a move in s (no supernova without Magmus Reactor, no asteroid field without Antimass
 // Deflectors) - for moves outside a tactical action (Spark Thrusters)
 bool canEndMoveIn(const Game& g, int p, int s) { return s >= 0 && s < int(g.systems.size()) && canEnter(g, p, s); }

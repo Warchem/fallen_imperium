@@ -399,6 +399,10 @@ void Rules::doRetreat(int p, int from, int to) {
     retreatCargo(p, from);  // (0.54.0, fixes 18: ground forces from the planets too)
     Force& src = G.systems[from].space[p];
     Force& dst = G.systems[to].space[p];
+    Event::Flight fl;  // (0.91.7) the map's flying fleet (display only)
+    fl.from = int16_t(from);
+    fl.to = int16_t(to);
+    fl.units = src;
     for (int t = 0; t < kUnitTypes; ++t) {
         dst.n[t] = uint8_t(dst.n[t] + src.n[t]);
         dst.dmg[t] = uint8_t(dst.dmg[t] + src.dmg[t]);
@@ -410,6 +414,7 @@ void Rules::doRetreat(int p, int from, int to) {
     e.player = int8_t(p);
     e.system = int16_t(from);
     e.from = {int16_t(to)};
+    e.flights = {fl};
     e.text = pn(p) + " retreats to " + sysName(to) + ".";
     E.emit(e);
     // Kado S'mah-Qar (Kollecc commander, Discordant Stars): no token when the system they left had none of theirs

@@ -470,10 +470,11 @@ bool drawUnitPx(Canvas& c, UnitType t, float x, float y, float size, uint32_t co
 
 }  // namespace
 
-void drawMapUnit(Canvas& c, UnitType t, float cx, float cy, float size, uint32_t col, bool damaged, uint32_t now, int pixelBlock) {
+void drawMapUnit(Canvas& c, UnitType t, float cx, float cy, float size, uint32_t col, bool damaged, uint32_t now, int pixelBlock,
+                 bool faceLeft) {
     const int keep = g_unitBlock;
     g_unitBlock = pixelBlock;
-    if (!drawUnitPx(c, t, cx, cy, size, col, false, damaged, now)) drawUnit(c, t, cx, cy, size, col, false, 255, damaged, now, true);
+    if (!drawUnitPx(c, t, cx, cy, size, col, faceLeft, damaged, now)) drawUnit(c, t, cx, cy, size, col, faceLeft, 255, damaged, now, true);
     g_unitBlock = keep;
 }
 

@@ -1,8 +1,5 @@
-# Twilight Imperium - Miyoo Mini Plus homebrew
+# Fallen Imperium - Windows and Steam Deck (the Miyoo Mini build retired after 0.91.6: `git checkout miyoo-last` rebuilds it)
 #
-#   make toolchain   download the ARM cross-compiler (Linux x86-64 only, ~300 MB)
-#   make miyoo       build the Miyoo program        -> build/miyoo/ti4
-#   make package     build the SD-card zip           -> dist/TI4-Miyoo-<version>.zip
 #   make host        build a PC version for testing  -> build/host/ti4
 #   make windows     build the Windows version       -> build/win/TwilightImperium.exe
 #   make windows-package  the Windows zip            -> dist/TI4-Windows-<version>.zip
@@ -29,27 +26,19 @@ TITLE_SRC ?= assets/music_src/The_Council_Keleres_-_Embers_of_the_Imperium.mp3
 # 0.30.0: the three tracks under the names the game looks for next to it
 COPY_MUSIC = for t in title:"The Council Keleres - Embers of the Imperium" action:"Action - Twilight Symposium" infiltration:"Infiltration - Embers of the Imperium"; do \
 	  k=$${t%%:*}; n=$${t\#*:}; if [ -f assets/music/$$k-$(1).mp3 ]; then cp assets/music/$$k-$(1).mp3 "$(2)/$$n.mp3"; else echo "WARNING: no $$k music (make music)"; fi; done
-TOOLCHAIN ?= $(HOME)/.ti4-toolchain/x64-gcc-10.3.0-glibc-2.28/arm-rpi-linux-gnueabihf
-CROSS     ?= $(TOOLCHAIN)/bin/arm-rpi-linux-gnueabihf-
 WINTOOLS  ?= $(HOME)/.ti4-toolchain/llvm-mingw-20240619-ucrt-ubuntu-20.04-x86_64
 WINCROSS  ?= $(WINTOOLS)/bin/x86_64-w64-mingw32-
 
 SRCS      := $(shell find src -name '*.cpp' | sort)
 COMMON    := -std=c++17 -O2 -Wall -Wextra -Wno-unused-parameter -Isrc -Ithird_party -Ithird_party/SDL12 -MMD -MP
-ARMFLAGS  := -marm -march=armv7-a -mtune=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard
 
 HOST_OBJS  := $(SRCS:src/%.cpp=build/host/obj/%.o)
-MIYOO_OBJS := $(SRCS:src/%.cpp=build/miyoo/obj/%.o)
 # (0.59.40) without the screen-test file: clang needs more than the build machine's 6 GB for it - a stub instead
 WIN_SRCS   := $(filter-out src/platform/fbdev.cpp src/platform/sdl12.cpp src/sim/uitest.cpp src/sim/trailer.cpp,$(SRCS))
 WIN_OBJS   := $(WIN_SRCS:src/%.cpp=build/win/obj/%.o) build/win/obj/uitest_stub.o
 VERSION_NUM := $(shell echo $(VERSION) | tr '.' ',' ),0
 
-APPDIR    := TwilightImperium
-PKGROOT   := build/package
-ZIP       := dist/TI4-Miyoo-$(VERSION).zip
-
-.PHONY: art monuments cards portraits lines all host miyoo package windows windows-package windows-toolchain test font icons retro voidfall hatred artificial music linux linux-package toolchain clean
+.PHONY: art monuments cards portraits lines all host windows windows-package windows-toolchain test font icons retro voidfall hatred artificial music linux linux-package clean
 
 all: host
 
@@ -60,30 +49,6 @@ build/host/ti4: $(HOST_OBJS)
 build/host/obj/%.o: src/%.cpp
 	@mkdir -p $(dir $@)
 	g++ $(COMMON) -g -c $< -o $@
-
-# ---- Miyoo build ------------------------------------------------------------
-miyoo: build/miyoo/ti4
-build/miyoo/ti4: $(MIYOO_OBJS)
-	$(CROSS)g++ $(ARMFLAGS) $(MIYOO_OBJS) -o $@ -static-libstdc++ -static-libgcc -ldl -lm -lpthread -s -Wl,-Map=build/miyoo/ti4.map
-build/miyoo/obj/%.o: src/%.cpp
-	@mkdir -p $(dir $@)
-	$(CROSS)g++ $(COMMON) $(ARMFLAGS) -c $< -o $@
-
-package: build/miyoo/ti4
-	@max=$$($(CROSS)readelf -V build/miyoo/ti4 | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1); \
-	  if [ "$$max" != "GLIBC_2.4" ]; then echo "ERROR: Miyoo build needs $$max (must be GLIBC_2.4 only)"; exit 1; fi
-	rm -rf $(PKGROOT) && mkdir -p $(PKGROOT)/App/$(APPDIR) dist
-	cp build/miyoo/ti4 package/launch.sh package/config.json package/icon.png $(PKGROOT)/App/$(APPDIR)/
-	cp package/README.txt package/RULES-CHECK.txt assets/icons.dat assets/retro.dat assets/voidfall-miyoo.dat assets/hatred-miyoo.dat assets/artificial-miyoo.dat $(PKGROOT)/App/$(APPDIR)/
-	@$(call COPY_MUSIC,miyoo,$(PKGROOT)/App/$(APPDIR))
-	mkdir -p $(PKGROOT)/App/$(APPDIR)/art && cp assets/art/eve_of_the_fall-miyoo.jpg assets/art/fated_expedition-miyoo.jpg assets/art/trade_wars-miyoo.jpg assets/art/twilights_fall-miyoo.jpg assets/art/action_back-miyoo.png assets/art/codec_space-miyoo.jpg assets/art/codec_alert-miyoo.jpg assets/art/superweapon_fortress.png assets/art/superweapon_spheres.png $(PKGROOT)/App/$(APPDIR)/art/
-	python3 tools/portraits/split_strips.py assets/art/portraits-pc.png src/ui/gen/portrait_keys.inc $(PKGROOT)/App/$(APPDIR)/art/portraits  # (0.58.0: one strip per faction)
-	mkdir -p $(PKGROOT)/App/$(APPDIR)/monuments && cp assets/monuments/*.png $(PKGROOT)/App/$(APPDIR)/monuments/  # (0.88.0: the Monuments+ pictures were missing on the Miyoo)
-	mkdir -p $(PKGROOT)/App/$(APPDIR)/cards && cp assets/cards/*.png $(PKGROOT)/App/$(APPDIR)/cards/  # (0.89.93: Mobius's cards)
-	chmod +x $(PKGROOT)/App/$(APPDIR)/ti4 $(PKGROOT)/App/$(APPDIR)/launch.sh
-	rm -f $(ZIP) && cd $(PKGROOT) && python3 -c "import shutil; shutil.make_archive('../../dist/TI4-Miyoo-$(VERSION)', 'zip', '.')"
-	cp build/miyoo/ti4.map dist/TI4-Miyoo-$(VERSION).map
-	@echo "Built $(ZIP)"
 
 # ---- Linux desktop / Steam Deck build (SDL2 opened at runtime) ---------------
 # One x86-64 binary; libstdc++ / libgcc linked in. SDL2 comes from the system
@@ -194,6 +159,9 @@ test: build/host/ti4
 	@mkdir -p build/test/endturn && TI4_UITEST_ONLY=endturn ./build/host/ti4 --uitest build/test/endturn > build/test/endturn/stdout.txt 2>&1 \
 	  && grep -q "endturn: 3 cases, 0 wrong" build/test/endturn/stdout.txt \
 	  || { echo "FAILED: the end-of-turn step"; grep "endturn" build/test/endturn/stdout.txt | tail -5; exit 1; }; echo "ok   the end-of-turn step (end turn, negotiate first, undo; off in Options)"
+	@mkdir -p build/test/flights && TI4_UITEST_ONLY=flights ./build/host/ti4 --uitest build/test/flights > build/test/flights/stdout.txt 2>&1 \
+	  && grep -q "not a way; kinds found: 4" build/test/flights/stdout.txt && grep -q " 0 not a way" build/test/flights/stdout.txt \
+	  || { echo "FAILED: fleets that fly"; grep "flights" build/test/flights/stdout.txt | tail -8; exit 1; }; echo "ok   fleets that fly (routes, wormhole jumps, several fleets, a retreat, the fog; every tileset)"
 	@mkdir -p build/test/uisize && TI4_UISIZE=normal TI4_SCALE=2.25 TI4_SCREENW=854 TI4_UITEST_ONLY=choice ./build/host/ti4 --uitest build/test/uisize > build/test/uisize/stdout.txt 2>&1 \
 	  && grep -q "interface size 2 - the game screen 1068x600" build/test/uisize/stdout.txt \
 	  || { echo "FAILED: interface size"; tail -5 build/test/uisize/stdout.txt; exit 1; }; echo "ok   interface size (Normal at 1080p: the game screen, cards beside the questions, the menus over it)"
@@ -263,10 +231,7 @@ artificial: build/host/ti4
 	./build/host/ti4 --dumpdata > build/retro_data.json
 	python3 tools/gen_artificial.py build/retro_data.json assets
 
-toolchain:
-	sh tools/get-toolchain.sh
-
 clean:
 	rm -rf build dist
 
--include $(HOST_OBJS:.o=.d) $(MIYOO_OBJS:.o=.d) $(WIN_OBJS:.o=.d) $(LINUX_OBJS:.o=.d)
+-include $(HOST_OBJS:.o=.d) $(WIN_OBJS:.o=.d) $(LINUX_OBJS:.o=.d)

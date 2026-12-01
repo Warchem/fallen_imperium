@@ -208,6 +208,7 @@ bool Rules::usExplore(int p, int c, int sys, int planet) {
         e.player = int8_t(p);
         e.system = int16_t(to);
         e.from = {int16_t(sys)};
+        e.flights = {Event::Flight{int16_t(sys), int16_t(to), {}, moved}};  // (0.91.7: the map's flying fleet)
         e.text = pn(p) + " moves " + unitsText(moved) + " to " + sysName(to) + " (" + name + ").";
         E.emit(e);
         removeExcessCapacity(p, to);

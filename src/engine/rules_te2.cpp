@@ -285,6 +285,8 @@ bool Rules::teResolve(int p, int card, const WinCtx* c) {
         e.player = int8_t(p);
         e.system = int16_t(sys);
         e.from = {int16_t(from)};
+        e.flights = {Event::Flight{int16_t(from), int16_t(sys), {}, Force{}}};  // (0.91.7: the map's flying fleet)
+        e.flights[0].units.add(UnitType(t), 1);
         e.text = pn(p) + " moves 1 " + unitTypeName(UnitType(t)) + " into " + sysName(sys) + " (Rescue).";
         E.emit(e);
         return true;

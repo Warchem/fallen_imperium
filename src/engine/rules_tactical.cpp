@@ -488,6 +488,16 @@ void Rules::movement(int p, int sys) {
     for (size_t i = 0; i + 3 < a.data.size(); i += 4)
         if (!(colishFirst && i == colishIdx)) order.push_back(i);
     std::set<int> stayFrom;  // origins whose ships can't go after all (Hil Colish lost on the way)
+    std::vector<Event::Flight> flights;  // (0.91.7) the map's flying fleets: one leg per system left (display only)
+    std::set<int> routed;
+    auto flightOf = [&](int from) -> Event::Flight& {
+        for (Event::Flight& f : flights)
+            if (f.from == from) return f;
+        flights.push_back(Event::Flight{});
+        flights.back().from = int16_t(from);
+        flights.back().to = int16_t(sys);
+        return flights.back();
+    };
     for (size_t oi = 0; oi < order.size(); ++oi) {
         const size_t i = order[oi];
         int from = a.data[i], loc = a.data[i + 1], t = a.data[i + 2], k = a.data[i + 3];
@@ -513,6 +523,18 @@ void Rules::movement(int p, int sys) {
             if (r.ok && r.viaWormhole && unitDef(G, p, ut).capacity > 0) wormholeCarriers += k;
             if (r.ok && r.viaWormhole && eventOn(G, kEvWormholes)) weird.push_back({t, k});  // Weird Wormholes
             if (r.ok && r.viaWormhole) absolViaWormhole_ = true;  // (0.81.0) Wormhole Reconstruction (Absol)
+        }
+        if (from != sys) {  // (0.91.7) the leg's way: the route chosen in Waypoint Mode, else the one the move rules took
+            Event::Flight& fl = flightOf(from);
+            fl.units.add(ut, k);
+            if (r.ok && ut != UnitType::Fighter && !routed.count(from)) {
+                routed.insert(from);
+                const auto rt = routes.find(from);
+                if (rt != routes.end())
+                    for (int st : rt->second) fl.via.push_back(int16_t(st));
+                else if (!r.vogul && !r.colish)
+                    fl.via = flightStops(G, p, from, sys, ut, r.viaRift);
+            }
         }
         Force& src = loc >= 0 ? G.planets[loc].units[p] : G.systems[from].space[p];
         int undamaged = src.n[t] - src.dmg[t];
@@ -573,6 +595,7 @@ void Rules::movement(int p, int sys) {
         e.system = int16_t(sys);
         e.from = origins;
         e.from.erase(std::remove(e.from.begin(), e.from.end(), int16_t(sys)), e.from.end());  // (fixes 54: ships out and back - no arrow)
+        e.flights = flights;
         e.text = pn(p) + " moves " + unitList(moved, &G, p) + " into " + sysName(sys) + ".";
         if (trip)  // (fixes 54, R1 - only games where ships flew out of the active system and back)
             e.text = movedIn.empty() ? pn(p) + "'s ships in " + sysName(sys) + " fly out and back."

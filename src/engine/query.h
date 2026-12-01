@@ -224,6 +224,9 @@ bool breakthroughIs(const Game& g, int p, const char* factionKey);  // p has the
 extern thread_local const std::map<int, struct Force>* g_movingShips;
 // (0.89.1) the systems passed through on a shortest way (Nightbloom)
 std::vector<int> movePathFor(const Game& g, int p, int from, int to, UnitType t);
+// (0.91.7, the map's flying fleets) the systems passed through from 'from' to 'to' on the route the move rules take (rift: the
+// route may leave gravity rifts); not 'from' or 'to'; empty when next to each other or no route is found. Reads only.
+std::vector<int16_t> flightStops(const Game& g, int p, int from, int to, UnitType t, bool rift);
 extern thread_local const std::map<int, int>* g_movingFromPlanets;  // (0.85.0 Sedtra) ... and the ground forces picked up from planets in each
 
 // p's breakthrough card as the rules see it (0.44.4: the Creuss's only from fixes 8 - its key didn't match before)

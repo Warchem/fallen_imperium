@@ -350,7 +350,12 @@ uint32_t GameSession::durationOf(const ti::Event& e) const {
         case EventKind::StrategyPick: ms = 900; break;
         case EventKind::ActionChosen: ms = e.card == ti::kActionPass ? 300 : 2000; break;
         case EventKind::Activate: ms = e.hostile ? 2000 : 1400; break;
-        case EventKind::Move: ms = 1100; break;
+        case EventKind::Move: {  // (0.91.7) the fleets fly there: a little longer for a longer way
+            size_t legs = 1;
+            for (const ti::Event::Flight& f : e.flights) legs = std::max(legs, f.via.size() + 1);
+            ms = 1100 + 300 * uint32_t(std::min<size_t>(legs - 1, 4));
+            break;
+        }
         case EventKind::Land: ms = 800; break;
         case EventKind::Produce: ms = 900; break;
         case EventKind::Secondary: ms = 1000; break;

@@ -1302,7 +1302,11 @@ private:
                 follow(e.system, now);
                 break;
             case EventKind::Move:
-                for (int16_t f : e.from) map_.arrow(f, e.system, pc, now, fx);
+                // (0.91.7, Step 4) the fleets fly there along their routes (an arrow for a move without them)
+                if (!e.flights.empty())
+                    for (const Event::Flight& fl : e.flights) map_.fly(g, e.player >= 0 ? e.player : kNeutral, fl.from, fl.to, fl.via, fl.units, now, d * 85 / 100);
+                else
+                    for (int16_t f : e.from) map_.arrow(f, e.system, pc, now, fx);
                 if (e.player >= 0 && e.player < int(g.players.size()))  // (0.69.0) the faction's own sound on the move
                     mapSound(audio::moveSound(g.players[size_t(e.player)].faction), e.system, 0.6f, now);
                 map_.flash(e.system, pc, now, fx);
@@ -1504,7 +1508,10 @@ private:
                 }
                 break;
             case EventKind::Retreat:
-                if (!e.from.empty()) map_.arrow(e.system, e.from[0], pc, now, fx);
+                if (!e.flights.empty())  // (0.91.7) the survivors fly off
+                    for (const Event::Flight& fl : e.flights) map_.fly(g, e.player, fl.from, fl.to, fl.via, fl.units, now, d * 85 / 100);
+                else if (!e.from.empty())
+                    map_.arrow(e.system, e.from[0], pc, now, fx);
                 if (combat_.open) combat_.lastLoss = e.text;
                 if (battle_.involves(e.player)) battle_.retreat(e.player, now);
                 break;

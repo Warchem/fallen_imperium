@@ -419,6 +419,7 @@ bool Rules::mirrorforgeAction(int p, int card, int sys) {
     e.system = int16_t(sys);
     e.other = int8_t(p);
     e.from = {int16_t(a)};
+    e.flights = {Event::Flight{int16_t(a), int16_t(sys), {}, moved}};  // (0.91.7: the map's flying fleet)
     e.text = (q == kNeutral ? std::string("The neutral units move ") : pn(q) + " moves ") + forceText(moved) + " from " + sysName(a) + " into " + sysName(sys) +
              " (" + monName(card) + ").";
     E.emit(e);

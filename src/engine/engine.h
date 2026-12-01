@@ -498,6 +498,15 @@ struct Event {
     bool space = true;   // space or ground combat
     Force a, b;          // combat snapshots
     std::vector<int16_t> from;
+    // (0.91.7, Step 4: fleets that fly across the map) Move / Retreat: what flew from where to where - one leg per system the
+    // units left: the systems passed through on the way (empty: next door, or a jump through a wormhole) and the units
+    // (ground forces carried included). Display only: never read by the rules or the bots.
+    struct Flight {
+        int16_t from = -1, to = -1;
+        std::vector<int16_t> via;
+        Force units;
+    };
+    std::vector<Flight> flights;
     int16_t tfCard = -1;  // (0.89.1) Ability: a Twilight's Fall card gained / revealed - TfDeck * 1000 + card (shown large to its owner)
 };
 

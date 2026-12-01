@@ -104,9 +104,16 @@ public:
     // strong = filled, fast-blinking flash (e.g. red for an attack).
     void flash(int sys, uint32_t color, uint32_t now, uint32_t ms, bool strong = false);
     void arrow(int from, int to, uint32_t color, uint32_t now, uint32_t ms);
+    // (0.91.7, Step 4: fleets that fly) player's ships fly from `from` through `via` to `to` over `ms`: a column of their
+    // pictures with engine trails, a faint line ahead to where they go, a flash where they jump through a wormhole; the
+    // units are left out of `to`'s drawing until they arrive. Under the fog they show only over the systems the viewer sees.
+    void fly(const ti::Game& g, int player, int from, int to, const std::vector<int16_t>& via, const ti::Force& units, uint32_t now,
+             uint32_t ms);
+    bool flying() const { return !fleets_.empty(); }
     void clearEffects() {
         flashes_.clear();
         arrows_.clear();
+        fleets_.clear();
     }
     // Waypoint Mode (0.56.0): routes drawn while a move is being planned - from, numbered stops, the active system
     // (to = -1: not reached yet). roll[i]: leaving that point (0 = from, 1.. = the stops) rolls for a gravity rift.
@@ -200,6 +207,17 @@ private:
     };
     mutable std::vector<Flash> flashes_;
     mutable std::vector<Arrow> arrows_;
+    struct Fleet {
+        int player = -1, colour = -1;  // (colour: the pcolours index, for the finishes)
+        uint32_t col = 0;
+        std::vector<int> path;  // from, the stops, to
+        ti::Force units;
+        uint32_t start = 0, until = 0;
+    };
+    mutable std::vector<Fleet> fleets_;
+    void drawFleets(Canvas& c, const ti::Game& g, float ox, float oy, float size, uint32_t now) const;
+    // what of p's units in sys are still on their way there (left out of the tile until they arrive)
+    bool arriving(int sys, int p, ti::Force& out) const;
     std::vector<RouteLine> routes_;
     int caledFrom_ = -1, caledTo_ = -1;
     void drawCaled(Canvas& c, const ti::Game& g, float ox, float oy, float size, uint32_t now) const;

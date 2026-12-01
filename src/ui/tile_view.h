@@ -46,7 +46,8 @@ void drawUnit(Canvas& c, ti::UnitType t, float cx, float cy, float size, uint32_
 
 // (0.52.0, owner: ships drawn on the map tiles) A unit drawn small on a map tile, centred on (cx, cy), about `size`
 // long: Retrowave (pixelBlock >= 2) pixel art like the expanded tile's, otherwise the picture with a dark rim.
-void drawMapUnit(Canvas& c, ti::UnitType t, float cx, float cy, float size, uint32_t col, bool damaged, uint32_t now, int pixelBlock);
+void drawMapUnit(Canvas& c, ti::UnitType t, float cx, float cy, float size, uint32_t col, bool damaged, uint32_t now, int pixelBlock,
+                 bool faceLeft = false);  // (0.91.7 faceLeft: the map's flying fleets)
 
 // (Monuments+ drafts, the 0.82.0 plan) monuments drawn on planets for the draft pictures: (planet index, player). Empty = none.
 void setDraftMonuments(const std::vector<std::pair<int, int>>& m);

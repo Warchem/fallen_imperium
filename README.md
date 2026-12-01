@@ -1,10 +1,10 @@
 # Fallen Imperium
 
-An unofficial fan-made digital version of **Twilight Imperium 4th Edition** for Windows, the Steam Deck
-(Linux) and the Miyoo Mini Plus handheld, played against computer opponents (3 to 8 players, or hot-seat with
-friends).
+An unofficial fan-made digital version of **Twilight Imperium 4th Edition** for Windows and the Steam Deck
+(Linux), played against computer opponents (3 to 8 players, or hot-seat with friends). It began on the Miyoo Mini
+Plus handheld, whose last version is 0.91.6.
 
-**Current version: 0.91.6 (Pre-Beta).** Downloads are on the [Releases](../../releases) page.
+**Current version: 0.91.7 (Pre-Beta).** Downloads are on the [Releases](../../releases) page.
 
 > Unofficial fan project. Twilight Imperium is a trademark of Fantasy Flight Games; this project is not
 > affiliated with or endorsed by Fantasy Flight Games or Asmodee. It is free and not for sale.
@@ -44,6 +44,10 @@ friends).
 The full list, version by version, is in `GUIDE.txt` (in the download, and `package/README.txt` here). Games
 started with an older version keep their own rules, so old saves replay exactly as before.
 
+- **0.91.7 - fleets that fly across the map.** Moving ships fly along the route they really took (Waypoint Mode's,
+  or the one the rules picked - through gravity rifts and wormholes), with engine trails, and land in the system they
+  went to; under the fog of war they show only where you can see. The Miyoo build is retired from the main line
+  (git tag `miyoo-last` rebuilds 0.91.6).
 - **0.91.6 - three Twilight's Fall fixes, and the last Miyoo Mini build.** The Scepter of Emelpar now works on the Twilight's Fall cards' secondaries;
   the Fracture appears in Twilight's Fall games without Thunder's Edge (Unravel, Planesplitter); the Technology screen
   in that mode shows only Wavelength and Antimatter. Every relic checked in simulations.
@@ -132,8 +136,9 @@ make host            # the PC build for testing: build/host/ti4
 make test            # automated screen tests and simulated games (screenshots in build/test)
 make windows-toolchain && make windows-package   # dist/TI4-Windows-<version>.zip
 make linux-package                                 # dist/TI4-SteamDeck-<version>.tar.gz
-make toolchain && make package                     # dist/TI4-Miyoo-<version>.zip (Miyoo Mini Plus)
 ```
+
+The Miyoo Mini Plus build (0.91.6, the last one): `git checkout miyoo-last && make toolchain && make package`.
 
 `ti4 --simulate N` plays N computer-only games and checks every answer against the rules.
 

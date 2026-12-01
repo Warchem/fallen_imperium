@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <map>
@@ -450,6 +451,41 @@ void MapView::flash(int sys, uint32_t color, uint32_t now, uint32_t ms, bool str
 void MapView::arrow(int from, int to, uint32_t color, uint32_t now, uint32_t ms) {
     if (from < 0 || to < 0 || from == to || ms == 0) return;
     arrows_.push_back(Arrow{from, to, color, now, now + ms});
+}
+
+void MapView::fly(const Game& g, int player, int from, int to, const std::vector<int16_t>& via, const Force& units, uint32_t now,
+                  uint32_t ms) {
+    const int n = int(g.systems.size());
+    if (from < 0 || to < 0 || from >= n || to >= n || from == to || ms == 0 || units.empty()) return;
+    if (player < 0 || (player >= g.numPlayers && player != kNeutral)) return;
+    Fleet f;
+    f.player = player;
+    f.colour = player == kNeutral ? -1 : pcolours::of(g, player);
+    f.col = playerColor(g, player);
+    f.path.push_back(from);
+    for (int16_t v : via)
+        if (v >= 0 && v < n && v != from && v != to && v != f.path.back()) f.path.push_back(v);
+    f.path.push_back(to);
+    f.units = units;
+    f.start = now;
+    f.until = now + ms;
+    static const bool logIt = std::getenv("TI4_FLYLOG") != nullptr;  // (test only) each flight in ti4.log / stdout
+    if (logIt) {
+        std::string way;
+        for (int v : f.path) way += (way.empty() ? "" : ">") + std::to_string(v);
+        std::printf("fly: player %d %s, %d ships, %u ms at %u\n", player, way.c_str(), units.ships(), ms, now);
+    }
+    fleets_.push_back(f);
+}
+
+bool MapView::arriving(int sys, int p, Force& out) const {
+    bool any = false;
+    for (const Fleet& f : fleets_)
+        if (f.player == p && !f.path.empty() && f.path.back() == sys && int32_t(g_mapNow - f.until) < 0) {
+            for (int t = 0; t < kUnitTypes; ++t) out.n[t] = uint8_t(std::min(255, out.n[t] + f.units.n[t]));
+            any = true;
+        }
+    return any;
 }
 
 void MapView::setCursor(const Game& g, int sys, bool keepCamera) {
@@ -908,6 +944,8 @@ void MapView::draw(Canvas& c, const Game& g, uint32_t now) const {
     const Rect area = drawArea();
     c.setClip(area);
     g_mapNow = now;
+    fleets_.erase(std::remove_if(fleets_.begin(), fleets_.end(), [&](const Fleet& f) { return int32_t(now - f.until) >= 0; }),
+                  fleets_.end());
     // The wormhole nexus sits on a swirling purple warp (owner, 0.5.0 feedback; 0.16.0).
     // (Retrowave: the warp is in the tile's own art.)
     if (g.nexus >= 0 && g.nexus < int(g.systems.size()) && !retro::art()) {
@@ -1011,6 +1049,7 @@ void MapView::draw(Canvas& c, const Game& g, uint32_t now) const {
         float hy[3] = {ey + dy * hs * 0.6f, ey - dy * hs * 0.5f + dx * hs * 0.55f, ey - dy * hs * 0.5f - dx * hs * 0.55f};
         c.fillPolygon(hx, hy, 3, a.color, 240);
     }
+    if (!fleets_.empty()) drawFleets(c, g, ox, oy, size, now);  // (0.91.7)
     // Waypoint Mode (0.56.0): the routes being planned - a line from stop to stop, arrowheads, numbered stops, a red
     // ring where leaving rolls for a gravity rift
     for (const RouteLine& rl : routes_) {
@@ -2166,12 +2205,300 @@ void MapView::drawSystem(Canvas& c, const Game& g, int sys, float cx, float cy, 
         drawText(c, FONT_XS, int(cx - size * 0.15f), int(cy + size * 0.866f) - FONT_XS.lineHeight - 1, d.key, theme::faint);
 }
 
+// (0.91.7, Step 4: fleets that fly across the map) Each leg of a move flies from the ships' row on the tile they left, through
+// the centres of the systems on the way, to the ships' row where they go: a column of their pictures (biggest first, at most
+// six and three fighters; "+N" for the rest) that leaves in a row, strings out on the way and closes up again on arrival;
+// gentle curves through the turns, an engine trail behind each, a faint dashed line ahead to where they go; through a
+// wormhole (or to a system off the board) they fade into a flash and out of one at the other end. Under the fog they show
+// only over the systems the viewer sees.
+void MapView::drawFleets(Canvas& c, const Game& g, float ox, float oy, float size, uint32_t now) const {
+    const int ns = int(g.systems.size());
+    const int block = retro::on() ? 2 : 0;
+    const float L = std::max(9.f, size * 0.3f);  // a ship's length (as on the tiles; a little bigger when zoomed far out)
+    auto smooth = [](float a, float b, float x) {
+        float t = std::max(0.f, std::min(1.f, (x - a) / (b - a)));
+        return t * t * (3.f - 2.f * t);
+    };
+    for (const Fleet& f : fleets_) {
+        if (int32_t(now - f.start) < 0 || f.path.size() < 2) continue;
+        bool ok = true;
+        for (int v : f.path) ok = ok && v >= 0 && v < ns;
+        if (!ok) continue;
+        const size_t np = f.path.size();
+        // the points it passes: the ships' row where it starts, the centres of the systems on the way, the ships' row where it
+        // ends; a jump (a wormhole, a system off the board) goes from the wormhole it enters - its symbol on the tile - to the one
+        // it comes out of
+        struct Pt {
+            float x, y;
+            int sys;
+        };
+        std::vector<Pt> pts;
+        std::vector<uint8_t> jump, hole;  // per step pts[k] -> pts[k + 1]: a jump; the wormhole it goes through (0: none)
+        auto centre = [&](int sys, float& x, float& y) {
+            hexToPixel(g.systems[size_t(sys)].pos, size, x, y);
+            x += ox;
+            y += oy;
+        };
+        auto legJump = [&](size_t i) {
+            const SystemState& a = g.systems[size_t(f.path[i])];
+            const SystemState& b = g.systems[size_t(f.path[i + 1])];
+            return a.offBoard || b.offBoard || hexDistance(a.pos, b.pos) != 1;
+        };
+        auto commonHole = [&](int a, int b) -> uint8_t {
+            const uint8_t w = uint8_t(wormholesOf(g, a) & wormholesOf(g, b));
+            for (uint8_t bit : kWormholeBits)
+                if (w & bit) return bit;
+            return 0;
+        };
+        auto holeSpot = [&](int sys, uint8_t bit, float& x, float& y) {  // (where drawSystem / the art tilesets draw it)
+            const uint8_t w = wormholesOf(g, sys);
+            int nw = 0, k = -1;
+            for (uint8_t b2 : kWormholeBits)
+                if (w & b2) {
+                    if (b2 == bit) k = nw;
+                    ++nw;
+                }
+            if (k < 0) return false;
+            float wx, wy, r;
+            wormholeSpot(!g.systems[size_t(sys)].planets.empty(), nw, k, size, wx, wy, r);
+            centre(sys, x, y);
+            x += wx;
+            y += wy;
+            return true;
+        };
+        auto add = [&](float x, float y, int sys, bool jumpBefore, uint8_t bit) {
+            if (!pts.empty()) jump.push_back(jumpBefore), hole.push_back(bit);
+            pts.push_back(Pt{x, y, sys});
+        };
+        for (size_t i = 0; i < np; ++i) {
+            float cx, cy;
+            centre(f.path[i], cx, cy);
+            if (i == 0 || i + 1 == np) cy += size * 0.55f;  // the ships' row on the tile
+            const bool jumpIn = i > 0 && legJump(i - 1);
+            const uint8_t bitIn = jumpIn ? commonHole(f.path[i - 1], f.path[i]) : 0;
+            float wx, wy;
+            if (jumpIn && bitIn && holeSpot(f.path[i], bitIn, wx, wy)) {
+                add(wx, wy, f.path[i], true, bitIn);
+                add(cx, cy, f.path[i], false, 0);
+            } else {
+                add(cx, cy, f.path[i], jumpIn, bitIn);
+            }
+            if (i + 1 < np && legJump(i)) {
+                const uint8_t bitOut = commonHole(f.path[i], f.path[i + 1]);
+                if (bitOut && holeSpot(f.path[i], bitOut, wx, wy)) add(wx, wy, f.path[i], false, 0);
+            }
+        }
+        const size_t nq = pts.size();
+        std::vector<float> px(nq), py(nq), seen(nq, 1.f), len(nq, 0.f), cum(nq, 0.f);
+        for (size_t k = 0; k < nq; ++k) {
+            px[k] = pts[k].x;
+            py[k] = pts[k].y;
+            if (fog_ && !fog_->sees(pts[k].sys)) seen[k] = 0.f;
+        }
+        for (size_t k = 0; k + 1 < nq; ++k) {
+            len[k] = jump[k] ? size * 1.4f : std::max(1.f, std::hypot(px[k + 1] - px[k], py[k + 1] - py[k]));
+            cum[k + 1] = cum[k] + len[k];
+        }
+        const float total = cum[nq - 1];
+        // a point along the way: position, the step it is on, how far along it, how much of it shows (jumps fade, fog hides)
+        struct At {
+            float x, y, alpha;
+            size_t leg;
+            float v;
+        };
+        auto at = [&](float sArc) {
+            sArc = std::max(0.f, std::min(total, sArc));
+            size_t i = 0;
+            while (i + 2 < nq && sArc >= cum[i + 1]) ++i;
+            const float v = std::max(0.f, std::min(1.f, (sArc - cum[i]) / len[i]));
+            At r{0.f, 0.f, 1.f, i, v};
+            if (jump[i]) {
+                const bool before = v < 0.5f;
+                r.x = before ? px[i] : px[i + 1];
+                r.y = before ? py[i] : py[i + 1];
+                r.alpha = before ? 1.f - smooth(0.05f, 0.45f, v) : smooth(0.55f, 0.95f, v);
+                r.alpha *= before ? seen[i] : seen[i + 1];
+                return r;
+            }
+            // Catmull-Rom through the neighbouring points (a straight line where a jump or an end is next to it)
+            const size_t i0 = i > 0 && !jump[i - 1] ? i - 1 : i, i3 = i + 2 < nq && !jump[i + 1] ? i + 2 : i + 1;
+            const float x0 = i0 == i ? 2.f * px[i] - px[i + 1] : px[i0], y0 = i0 == i ? 2.f * py[i] - py[i + 1] : py[i0];
+            const float x3 = i3 == i + 1 ? 2.f * px[i + 1] - px[i] : px[i3], y3 = i3 == i + 1 ? 2.f * py[i + 1] - py[i] : py[i3];
+            const float t = v, t2 = t * t, t3 = t2 * t;
+            auto cr = [&](float p0, float p1, float p2, float p3) {
+                return 0.5f * (2.f * p1 + (-p0 + p2) * t + (2.f * p0 - 5.f * p1 + 4.f * p2 - p3) * t2 + (-p0 + 3.f * p1 - 3.f * p2 + p3) * t3);
+            };
+            r.x = cr(x0, px[i], px[i + 1], x3);
+            r.y = cr(y0, py[i], py[i + 1], y3);
+            r.alpha = seen[i] + (seen[i + 1] - seen[i]) * smooth(0.25f, 0.75f, v);
+            return r;
+        };
+        const float u = std::max(0.f, std::min(1.f, float(now - f.start) / float(std::max<uint32_t>(1, f.until - f.start))));
+        const float e = u - std::sin(2.f * kPi * u) / (2.f * kPi);  // slow away, cruise, slow in
+        const float spread = smooth(0.f, 0.22f, e) * (1.f - smooth(0.78f, 1.f, e));
+        const float lead = e * total;
+        // the pictures: biggest first
+        static const UnitType kOrder[] = {UnitType::WarSun,  UnitType::Flagship, UnitType::Flagship2, UnitType::Dreadnought,
+                                          UnitType::Carrier, UnitType::SpaceDock, UnitType::Cruiser,  UnitType::Destroyer};
+        std::vector<UnitType> shown;
+        int ships = 0;
+        for (UnitType t : kOrder)
+            for (int k = 0; k < f.units.count(t); ++k, ++ships)
+                if (shown.size() < 6) shown.push_back(t);
+        const int fighters = f.units.count(UnitType::Fighter);
+        int more = ships - int(shown.size()) + std::max(0, fighters - 3);
+        for (int k = 0; k < std::min(3, fighters); ++k) shown.push_back(UnitType::Fighter);
+        if (shown.empty()) continue;  // (only ground forces: carried by ships from elsewhere)
+        const int m = int(shown.size());
+        const float overall = px[nq - 1] - px[0];
+        const bool baseLeft = overall < -1.f;
+        struct Ship {
+            float x, y, alpha;
+            bool left;
+            UnitType t;
+            float s;
+        };
+        std::vector<Ship> placed;
+        const float gap = L * 1.05f;
+        for (int k = 0; k < m; ++k) {
+            const UnitType t = shown[size_t(k)];
+            const bool fighter = t == UnitType::Fighter;
+            // fighters keep close to the column's middle; the big ships in a line, alternately left and right of the way
+            const int rank = fighter ? std::max(1, (m - 3) / 2) : k;
+            const float sk = std::max(0.f, std::min(total, lead - float(rank) * gap * spread));
+            const At a = at(sk);
+            const At ahead = at(sk + 2.f), behind = at(sk - 2.f);
+            float dx = ahead.x - behind.x, dy = ahead.y - behind.y;
+            const float dl = std::hypot(dx, dy);
+            if (dl > 0.01f) dx /= dl, dy /= dl;
+            else dx = baseLeft ? -1.f : 1.f, dy = 0.f;
+            float side = k == 0 ? 0.f : (k % 2 ? -1.f : 1.f) * L * (fighter ? 0.55f + 0.2f * float(k % 3) : 0.3f);
+            const float rowX = (float(k) - float(m - 1) * 0.5f) * L * 0.98f;  // where it stands in the row at both ends
+            float x = a.x + (1.f - spread) * rowX - dy * side * spread;
+            float y = a.y + dx * side * spread + std::sin(float(now) * 0.006f + float(k) * 1.3f) * L * 0.05f * spread;
+            const bool left = std::fabs(dx) > 0.25f ? dx < 0.f : baseLeft;
+            placed.push_back(Ship{x, y, a.alpha, left, t, sk});
+        }
+        // shadows (they fly above the board), engine trails (under every picture), the way ahead, the wormhole flashes, the pictures
+        const uint32_t glow = mix(f.col, rgb(255, 255, 255), 90);
+        for (const Ship& sh : placed) {
+            if (sh.alpha <= 0.02f || spread <= 0.02f) continue;
+            const float lenS = sh.t == UnitType::Fighter ? L * 0.62f : sh.t == UnitType::Destroyer ? L * 0.8f : L;
+            float ex[14], ey[14];
+            const float sx = sh.x + L * 0.18f * spread, sy = sh.y + L * (0.3f + 0.25f * spread);
+            for (int q = 0; q < 14; ++q) {
+                const float a = float(q) / 14.f * 2.f * kPi;
+                ex[q] = sx + std::cos(a) * lenS * 0.46f;
+                ey[q] = sy + std::sin(a) * lenS * 0.15f;
+            }
+            c.fillPolygon(ex, ey, 14, rgb(0, 0, 6), int(95.f * spread * sh.alpha));
+        }
+        const float trailOn = std::min(1.f, std::min(e, 1.f - e) * 7.f);
+        for (const Ship& sh : placed) {
+            if (sh.alpha <= 0.02f || trailOn <= 0.f) continue;
+            const float lenT = sh.t == UnitType::Fighter ? L * 0.62f : sh.t == UnitType::Destroyer ? L * 0.8f : L;
+            const float sx = sh.x + (sh.left ? lenT * 0.45f : -lenT * 0.45f);  // the stern
+            for (int j = 1; j <= 7; ++j) {
+                const At b = at(sh.s - float(j) * L * 0.32f);
+                const At h = at(sh.s);
+                if (b.leg != h.leg && (jump[b.leg] || jump[h.leg])) break;
+                const float tx = sx + (b.x - h.x), ty = sh.y + (b.y - h.y);
+                const float fade = (1.f - float(j) / 8.f) * trailOn * std::min(sh.alpha, b.alpha);  // (b.alpha: the fog where it is)
+                const uint32_t tc = j <= 2 ? mix(glow, rgb(255, 244, 214), j == 1 ? 170 : 90) : glow;
+                c.fillCircle(tx, ty, std::max(0.8f, L * (0.17f - 0.017f * float(j))), tc, int((j <= 2 ? 190.f : 150.f) * fade));
+            }
+            c.fillCircle(sx, sh.y, std::max(0.8f, L * 0.1f), rgb(255, 250, 230), int(220.f * trailOn * sh.alpha));
+        }
+        if (lead < total - 1.f) {  // the way ahead, dashed, moving with them
+            const float th = std::max(1.5f, size * 0.03f);
+            const float dash = std::max(4.f, size * 0.12f);
+            const float phase = std::fmod(float(now) * 0.03f, dash * 2.f);
+            for (float d0 = lead + L * 0.8f - phase; d0 < total - L * 0.4f; d0 += dash * 2.f) {
+                const float a0 = std::max(d0, lead + L * 0.8f), a1 = std::min(d0 + dash, total - L * 0.4f);
+                if (a1 <= a0) continue;
+                const At p0 = at(a0), p1 = at(a1);
+                if (p0.leg != p1.leg || jump[p0.leg]) continue;
+                const float al = std::min(p0.alpha, p1.alpha) * std::min(1.f, u * 6.f);
+                if (al > 0.02f) c.line(p0.x, p0.y, p1.x, p1.y, f.col, th, int(110.f * al));
+            }
+        }
+        for (size_t i = 0; i + 1 < nq; ++i) {  // through a wormhole: a ring opens where they vanish and where they come out
+            if (!jump[i]) continue;
+            const float v = std::max(0.f, std::min(1.f, (lead - cum[i]) / len[i]));
+            if (v <= 0.f || v >= 1.f) continue;
+            const uint32_t rc = hole[i] ? wormholeColour(hole[i]) : rgb(200, 150, 255);
+            for (int side = 0; side < 2; ++side) {
+                const float w = side == 0 ? v / 0.6f : (v - 0.4f) / 0.6f;
+                if (w <= 0.f || w >= 1.f) continue;
+                const float vis = side == 0 ? seen[i] : seen[i + 1];
+                if (vis <= 0.f) continue;
+                const float x = side == 0 ? px[i] : px[i + 1], y = side == 0 ? py[i] : py[i + 1];
+                const float r = L * (0.4f + 1.1f * w);
+                const int al = int(230.f * std::sin(w * kPi) * vis);
+                c.fillCircle(x, y, r * 0.8f, mix(rc, rgb(255, 255, 255), 60), al / 4);
+                c.ring(x, y, r, std::max(1.2f, L * 0.12f), mix(rc, rgb(255, 255, 255), 70), al);
+                c.ring(x, y, r * 0.6f, std::max(1.f, L * 0.08f), glow, al * 2 / 3);
+            }
+        }
+        float bx0 = 1e9f, by0 = 1e9f, bx1 = -1e9f, by1 = -1e9f;
+        for (const Ship& sh : placed)
+            if (sh.alpha > 0.02f) bx0 = std::min(bx0, sh.x), by0 = std::min(by0, sh.y), bx1 = std::max(bx1, sh.x), by1 = std::max(by1, sh.y);
+        if (bx0 > bx1) continue;
+        pcolours::Finish fin(c, Rect{int(bx0 - L), int(by0 - L), int(bx1 - bx0 + 2.f * L) + 2, int(by1 - by0 + 2.f * L) + 2}, f.colour,
+                             uint32_t(f.path.front()) * 31u + uint32_t(f.path.back()));
+        for (const Ship& sh : placed) {  // a faint light halo behind each, so dark colours show on the dark map
+            if (sh.alpha <= 0.02f) continue;
+            const float lenS = sh.t == UnitType::Fighter ? L * 0.62f : sh.t == UnitType::Destroyer ? L * 0.8f : L;
+            c.fillCircle(sh.x, sh.y, lenS * 0.62f, mix(glow, rgb(255, 255, 255), 80), int(46.f * sh.alpha));
+        }
+        for (int k = m - 1; k >= 0; --k) {  // the lead drawn last (on top)
+            const Ship& sh = placed[size_t(k)];
+            if (sh.alpha <= 0.02f) continue;
+            const float lenS = sh.t == UnitType::Fighter ? L * 0.62f : sh.t == UnitType::Destroyer ? L * 0.8f : L;
+            painted::Light keep;
+            keep.violet = keep.shade = keep.lift = keep.rim = keep.key = 0;
+            const uint64_t key = (((((0x6d6170ull * 1099511628211ull) ^ uint64_t(sh.t)) * 1099511628211ull ^ uint64_t(lenS * 4.f)) *
+                                       1099511628211ull ^
+                                   uint64_t(f.col)) * 1099511628211ull ^ uint64_t(block + 7)) * 1099511628211ull ^ uint64_t(sh.left ? 0x4c : 0);
+            const painted::Lit* lit = painted::relight(
+                c, key, -lenS, -lenS, 2.f * lenS, 2.f * lenS,
+                [&](Canvas& o2, float ax, float ay) { tileview::drawMapUnit(o2, sh.t, ax, ay, lenS, f.col, false, 0, block, sh.left); }, now, keep);
+            const int al = int(255.f * sh.alpha);
+            if (lit) painted::drawLit(c, *lit, sh.x, sh.y, al);
+            else if (al > 200) tileview::drawMapUnit(c, sh.t, sh.x, sh.y, lenS, f.col, false, now, block, sh.left);
+        }
+        if (more > 0 && placed[0].alpha > 0.3f) {  // the ships not drawn, by the last picture of the column
+            const Ship& tail = placed[size_t(std::min(m, int(placed.size())) - 1)];
+            const std::string t = "+" + std::to_string(more);
+            const int tw = textWidth(FONT_XS, t);
+            const int al = int(210.f * std::min(placed[0].alpha, tail.alpha));
+            c.fillRoundRect(int(tail.x + L * 0.4f), int(tail.y - FONT_XS.lineHeight / 2.f), tw + 4, FONT_XS.lineHeight, 3, rgb(8, 10, 18), al);
+            drawText(c, FONT_XS, int(tail.x + L * 0.4f) + 2, int(tail.y - FONT_XS.lineHeight / 2.f), t, mix(rgb(8, 10, 18), f.col, al));
+        }
+    }
+}
+
 void MapView::drawUnits(Canvas& c, const Game& g, int sys, float cx, float cy, float size) const {
     const SystemState& s = g.systems[sys];
+    // (0.91.7) ships still flying here are left out until they arrive
+    std::array<Force, kSides> spaceNow;
+    const std::array<Force, kSides>* space = &s.space;
+    if (!fleets_.empty()) {
+        bool any = false;
+        for (int q = 0; q < kSides; ++q) {
+            Force away;
+            if (!arriving(sys, q, away)) continue;
+            if (!any) spaceNow = s.space;
+            any = true;
+            for (int t = 0; t < kUnitTypes; ++t)
+                if (away.n[t]) spaceNow[size_t(q)].remove(UnitType(t), away.n[t]);
+        }
+        if (any) space = &spaceNow;
+    }
     std::vector<int> who;
     for (int q = 0; q < g.numPlayers; ++q)
-        if (!s.space[q].empty()) who.push_back(q);
-    if (!s.space[kNeutral].empty()) who.push_back(kNeutral);  // Thunder's Edge
+        if (!(*space)[size_t(q)].empty()) who.push_back(q);
+    if (!(*space)[kNeutral].empty()) who.push_back(kNeutral);  // Thunder's Edge
     if (who.empty()) return;
     // 0.52.0 (owner, D117 answer: "ships drawn on the map tiles"): from the second zoom level the ships themselves, along
     // the bottom of the tile (clear of the planets in every layout) - biggest first, fighters as one with their count,
@@ -2185,7 +2512,7 @@ void MapView::drawUnits(Canvas& c, const Game& g, int sys, float cx, float cy, f
         const FontData& font = FONT_XS;
         for (size_t k = 0; k < who.size() && k < 3; ++k) {
             const int q = who[k];
-            const Force& f = s.space[q];
+            const Force& f = (*space)[size_t(q)];
             const uint32_t col = playerColor(g, q);
             struct One {
                 UnitType t;
@@ -2254,7 +2581,7 @@ void MapView::drawUnits(Canvas& c, const Game& g, int sys, float cx, float cy, f
     float x = cx - size * 0.62f;
     for (size_t k = 0; k < who.size(); ++k) {
         int q = who[k];
-        const Force& f = s.space[q];
+        const Force& f = (*space)[size_t(q)];
         std::string label;
         if (size >= 70) {
             for (int t = 0; t < kUnitTypes; ++t) {
