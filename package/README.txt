@@ -1,7 +1,26 @@
 FALLEN IMPERIUM - Miyoo Mini Plus homebrew
 (an unofficial fan project of Twilight Imperium)
 Not affiliated with or endorsed by Asmodee or Fantasy Flight Games.
-Version 0.91.3 - Pre-Beta
+Version 0.91.4 - Pre-Beta
+
+NEW IN 0.91.4 - Step 3 of the plan after 0.90, part 2: the map on the
+graphics card (Windows and Steam Deck)
+  - The galaxy map - the tiles in every tileset, planets, units, badges,
+    tokens, borders, routes, the info tiles and the fog of war - is now
+    drawn by the graphics card at your screen's own resolution, under the
+    panels and menus (which still see through to it as before). The
+    processor's work per frame is about halved (measured with a 4K
+    picture: 14 ms down to 7 ms a frame), so panning and zooming stay
+    smooth, and the map is sharp at every size.
+  - On a 4K screen the whole picture is now drawn at 4K. 0.91.3 drew it at
+    1440p and showed it smaller than the screen, with black borders round
+    it - fixed: a picture that doesn't fill the screen is enlarged to fit.
+  - The expanded tile, the battles and the other screens are still drawn
+    by the processor - they are part 3.
+  - If the map ever looks wrong on your machine, add the line map_gpu=0 to
+    settings.cfg in your profile folder: the map is then drawn the old way
+    (the processor). The system information screen says which way is in
+    use ("Map: graphics card ..." or "Map: processor").
 
 NEW IN 0.91.3 - Step 3 of the plan after 0.90, part 1: the picture on the
 graphics card (Windows and Steam Deck)

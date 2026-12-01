@@ -2,6 +2,7 @@
 
 #include <cmath>
 
+#include "gfx/drawlist.h"
 #include "gfx/font_data.inc"
 #include "gfx/hdfont.h"
 
@@ -65,9 +66,25 @@ int drawText(Canvas& c, const FontData& f, int x, int y, const std::string& s, u
         const float k = natural > 0.f ? float(lw) * sc / natural : 1.f;
         const int baseline = int(std::floor(float(y + f.ascent) * sc + 0.5f));
         float pen = float(c.X(x));
+        const Rect cl = c.recording() ? c.pxClip() : Rect{};
         for (const hdfont::Glyph* g : gs) {
             if (!g) continue;
             const int gx = int(std::floor(pen + 0.5f)) + g->xo, gy = baseline + g->yo;
+            if (c.recording()) {  // (0.91.4: the graphics card draws the letter from its own copy)
+                if (g->w > 0 && g->h > 0 && alpha > 0 && gx < cl.x + cl.w && gy < cl.y + cl.h && gx + g->w > cl.x && gy + g->h > cl.y) {
+                    dl::Tex t;
+                    t.key = g->id ^ 0x6C79ull << 48;
+                    t.w = t.stride = g->w;
+                    t.h = g->h;
+                    t.fmt = dl::Tex::Alpha8;
+                    t.data = g->bits.data();
+                    dl::Cmd& cmd = c.record(int(dl::Op::Glyph));
+                    cmd.tex = c.recorder()->addTex(t);
+                    cmd.i[0] = gx, cmd.i[1] = gy, cmd.color = color & 0xFFFFFFu, cmd.alpha = alpha;
+                }
+                pen += g->adv * k;
+                continue;
+            }
             for (int j = 0; j < g->h; ++j)
                 for (int q = 0; q < g->w; ++q) {
                     const int a = g->bits[size_t(j) * size_t(g->w) + size_t(q)];
@@ -83,6 +100,23 @@ int drawText(Canvas& c, const FontData& f, int x, int y, const std::string& s, u
         const GlyphInfo* g = findGlyph(f, nextCp(s, i));
         const uint8_t* src = f.bits + g->off;
         const int gx = pen + g->xo, gy = baseline + g->yo;
+        if (c.recording() && c.unscaled()) {  // (0.91.4: the letters of the 640x480 picture, recorded the same way)
+            const Rect cl = c.pxClip();
+            const int px = gx + c.viewX();
+            if (g->w > 0 && g->h > 0 && alpha > 0 && px < cl.x + cl.w && gy < cl.y + cl.h && px + g->w > cl.x && gy + g->h > cl.y) {
+                dl::Tex t;
+                t.key = uint64_t(uintptr_t(src)) ^ 0x626Dull << 48;
+                t.w = t.stride = g->w;
+                t.h = g->h;
+                t.fmt = dl::Tex::Alpha8;
+                t.data = src;
+                dl::Cmd& cmd = c.record(int(dl::Op::Glyph));
+                cmd.tex = c.recorder()->addTex(t);
+                cmd.i[0] = px, cmd.i[1] = gy, cmd.color = color & 0xFFFFFFu, cmd.alpha = alpha;
+            }
+            pen += g->adv;
+            continue;
+        }
         for (int j = 0; j < g->h; ++j) {
             for (int k = 0; k < g->w; ++k) {
                 int a = src[j * g->w + k];

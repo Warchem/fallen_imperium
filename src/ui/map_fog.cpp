@@ -3,9 +3,11 @@
 // seen there come back as faded, cold ghosts with the round they were seen; a faint line runs where sight ends.
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <string>
 
 #include "game/fog.h"
+#include "gfx/drawlist.h"
 #include "gfx/font.h"
 #include "ui/map_view.h"
 #include "ui/retro.h"
@@ -93,26 +95,56 @@ void MapView::drawFogged(Canvas& c, const Game& g, int sys, float cx, float cy, 
     const Rect clip = c.toPx(drawArea());
     const float k = c.fx(1.f);
     const float rx = (cx + float(c.viewX())) * k, ry = cy * k, R = (size - 1.f) * k;
-    uint32_t* px = c.pixels();
+    uint32_t* px = c.recording() ? nullptr : c.pixels();  // (a recording canvas: islands, below)
     const int pw = c.pw();
     const int bx0 = std::max(clip.x, int(rx - R) - 1), by0 = std::max(clip.y, int(ry - R) - 1);
     const int bx1 = std::min(clip.x + clip.w, int(rx + R) + 2), by1 = std::min(clip.y + clip.h, int(ry + R) + 2);
     const int bw = bx1 - bx0, bh = by1 - by0;
     if (bw <= 0 || bh <= 0) return;
+    // (0.91.4) a map recorded for the graphics card: the tile (and its ghost) drawn on small canvases of their own, the mist
+    // worked on those, the result laid into the list as one island
+    std::unique_ptr<Canvas> isA, isB;
+    if (c.recording()) {
+        dl::DrawList& l = *c.recorder();
+        auto island = [&](const Game& gg) {
+            const size_t start = l.cmds.size();
+            drawSystem(c, gg, sys, cx, cy, size);
+            std::unique_ptr<Canvas> k(new Canvas(bw, bh, c.scale(), bw, bh));
+            k->clear(kTransparent);
+            dl::replayRange(*k, l, start, l.cmds.size(), -bx0, -by0);
+            l.cmds.resize(start);
+            return k;
+        };
+        isA = island(g);
+        if (ghost) isB = island(f.known());
+        fogBuf_.assign(isA->pixels(), isA->pixels() + size_t(bw) * size_t(bh));
+    }
     auto save = [&](std::vector<uint32_t>& buf) {
         buf.resize(size_t(bw) * size_t(bh));
         for (int y = 0; y < bh; ++y)
             std::copy(px + size_t(by0 + y) * size_t(pw) + size_t(bx0), px + size_t(by0 + y) * size_t(pw) + size_t(bx1), buf.begin() + size_t(y) * size_t(bw));
     };
-    if (ghost) save(fogBack_);  // (what was under the tile: the nexus's tile lets its warp show through)
-    drawSystem(c, g, sys, cx, cy, size);  // the tile with nothing of the others' on it
-    // the ghost: the same tile with the units last seen there, drawn over the same ground; where it differs from the empty one
-    // is a unit
-    if (ghost) {
-        save(fogBuf_);
-        for (int y = 0; y < bh; ++y)
-            std::copy(fogBack_.begin() + size_t(y) * size_t(bw), fogBack_.begin() + size_t(y + 1) * size_t(bw), px + size_t(by0 + y) * size_t(pw) + size_t(bx0));
-        drawSystem(c, f.known(), sys, cx, cy, size);
+    if (!c.recording()) {
+        if (ghost) save(fogBack_);  // (what was under the tile: the nexus's tile lets its warp show through)
+        drawSystem(c, g, sys, cx, cy, size);  // the tile with nothing of the others' on it
+        // the ghost: the same tile with the units last seen there, drawn over the same ground; where it differs from the empty
+        // one is a unit
+        if (ghost) {
+            save(fogBuf_);
+            for (int y = 0; y < bh; ++y)
+                std::copy(fogBack_.begin() + size_t(y) * size_t(bw), fogBack_.begin() + size_t(y + 1) * size_t(bw), px + size_t(by0 + y) * size_t(pw) + size_t(bx0));
+            drawSystem(c, f.known(), sys, cx, cy, size);
+        }
+    }
+    // the pixels the mist goes over: the canvas's own, or the island's (whose top left is (bx0, by0))
+    uint32_t* mp = px;
+    int mpw = pw, mox = 0, moy = 0;
+    if (c.recording()) {
+        Canvas& top = ghost ? *isB : *isA;
+        mp = top.pixels();
+        mpw = bw;
+        mox = bx0;
+        moy = by0;
     }
     // the mist: under it the tile darker and greyer, clouds of the fog's colour drifting over (two layers, crossing slowly)
     const uint8_t* noise = fogNoise();
@@ -137,7 +169,7 @@ void MapView::drawFogged(Canvas& c, const Game& g, int sys, float cx, float cy, 
     const int32_t du1 = int32_t(inv * 65536.f), du2 = int32_t(inv * 0.62f * 65536.f);
     const float ox1 = t * 3.1f, oy1 = t * 1.3f, ox2 = -t * 2.2f + 97.f, oy2 = t * 1.9f + 41.f;
     hexRows(rx, ry, R, clip, [&](int y, int x0, int x1) {
-        uint32_t* row = px + size_t(y) * size_t(pw);
+        uint32_t* row = mp + size_t(y - moy) * size_t(mpw) - size_t(mox);
         const float gy = float(y) * inv;
         const int v1 = int(gy + oy1) & 255, v2 = int(gy * 0.62f + oy2) & 255;
         const uint8_t* n1 = noise + size_t(v1) * 256u;
@@ -170,6 +202,10 @@ void MapView::drawFogged(Canvas& c, const Game& g, int sys, float cx, float cy, 
             row[x] = rgb(std::min(255, orr), std::min(255, og), std::min(255, ob));
         }
     });
+    if (c.recording()) {
+        const int cl[4] = {bx0, by0, bx1, by1};
+        dl::addIsland(*c.recorder(), ghost ? *isB : *isA, bx0, by0, cl);
+    }
     // when it was last seen (zoomed in far enough to read it): a small tag along the top
     if (ghost && size >= 34.f) {
         const std::string tag = (size >= 60.f ? "last seen R" : "seen R") + std::to_string(std::max(1, f.lastSeen(sys)));

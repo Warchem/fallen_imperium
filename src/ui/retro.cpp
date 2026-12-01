@@ -11,6 +11,7 @@
 
 #include "core/log.h"
 #include "engine/data.h"
+#include "gfx/drawlist.h"
 #include "ui/voidfall.h"
 
 namespace retro {
@@ -911,20 +912,9 @@ int artScale() {
     return kK;
 }
 
-void draw(Canvas& c, const Tile& t, float cx, float cy, float size, uint32_t now, int alpha) {
-    if (hd()) {  // 0.32.0: the Voidfall tileset draws the same tiles its own way
-        voidfall::draw(c, t, cx, cy, size, now, alpha);
-        return;
-    }
-    if (!available() || size < 2.f) return;
-    // small tiles move at half the rate: half the work where the detail is too small to see
-    Comp& cp = compose(t, now, size < 40.f ? 200u : 100u);
-    // (0.27.0: in real pixels - on the sharp PC picture the art is enlarged further)
-    cx = c.fX(cx);
-    cy = c.fY(cy);
-    const float s = c.fx(size) / (kArtR * float(kK));
-    const Scaled& sc = scaledArt(cp, s, !c.unscaled());
-    const int x0 = int(std::floor(cx - float(kW) / 2.f * s + 0.5f)), y0 = int(std::floor(cy - float(kH) / 2.f * s + 0.5f));
+namespace {
+// the composed art enlarged to the screen size, its top left at real pixel (x0, y0)
+void blitArt(Canvas& c, const Scaled& sc, int x0, int y0, int alpha) {
     const Rect cl = c.pxClip();
     const int xa = std::max(cl.x, x0), xb = std::min(cl.x + cl.w, x0 + sc.w);
     const int ya = std::max(cl.y, y0), yb = std::min(cl.y + cl.h, y0 + sc.h);
@@ -942,6 +932,49 @@ void draw(Canvas& c, const Tile& t, float cx, float cy, float size, uint32_t now
                 if (*in != kClear) line[x] = mix(line[x], *in, alpha);
         }
     }
+}
+// (0.91.4) a recorded piece of art drawn on a canvas (gfx/drawlist.h replay): what draw() would have done
+void replayArt(Canvas& c, const dl::Cmd& k) {
+    Comp& cp = *static_cast<Comp*>(const_cast<void*>(k.src));
+    blitArt(c, scaledArt(cp, k.f[2], k.mode != 0), int(k.f[0]), int(k.f[1]), k.alpha);
+}
+}  // namespace
+
+void draw(Canvas& c, const Tile& t, float cx, float cy, float size, uint32_t now, int alpha) {
+    if (hd()) {  // 0.32.0: the Voidfall tileset draws the same tiles its own way
+        voidfall::draw(c, t, cx, cy, size, now, alpha);
+        return;
+    }
+    if (!available() || size < 2.f) return;
+    // small tiles move at half the rate: half the work where the detail is too small to see
+    Comp& cp = compose(t, now, size < 40.f ? 200u : 100u);
+    // (0.27.0: in real pixels - on the sharp PC picture the art is enlarged further)
+    cx = c.fX(cx);
+    cy = c.fY(cy);
+    const float s = c.fx(size) / (kArtR * float(kK));
+    const int x0 = int(std::floor(cx - float(kW) / 2.f * s + 0.5f)), y0 = int(std::floor(cy - float(kH) / 2.f * s + 0.5f));
+    if (c.recording()) {  // (0.91.4) the graphics card enlarges the art itself
+        const Rect cl = c.pxClip();
+        const int w = int(std::ceil(float(kW) * s)), h = int(std::ceil(float(kH) * s));
+        if (x0 >= cl.x + cl.w || y0 >= cl.y + cl.h || x0 + w <= cl.x || y0 + h <= cl.y || alpha <= 0) return;
+        dl::Tex tx;
+        tx.key = (tileKey(t) * 31u + uint64_t(kK)) ^ 0x7274ull << 48;
+        tx.version = uint64_t(uint32_t(cp.frame));
+        tx.w = tx.stride = kW;
+        tx.h = kH;
+        tx.fmt = dl::Tex::Index16;
+        tx.data = cp.px.data();
+        tx.pal = pack().pal.data();
+        dl::Cmd& k = c.record(int(dl::Op::Art));
+        k.tex = c.recorder()->addTex(tx);
+        k.f[0] = float(x0), k.f[1] = float(y0), k.f[2] = s;
+        k.mode = c.unscaled() ? 0 : 1;
+        k.alpha = alpha;
+        k.src = &cp;
+        k.cpu = replayArt;
+        return;
+    }
+    blitArt(c, scaledArt(cp, s, !c.unscaled()), x0, y0, alpha);
 }
 
 void chunkyGrid(const Canvas& c, Rect area, int f, int& ox, int& oy, int& fpx) {

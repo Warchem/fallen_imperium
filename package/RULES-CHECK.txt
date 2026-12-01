@@ -1,5 +1,7 @@
-RULES-CHECK - version 0.91.3 (Q1 answered and built; T1 from 0.90.02 still open)
+RULES-CHECK - version 0.91.4 (no new questions; T1 from 0.90.02 still open)
 ===========================================================================================================================
+
+0.91.4 - no rule changes (the map drawn by the graphics card). Saved games and new games play exactly as in 0.91.3.
 
 0.91.3 - rules level 55 for new games. Q1 (your answer: "Game should always ask"): the move question now
    comes up for the ships already in the active system whenever they could fly out and back for units -

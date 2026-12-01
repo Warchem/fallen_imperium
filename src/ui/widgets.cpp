@@ -1,5 +1,7 @@
 #include "ui/widgets.h"
 
+#include "gfx/drawlist.h"
+
 #include <memory>
 
 #include <algorithm>
@@ -83,6 +85,19 @@ void drawSpaceBackground(Canvas& c, bool planet) {
     }
     last[i] = slot;
     const std::unique_ptr<Canvas>* hit = &cache[i][slot];
+    if (c.recording()) {  // (0.91.4) the graphics card keeps its own copy: painted once, uploaded once
+        dl::Tex t;
+        t.key = uint64_t(uintptr_t(hit->get())) ^ (uint64_t(c.pw()) << 32) ^ uint64_t(c.ph()) ^ 0x7370ull << 48;
+        t.version = uint64_t(uint32_t(c.scale() * 1000.f));
+        t.w = t.stride = c.pw();
+        t.h = c.ph();
+        t.fmt = dl::Tex::Xrgb;
+        t.data = (*hit)->pixels();
+        dl::Cmd& k = c.record(int(dl::Op::Copy));
+        if (c.clipIsView()) k.clip[0] = k.clip[1] = 0, k.clip[2] = c.pw(), k.clip[3] = c.ph();
+        k.tex = c.recorder()->addTex(t);
+        return;
+    }
     // (widescreen: an older screen drawn centred still gets the whole background)
     const Rect clip = c.clipIsView() ? Rect{0, 0, c.pw(), c.ph()} : c.pxClip();
     const int W = c.pw();

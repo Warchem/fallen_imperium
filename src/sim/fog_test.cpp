@@ -19,6 +19,7 @@
 #include "game/fog.h"
 #include "game/session.h"
 #include "gfx/canvas.h"
+#include "gfx/drawlist.h"
 #include "gfx/image_cache.h"
 #include "platform/platform.h"
 #include "ui/map_view.h"
@@ -31,6 +32,20 @@
 std::unique_ptr<Scene> makeGameScene(std::unique_ptr<GameSession> session);
 
 namespace {
+// (0.91.4) the game screen as the app shows it: it draws on the app's canvas (the interface size's), copied here; with the map
+// recorded for the graphics card (TI4_FAKEMAP=1) that is laid under it (the fog test's pictures had been black since 0.91.0)
+void drawGameF(Scene& scene, App& app, Canvas& c, uint32_t t) {
+    app.testFrame();
+    app.testMapFrame();
+    scene.draw(app, c, t);
+    if (app.testShowsSized() && &app.sizedCanvas() != &c && app.sizedCanvas().pw() == c.pw() && app.sizedCanvas().ph() == c.ph())
+        c.pxCopy(app.sizedCanvas(), 0, 0);
+    if (app.mapRecorded() && app.mapList().w == c.pw() && app.mapList().h == c.ph()) {
+        Canvas out(c.fullWidth(), c.height(), c.scale(), c.pw(), c.ph());
+        dl::composite(out, app.mapList(), c);
+        c.pxCopy(out, 0, 0);
+    }
+}
 void savePpmF(const Canvas& c, const std::string& path) {
     imgcache::nextFrame();
     FILE* f = std::fopen(path.c_str(), "wb");
@@ -111,6 +126,13 @@ int fogCheck(const std::string& outDir) {
         if (!ok) ++failed;
         std::printf("fog: %-70s %s\n", what.c_str(), ok ? "ok" : "FAILED");
     };
+    if (!std::getenv("TI4_SCREENW")) {  // (0.91.4: the app's canvas the same width as the pictures here)
+#ifdef _WIN32
+        _putenv_s("TI4_SCREENW", std::to_string(W).c_str());
+#else
+        setenv("TI4_SCREENW", std::to_string(W).c_str(), 1);
+#endif
+    }
     std::unique_ptr<Platform> plat = makeHeadlessPlatform("", outDir);
     Settings settings;
     settings.setInt("ai_speed", 2);
@@ -193,7 +215,7 @@ int fogCheck(const std::string& outDir) {
     // 4. pictures
     int shots = 0;
     Canvas c(W, 480, scale);
-    scene->draw(app, c, t);
+    drawGameF(*scene, app, c, t);
     savePpmF(c, outDir + "/fog_game.ppm");
     ++shots;
     {  // R2: the map, the cursor moved off your systems (the side panel on a system out of sight)
@@ -214,11 +236,11 @@ int fogCheck(const std::string& outDir) {
         tap(Btn::R2);
         for (int k = 0; k < 3; ++k) tap(Btn::Down);
         for (int k = 0; k < 3; ++k) tap(Btn::Left);
-        scene->draw(app, c, tt);
+        drawGameF(*scene, app, c, tt);
         savePpmF(c, outDir + "/fog_game_peek.ppm");
         ++shots;
         tap(Btn::A);  // the expanded tile
-        scene->draw(app, c, tt);
+        drawGameF(*scene, app, c, tt);
         savePpmF(c, outDir + "/fog_game_tile.ppm");
         ++shots;
         tap(Btn::B);

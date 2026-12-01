@@ -79,8 +79,13 @@ public:
     Finish& operator=(const Finish&) = delete;
 
 private:
+    void apply();
     Canvas* c_ = nullptr;
     int colour_ = 0, x0_ = 0, y0_ = 0, w_ = 0, h_ = 0;  // the area, in real pixels
+    // (0.91.4) on a canvas recording for the graphics card the element is an island: its pieces drawn on a small canvas
+    // of their own, the finish worked on that, and the result goes in the list in their place (gfx/drawlist.h)
+    size_t start_ = 0;
+    bool island_ = false;
     uint32_t now_ = 0, seed_ = 0;
     float margin_ = 0.f;  // real pixels
     std::vector<uint32_t> before_;

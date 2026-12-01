@@ -3,6 +3,8 @@
 // (0.75.0 adds eight: Brown, Retro Sunset, Crystal, Ash, Prismatic, Wireframe Green / Blue, Rose Gold.)
 #include "ui/pcolors.h"
 
+#include "gfx/drawlist.h"
+
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -446,6 +448,11 @@ Finish::Finish(Canvas& c, Rect r, int colour, uint32_t seed, int margin) {
     now_ = g_now;
     seed_ = seed;
     margin_ = float(m) * c.scale();
+    if (c.recording()) {  // (0.91.4: an island - see the header)
+        island_ = true;
+        start_ = c.recorder()->cmds.size();
+        return;
+    }
     before_.resize(size_t(w_ * h_));
     const uint32_t* px = c.pixels();
     for (int y = 0; y < h_; ++y)
@@ -455,6 +462,27 @@ Finish::Finish(Canvas& c, Rect r, int colour, uint32_t seed, int margin) {
 
 Finish::~Finish() {
     if (!c_) return;
+    if (!island_) {
+        apply();
+        return;
+    }
+    dl::DrawList& l = *c_->recorder();
+    Canvas isl(w_, h_, c_->scale(), w_, h_);
+    isl.clear(kTransparent);
+    dl::replayRange(isl, l, start_, l.cmds.size(), -x0_, -y0_);
+    l.cmds.resize(start_);
+    Canvas* rec = c_;
+    const int ox = x0_, oy = y0_;
+    before_.assign(size_t(w_) * size_t(h_), kTransparent);
+    c_ = &isl;
+    x0_ = y0_ = 0;
+    apply();
+    const int clip[4] = {ox, oy, ox + w_, oy + h_};
+    dl::addIsland(l, isl, ox, oy, clip);
+    c_ = rec;
+}
+
+void Finish::apply() {
     const Colour& k = info(colour_);
     const int w = w_, h = h_, stride = c_->pw();
     const float sc = c_->scale();

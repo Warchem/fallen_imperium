@@ -179,7 +179,9 @@ public:
         if (cr.right < kW / 2 || cr.bottom < kH / 2) return lastScale_;
         float s = std::min(float(cr.right) / float(kW), float(cr.bottom) / float(kH));
         // (0.91.3) with OpenGL a bigger screen gets the rest by the graphics card's bicubic enlargement
-        s = std::max(1.f, std::min(gl_.on ? kMaxScaleGl : 3.f, std::floor(s * 100.f) / 100.f));
+        // (0.91.4) with the map on the card the processor keeps up with a 4K picture: up to 4.5 (2160 / 480)
+        const bool mapOnCard = gl_.on && glp_.mapReady() && !(settings_ && settings_->getInt("map_gpu", 1) == 0);
+        s = std::max(1.f, std::min(gl_.on ? (mapOnCard ? kMaxScaleGlMap : kMaxScaleGl) : 3.f, std::floor(s * 100.f) / 100.f));
         lastScale_ = s;
         return s;
     }
@@ -219,6 +221,7 @@ public:
         unitsW_ = c.fullWidth();
         unitsH_ = c.height();  // (0.91.0: the interface size - not always 480 units tall)
         // (0.91.3, the plan after 0.90.0 Step 3) OpenGL: the picture straight from the canvas to the graphics card
+        if (rotate180) mapLayer_ = nullptr;  // (0.91.4: the map isn't turned round - the app doesn't ask for it then)
         if (!rotate180 && glPresent(c.pixels(), w, h)) {
             fw_ = w;
             fh_ = h;
@@ -294,15 +297,18 @@ public:
     std::string describe() const override {
         RECT cr{0, 0, 0, 0};
         if (hwnd_) GetClientRect(hwnd_, &cr);
-        char buf[640];
+        char buf[900];
+        const bool mapOnCard = gl_.on && glp_.mapReady() && !(settings_ && settings_->getInt("map_gpu", 1) == 0);
+        const std::string map = mapOnCard ? "graphics card - " + glp_.mapStats() : std::string("processor");
         std::snprintf(buf, sizeof buf,
                       "Backend: Windows window (%s)\n"
                       "Window: %ldx%ld%s, picture %dx%d (%s)\n"
+                      "Map: %s\n"
                       "Controls: %s; controller: %s\n"
                       "Keys: WASD camera, arrows move, Space A, Backspace B, Esc menu, Tab map\n"
                       "Mouse: point, left click A, right drag camera, right click B, wheel zoom",
                       gl_.on ? glp_.info().c_str() : dx_.swap ? "DirectX 11" : "GDI", long(cr.right), long(cr.bottom), fullscreen_ ? " (full screen)" : "", fw_, fh_,
-                      sharp_ ? "sharp" : "original",
+                      sharp_ ? "sharp" : "original", map.c_str(),
                       controller_ ? "controller" : "keyboard & mouse", padConnected_ ? "connected" : "none");
         return buf;
     }
@@ -415,7 +421,39 @@ private:
         const bool vsync = swapInterval && swapInterval(1);
         gl_.on = true;
         LOG("win32: OpenGL presentation%s - %s", vsync ? " with vsync" : " without vsync", glp_.info().c_str());
+        std::string mwhy;  // (0.91.4) the map on the card
+        if (glp_.initMap(&Win32Platform::glProc, mwhy)) LOG("win32: the map is drawn by the graphics card");
+        else LOG("win32: the map stays on the processor (%s)", mwhy.c_str());
         return true;
+    }
+    // (0.91.4) the map on the graphics card
+    bool mapLayer(int pw, int ph, int& destW, int& destH) override {
+        if (!gl_.on || !glp_.mapReady() || !hwnd_) return false;
+        RECT cr;
+        GetClientRect(hwnd_, &cr);
+        int x, y;
+        glPlace(pw, ph, cr.right, cr.bottom, x, y, destW, destH);
+        return destW > 0 && destH > 0;
+    }
+    void setMapLayer(const dl::DrawList* l) override { mapLayer_ = l; }
+    const dl::DrawList* mapLayer_ = nullptr;
+    // where a picture of fw x fh goes in a client area of cw x ch: pixel for pixel when made for it, else as big as fits
+    // (0.91.4: "made for it" = it fills the window across or down, to a few pixels - a picture smaller than a 4K window
+    // because of the scale's cap is enlarged by the card, not shown small in the middle)
+    static void glPlace(int fw, int fh, int cw, int ch, int& x, int& y, int& w, int& h) {
+        if (fw <= cw && fh <= ch && fw > kW && (cw - fw <= 4 || ch - fh <= 4)) {
+            w = fw;
+            h = fh;
+        } else {
+            w = cw;
+            h = int(int64_t(cw) * fh / std::max(1, fw));
+            if (h > ch) {
+                h = ch;
+                w = int(int64_t(ch) * fw / std::max(1, fh));
+            }
+        }
+        x = (cw - w) / 2;
+        y = (ch - h) / 2;
     }
     void glDrop(const char* why) {
         if (why) LOG("win32: OpenGL presentation off (%s) - DirectX / GDI from here on", why);
@@ -434,21 +472,11 @@ private:
         const int cw = cr.right, ch = cr.bottom;
         if (cw <= 0 || ch <= 0) return true;  // (minimised: nothing to show)
         int w, h;  // where the picture goes - as paint() - and the mouse mapping with it
-        if (fw <= cw && fh <= ch && fw > kW) {
-            w = fw;
-            h = fh;
-        } else {
-            w = cw;
-            h = int(int64_t(cw) * fh / fw);
-            if (h > ch) {
-                h = ch;
-                w = int(int64_t(ch) * fw / fh);
-            }
-        }
-        destX_ = (cw - w) / 2;
-        destY_ = (ch - h) / 2;
+        glPlace(fw, fh, cw, ch, destX_, destY_, w, h);
         destW_ = w;
         destH_ = h;
+        glp_.setUnderlay(mapLayer_);  // (0.91.4)
+        mapLayer_ = nullptr;
         if (!glp_.draw(px, fw, fh, cw, ch, destX_, destY_, w, h)) {
             glDrop("an OpenGL error");
             return false;
@@ -999,6 +1027,7 @@ private:
     bool timerSet_ = false;
     bool sharp_ = true, controller_ = false, wide_ = true;
     static constexpr float kMaxScaleGl = 3.f;  // (0.91.3: see desiredScale)
+    static constexpr float kMaxScaleGlMap = 4.5f;  // (0.91.4: the map on the card)
     mutable float lastScale_ = 1.f;
     mutable int lastWidth_ = kW;
     int unitsW_ = kW;  // the presented picture's width in game units (widescreen)

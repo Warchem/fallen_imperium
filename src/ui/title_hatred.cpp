@@ -743,7 +743,7 @@ void pixelate(Canvas& c) {
                 const float o = float(lv) / float(kLevels - 1);
                 return int(o * o * 255.f + 0.5f);
             };
-            const uint32_t col = 0xFF000000u | uint32_t(q(r / n)) << 16 | uint32_t(q(g / n)) << 8 | uint32_t(q(b / n));
+            const uint32_t col = uint32_t(q(r / n)) << 16 | uint32_t(q(g / n)) << 8 | uint32_t(q(b / n));  // (opaque: 0.91.4)
             for (int y = 0; y < yh; ++y) {
                 uint32_t* row = px + size_t(by + y) * size_t(W) + size_t(bx);
                 for (int x = 0; x < xw; ++x) row[x] = col;

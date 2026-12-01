@@ -338,6 +338,9 @@ public:
             if (glp_.init(&glProc, why)) {
                 vsync_ = api_.GL_SetSwapInterval && api_.GL_SetSwapInterval(1) == 0;
                 LOG("sdl2: OpenGL presentation%s - %s", vsync_ ? " with vsync" : " without vsync", glp_.info().c_str());
+                std::string mwhy;  // (0.91.4) the map on the card
+                if (glp_.initMap(&glProc, mwhy)) LOG("sdl2: the map is drawn by the graphics card");
+                else LOG("sdl2: the map stays on the processor (%s)", mwhy.c_str());
                 return true;
             }
         }
@@ -364,9 +367,11 @@ public:
         else if (ren_) api_.GetRendererOutputSize(ren_, &w, &h);
     }
     // (0.91.3) a picture made for this window goes pixel for pixel; else as big as fits, keeping its shape
+    // (0.91.4: "made for this window" = it fills it across or down, to a few pixels - a picture smaller than the window
+    // because of the scale's cap, on a 4K screen, is enlarged to fill it, not shown small in the middle)
     SDL_Rect placeFor(int w, int h, int ow, int oh) const {
         int dw, dh;
-        if (w > kW && w <= ow && h <= oh) {
+        if (w > kW && w <= ow && h <= oh && (ow - w <= 4 || oh - h <= 4)) {
             dw = w;
             dh = h;
         } else {
@@ -378,6 +383,24 @@ public:
             }
         }
         return SDL_Rect{(ow - dw) / 2, (oh - dh) / 2, dw, dh};
+    }
+
+    // (0.91.4) the map on the graphics card
+    bool mapLayer(int pw, int ph, int& destW, int& destH) override {
+        if (!ctx_ || !glp_.mapReady()) return false;
+        int ow = kW, oh = kH;
+        outputSize(ow, oh);
+        const SDL_Rect d = placeFor(pw, ph, ow, oh);
+        destW = d.w;
+        destH = d.h;
+        return d.w > 0 && d.h > 0;
+    }
+    void setMapLayer(const dl::DrawList* l) override { mapLayer_ = l; }
+    bool testMapPixels(const dl::DrawList& l, std::vector<uint32_t>& out) override {
+        if (!ctx_) return false;
+        int ow = kW, oh = kH;
+        outputSize(ow, oh);
+        return glp_.testMap(l, ow, oh, out);
     }
 
     void shutdown() override {
@@ -489,6 +512,8 @@ public:
             unitsW_ = c.fullWidth();
             unitsH_ = c.height();
             dest_ = placeFor(w, h, ow, oh);
+            glp_.setUnderlay(rotate180 ? nullptr : mapLayer_);  // (0.91.4)
+            mapLayer_ = nullptr;
             if (glp_.draw(src, w, h, ow, oh, dest_.x, dest_.y, dest_.w, dest_.h)) {
                 api_.GL_SwapWindow(win_);
                 return;
@@ -544,7 +569,9 @@ public:
         return std::max(1.f, std::min(maxScale(), std::floor(s * 100.f) / 100.f));
     }
     // (0.91.3) how sharp the game draws at most - the rest of a bigger screen is enlarged on the graphics card
-    float maxScale() const { return ctx_ ? kMaxScaleGl : 3.f; }
+    // (0.91.4) with the map on the graphics card the processor keeps up with a 4K picture: up to 4.5 (2160 / 480)
+    float maxScale() const { return ctx_ ? (mapOnCard() ? kMaxScaleGlMap : kMaxScaleGl) : 3.f; }
+    bool mapOnCard() const { return ctx_ && glp_.mapReady() && !(settings_ && settings_->getInt("map_gpu", 1) == 0); }
 
     // widescreen (0.46.0): the window's shape at 480 units tall (4:3 and narrower: 640)
     int desiredWidth() const override {
@@ -596,14 +623,16 @@ public:
     }
 
     std::string describe() const override {
-        char buf[512];
+        char buf[768];
         std::snprintf(buf, sizeof buf,
                       "Backend: SDL2 (Linux / Steam Deck)%s\n"
                       "Picture: %s\n"
+                      "Map: %s\n"
                       "Pad: A B X Y, L1/R1, L2/R2, View START, Menu MENU, stick click SELECT\n"
                       "Keys: WASD camera, arrows, Space A, Backspace B, Esc menu, Tab map, Q/E, Z/C, Enter START, R SELECT\n"
                       "Pads found: %d",
-                      fullscreen() ? " - full screen" : "", ctx_ ? glp_.info().c_str() : "SDL renderer", pads_);
+                      fullscreen() ? " - full screen" : "", ctx_ ? glp_.info().c_str() : "SDL renderer",
+                      mapOnCard() ? ("graphics card - " + glp_.mapStats()).c_str() : "processor", pads_);
         return buf;
     }
 
@@ -619,9 +648,11 @@ private:
     static constexpr int kW = 640, kH = 480;
     static constexpr int kMaxW = 1120;  // ~21:9; anything wider gets bars at the sides
     static constexpr float kMaxScaleGl = 3.f;  // (0.91.3: see desiredScale)
+    static constexpr float kMaxScaleGlMap = 4.5f;  // (0.91.4: the map on the card - see maxScale)
     bool vsync_ = false;
     SDL_GLContext ctx_ = nullptr;  // (0.91.3) the OpenGL presentation's context
     glp::Presenter glp_;
+    const dl::DrawList* mapLayer_ = nullptr;  // (0.91.4) for the next present()
 
     bool fullscreen() const { return win_ && (api_.GetWindowFlags(win_) & SDL_WINDOW_FULLSCREEN); }
 

@@ -65,20 +65,29 @@ bool available() {
 }
 
 const Glyph* glyph(const FontData& f, uint32_t cp, float scale) {
-    static std::map<uint64_t, Glyph> cache;
+    // (0.91.4) two generations: when the cache fills up the glyphs move to the older one and stay valid until the cache
+    // fills up again - a line being drawn (or a frame recorded for the graphics card) never points at a glyph let go
+    static std::map<uint64_t, Glyph> cache, older;
     static int gen = -1;
-    if (gen != Canvas::scaleGeneration()) {
+    if (gen != Canvas::scaleGeneration()) {  // (the scale changed: the glyphs at the old sizes aren't needed; nothing is drawn now)
         cache.clear();
+        older.clear();
         gen = Canvas::scaleGeneration();
     }
     const int fi = faceOf(f);
     const uint64_t key = (uint64_t(fi) << 56) | (uint64_t(f.size & 255) << 48) | (uint64_t(uint32_t(scale * 1000.f)) << 24) | (cp & 0xFFFFFF);
     auto it = cache.find(key);
     if (it != cache.end()) return &it->second;
+    it = older.find(key);
+    if (it != older.end()) return &it->second;
     Face& face = faces()[fi];
     if (!face.ok) return nullptr;
-    if (cache.size() > 4000) cache.clear();
+    if (cache.size() > 4000) {
+        older.swap(cache);
+        cache.clear();
+    }
     Glyph& g = cache[key];
+    g.id = key;
     const float px = float(f.size) * scale;
     const float k = stbtt_ScaleForMappingEmToPixels(&face.info, px);
     int adv = 0, lsb = 0;

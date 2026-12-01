@@ -2,9 +2,14 @@
 #include "platform/gl_present.h"
 
 #include <cstdio>
+#include <cstdlib>
+#include <memory>
 #include <cstring>
 #include <string>
 #include <vector>
+
+#include "gfx/drawlist.h"
+#include "platform/gl_draw.h"
 
 #ifdef _WIN32
 #define GLP_API __stdcall
@@ -32,7 +37,7 @@ constexpr GLenum kUInt8888Rev = 0x8367, kColorBufferBit = 0x4000, kTriangleStrip
 constexpr GLenum kVertexShader = 0x8B31, kFragmentShader = 0x8B30, kCompileStatus = 0x8B81, kLinkStatus = 0x8B82;
 constexpr GLenum kInfoLogLength = 0x8B84, kVendor = 0x1F00, kRenderer = 0x1F01, kVersion = 0x1F02, kUnpackAlignment = 0x0CF5;
 constexpr GLenum kUnpackRowLength = 0x0CF2, kTexture0 = 0x84C0, kNoError = 0, kFramebuffer = 0x8D40, kScissorTest = 0x0C11;
-constexpr GLenum kBlend = 0x0BE2, kDepthTest = 0x0B71, kCullFace = 0x0B44;
+constexpr GLenum kBlend = 0x0BE2, kDepthTest = 0x0B71, kCullFace = 0x0B44, kOne = 1, kSrcAlpha = 0x0302;
 
 struct Gl {
     const GLubyte*(GLP_API* GetString)(GLenum);
@@ -70,6 +75,10 @@ struct Gl {
     void(GLP_API* BindVertexArray)(GLuint);
     void(GLP_API* DeleteVertexArrays)(GLsizei, const GLuint*);
     void(GLP_API* BindFramebuffer)(GLenum, GLuint);
+    void(GLP_API* Enable)(GLenum);
+    void(GLP_API* BlendFunc)(GLenum, GLenum);
+    void(GLP_API* ReadPixels)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void*);  // (tests; may be missing)
+    void(GLP_API* Finish)();
 };
 
 // A quad over the viewport, made from the vertex number (no vertex buffer). Row 0 of the texture is the
@@ -89,6 +98,7 @@ const char* kFragment = R"(#version 330 core
 uniform sampler2D tex;
 uniform vec2 texSize;
 uniform int mode;
+uniform int layered;
 in vec2 uv;
 out vec4 color;
 vec3 catmullRom(vec2 p) {
@@ -116,7 +126,12 @@ vec3 catmullRom(vec2 p) {
     return clamp(r, 0.0, 1.0);
 }
 void main() {
-    color = vec4(mode == 1 ? catmullRom(uv) : texture(tex, uv).rgb, 1.0);
+    vec4 t = texture(tex, uv);
+    vec3 c = mode == 1 ? catmullRom(uv) : t.rgb;
+    // (0.91.4) over the map: the picture is premultiplied, its alpha byte is how much of the map still shows (blended
+    // ONE, SRC_ALPHA)
+    if (layered != 0) color = vec4(min(c, vec3(1.0 - t.a)), t.a);
+    else color = vec4(c, 1.0);
 }
 )";
 
@@ -128,7 +143,10 @@ struct Presenter::Impl {
     GLuint prog = 0, vao = 0;
     GLuint tex[2] = {0, 0};  // two in turn: the next picture never waits for the card to finish drawing the last one
     int cur = 0;
-    GLint uTex = -1, uSize = -1, uMode = -1;
+    GLint uTex = -1, uSize = -1, uMode = -1, uLayered = -1;
+    std::unique_ptr<MapRenderer> map;  // (0.91.4)
+    const dl::DrawList* underlay = nullptr;
+    bool layered = false;  // the last picture went over a map
     int tw = 0, th = 0;  // the textures' size
     int x = 0, y = 0, w = 0, h = 0, mode = 0;  // where the last picture went, and how
     std::string info;
@@ -203,6 +221,13 @@ bool Presenter::init(GetProc get, std::string& why) {
     m.load(get, g.BindVertexArray, "glBindVertexArray", missing);
     m.load(get, g.DeleteVertexArrays, "glDeleteVertexArrays", missing);
     m.load(get, g.BindFramebuffer, "glBindFramebuffer", missing);
+    m.load(get, g.Enable, "glEnable", missing);
+    m.load(get, g.BlendFunc, "glBlendFunc", missing);
+    {
+        std::string optional;
+        m.load(get, g.ReadPixels, "glReadPixels", optional);
+        m.load(get, g.Finish, "glFinish", optional);
+    }
     if (!missing.empty()) {
         why = "missing OpenGL functions: " + missing;
         return false;
@@ -242,6 +267,7 @@ bool Presenter::init(GetProc get, std::string& why) {
     m.uTex = g.GetUniformLocation(m.prog, "tex");
     m.uSize = g.GetUniformLocation(m.prog, "texSize");
     m.uMode = g.GetUniformLocation(m.prog, "mode");
+    m.uLayered = g.GetUniformLocation(m.prog, "layered");
     g.GenVertexArrays(1, &m.vao);
     g.GenTextures(2, m.tex);
     const GLenum err = g.GetError();
@@ -283,10 +309,16 @@ bool Presenter::draw(const uint32_t* px, int w, int h, int dw, int dh, int x, in
     m.h = destH;
     // pixel for pixel, or a whole-number enlargement: square pixels; anything else: bicubic
     m.mode = destW == w && destH == h ? 0 : (destW % w == 0 && destH % h == 0 && destW / w == destH / h) ? 1 : 2;
-    return redraw(dw, dh);
+    const dl::DrawList* under = m.underlay;
+    m.underlay = nullptr;
+    m.layered = under && m.map && m.map->ready();
+    return paint(dw, dh, under);
 }
 
-bool Presenter::redraw(int dw, int dh) {
+bool Presenter::redraw(int dw, int dh) { return paint(dw, dh, nullptr); }
+
+// the window: black, the map (drawn from the list, or the last one again), the picture
+bool Presenter::paint(int dw, int dh, const dl::DrawList* under) {
     Impl& m = *impl_;
     if (!m.ready || m.tw <= 0) return m.ready;
     Gl& g = m.gl;
@@ -298,6 +330,24 @@ bool Presenter::redraw(int dw, int dh) {
     g.Viewport(0, 0, dw, dh);
     g.ClearColor(0.f, 0.f, 0.f, 1.f);
     g.Clear(kColorBufferBit);
+    if (m.layered) {  // (0.91.4) the map first, at the window's own pixels
+        const bool ok = under ? m.map->draw(*under, dw, dh, m.x, m.y, m.w, m.h) : m.map->redraw(dw, dh);
+        if (!ok) {  // (this one picture goes without its map; the next frames draw the map on the processor)
+            std::fprintf(stderr, "gl_present: the map failed - the processor draws it from here on\n");
+            m.map->shutdown();
+            m.layered = false;
+        }
+        g.Viewport(0, 0, dw, dh);
+        g.Disable(kScissorTest);
+        g.Disable(kDepthTest);
+        g.Disable(kCullFace);
+    }
+    if (m.layered) {
+        g.Enable(kBlend);
+        g.BlendFunc(kOne, kSrcAlpha);
+    } else {
+        g.Disable(kBlend);
+    }
     g.Viewport(m.x, dh - m.y - m.h, m.w, m.h);  // (GL counts rows from the bottom)
     g.UseProgram(m.prog);
     g.ActiveTexture(kTexture0);
@@ -308,9 +358,11 @@ bool Presenter::redraw(int dw, int dh) {
     g.Uniform1i(m.uTex, 0);
     g.Uniform2f(m.uSize, GLfloat(m.tw), GLfloat(m.th));
     g.Uniform1i(m.uMode, m.mode == 2 ? 1 : 0);
+    g.Uniform1i(m.uLayered, m.layered ? 1 : 0);
     g.BindVertexArray(m.vao);
     g.DrawArrays(kTriangleStrip, 0, 4);
     g.BindVertexArray(0);
+    g.Disable(kBlend);
     const GLenum err = g.GetError();
     if (err != kNoError) {
         std::fprintf(stderr, "gl_present: GL error 0x%04X\n", err);
@@ -319,9 +371,55 @@ bool Presenter::redraw(int dw, int dh) {
     return true;
 }
 
+bool Presenter::initMap(GetProc get, std::string& why) {
+    Impl& m = *impl_;
+    if (!m.ready) {
+        why = "no picture path";
+        return false;
+    }
+    if (std::getenv("TI4_NOGPUMAP")) {  // (test only: the map stays the processor's)
+        why = "TI4_NOGPUMAP";
+        return false;
+    }
+    m.map.reset(new MapRenderer());
+    if (m.map->init(get, why)) return true;
+    m.map.reset();
+    return false;
+}
+bool Presenter::mapReady() const { return impl_->map && impl_->map->ready(); }
+void Presenter::setUnderlay(const dl::DrawList* l) { impl_->underlay = l; }
+std::string Presenter::mapStats() const { return impl_->map ? impl_->map->stats() : std::string("no map renderer"); }
+
+bool Presenter::testMap(const dl::DrawList& l, int dw, int dh, std::vector<uint32_t>& out) {
+    Impl& m = *impl_;
+    if (!m.map || !m.map->ready() || !m.gl.ReadPixels || !m.gl.Finish || l.w > dw || l.h > dh) return false;
+    Gl& g = m.gl;
+    g.BindFramebuffer(kFramebuffer, 0);
+    g.Disable(kScissorTest);
+    g.Disable(kBlend);
+    g.Viewport(0, 0, dw, dh);
+    g.ClearColor(0.f, 0.f, 0.f, 1.f);
+    g.Clear(kColorBufferBit);
+    if (!m.map->draw(l, dw, dh, 0, 0, l.w, l.h)) return false;
+    g.Finish();
+    std::vector<uint32_t> rows(size_t(l.w) * size_t(l.h));
+    g.PixelStorei(0x0D05 /*PACK_ALIGNMENT*/, 4);
+    g.ReadPixels(0, dh - l.h, l.w, l.h, kBGRA, kUInt8888Rev, rows.data());
+    out.resize(rows.size());
+    for (int y = 0; y < l.h; ++y)
+        for (int x = 0; x < l.w; ++x) out[size_t(y) * size_t(l.w) + size_t(x)] = rows[size_t(l.h - 1 - y) * size_t(l.w) + size_t(x)] & 0xFFFFFFu;
+    g.Disable(kBlend);
+    return g.GetError() == kNoError;
+}
+
 void Presenter::shutdown() {
     Impl& m = *impl_;
     Gl& g = m.gl;
+    if (m.map) {
+        m.map->shutdown();
+        m.map.reset();
+    }
+    m.layered = false;
     if (m.tex[0] && g.DeleteTextures) g.DeleteTextures(2, m.tex);
     if (m.vao && g.DeleteVertexArrays) g.DeleteVertexArrays(1, &m.vao);
     if (m.prog && g.DeleteProgram) g.DeleteProgram(m.prog);

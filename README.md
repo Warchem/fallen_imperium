@@ -4,7 +4,7 @@ An unofficial fan-made digital version of **Twilight Imperium 4th Edition** for 
 (Linux) and the Miyoo Mini Plus handheld, played against computer opponents (3 to 8 players, or hot-seat with
 friends).
 
-**Current version: 0.91.3 (Pre-Beta).** Downloads are on the [Releases](../../releases) page.
+**Current version: 0.91.4 (Pre-Beta).** Downloads are on the [Releases](../../releases) page.
 
 > Unofficial fan project. Twilight Imperium is a trademark of Fantasy Flight Games; this project is not
 > affiliated with or endorsed by Fantasy Flight Games or Asmodee. It is free and not for sale.
@@ -44,6 +44,10 @@ friends).
 The full list, version by version, is in `GUIDE.txt` (in the download, and `package/README.txt` here). Games
 started with an older version keep their own rules, so old saves replay exactly as before.
 
+- **0.91.4 - the map on the graphics card (Windows and Steam Deck).** The galaxy map (every tileset, units, tokens,
+  borders, routes, the fog of war) is drawn by the graphics card at the screen's own resolution under the panels; the
+  processor's work per frame is about halved, and 4K screens get the whole picture at 4K (0.91.3 showed it smaller
+  than the screen). `map_gpu=0` in settings.cfg draws the map the old way. No rule changes.
 - **0.91.3 - the picture on the graphics card (Windows and Steam Deck).** The finished picture goes to the graphics card
   (OpenGL) and is fitted to the window there: pixel for pixel when it fits, sharp square pixels at a whole-number
   enlargement, a sharp bicubic filter otherwise (4K screens no longer get a blocky enlargement on the processor); the

@@ -1,7 +1,7 @@
 FALLEN IMPERIUM - Steam Deck / Linux version
 (an unofficial fan project of Twilight Imperium)
 Not affiliated with or endorsed by Asmodee or Fantasy Flight Games.
-Version 0.91.3 - Pre-Beta (what is new in each version: GUIDE.txt)
+Version 0.91.4 - Pre-Beta (what is new in each version: GUIDE.txt)
 
 The same game as the Miyoo Mini Plus version (Fourth Edition + Prophecy of
 Kings, Codex, Uncharted Space, Thunder's Edge and Discordant Stars, 3 to 8

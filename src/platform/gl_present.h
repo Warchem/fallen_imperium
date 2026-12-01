@@ -11,6 +11,11 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <vector>
+
+namespace dl {
+struct DrawList;
+}
 
 namespace glp {
 
@@ -37,7 +42,20 @@ public:
     // (tests) how the last picture was filtered: 0 pixel for pixel, 1 whole-number enlargement, 2 bicubic
     int lastMode() const;
 
+    // (0.91.4, Step 3 part 2) the game screen's map drawn by the card under the picture (gl_draw.h). After init(), with
+    // the context current; false (why) - the map stays the processor's and nothing else changes.
+    bool initMap(GetProc get, std::string& why);
+    bool mapReady() const;
+    // the map for the next draw(): drawn over the picture's rect, the picture laid over it through its transparency byte
+    // (canvas.h). nullptr (or after one draw): the picture alone, as before.
+    void setUnderlay(const dl::DrawList* l);
+    std::string mapStats() const;
+    // (tests: TI4_UITEST_ONLY=glcheck) the list alone drawn into the drawable's top left on black, its l.w x l.h pixels
+    // read back (0x00RRGGBB, top row first); dw x dh = the drawable (at least the list's size)
+    bool testMap(const dl::DrawList& l, int dw, int dh, std::vector<uint32_t>& out);
+
 private:
+    bool paint(int dw, int dh, const dl::DrawList* under);
     struct Impl;
     Impl* impl_;
 };

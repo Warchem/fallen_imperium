@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "gfx/drawlist.h"
 #include "gfx/image.h"
 
 Canvas::Canvas(int w, int h, float scale)
@@ -23,6 +24,39 @@ Canvas::Canvas(int w, int h, float scale, int pw, int ph) : w_(w), h_(h), vw_(w)
     ph_ = std::max(1, ph);
     px_.assign(size_t(pw_) * size_t(ph_), 0);
     resetClip();
+}
+
+Canvas::Canvas(int w, int h, float scale, int pw, int ph, dl::DrawList* rec)
+    : rec_(rec), w_(w), h_(h), vw_(w), s_(scale > 0.f ? scale : 1.f), one_(false) {
+    if (std::fabs(s_ - 1.f) < 1e-4f && pw == w && ph == h) {
+        one_ = true;
+        s_ = 1.f;
+    }
+    pw_ = std::max(1, pw);
+    ph_ = std::max(1, ph);
+    if (rec_) {
+        rec_->w = pw_;
+        rec_->h = ph_;
+    } else {
+        px_.assign(size_t(pw_) * size_t(ph_), 0);
+    }
+    resetClip();
+}
+
+uint32_t* Canvas::sink() const {
+    if (sink_.size() != size_t(pw_) * size_t(ph_)) sink_.assign(size_t(pw_) * size_t(ph_), 0);
+    return sink_.data();
+}
+
+dl::Cmd& Canvas::record(int op) const {
+    rec_->cmds.emplace_back();
+    dl::Cmd& k = rec_->cmds.back();
+    k.op = dl::Op(op);
+    k.clip[0] = cx0_;
+    k.clip[1] = cy0_;
+    k.clip[2] = cx1_;
+    k.clip[3] = cy1_;
+    return k;
 }
 
 float& Canvas::screenScale() {
@@ -60,6 +94,23 @@ void Canvas::resetClip() {
 }
 
 void Canvas::pxCopy(const Canvas& src, int x, int y) {
+    if (rec_) {  // (kept in the list as they are)
+        if (src.recording()) return;
+        rec_->owned.emplace_back(src.pixels(), src.pixels() + size_t(src.pw()) * size_t(src.ph()));
+        dl::Tex t;
+        t.key = rec_->ownedKey(x, y, src.pw(), src.ph(), 0x5157);
+        t.version = dl::DrawList::nextVersion();
+        ++rec_->ownedCount;
+        t.w = t.stride = src.pw();
+        t.h = src.ph();
+        t.fmt = dl::Tex::Trgb;
+        t.data = rec_->owned.back().data();
+        dl::Cmd& k = record(int(dl::Op::Copy));
+        k.tex = rec_->addTex(t);
+        k.i[0] = x;
+        k.i[1] = y;
+        return;
+    }
     const int x0 = std::max(cx0_, x), x1 = std::min(cx1_, x + src.pw());
     const int y0 = std::max(cy0_, y), y1 = std::min(cy1_, y + src.ph());
     if (x1 <= x0 || y1 <= y0) return;
@@ -95,17 +146,49 @@ void Canvas::restoreClipX() {
     savedCx0_ = savedCx1_ = -1;
 }
 
-void Canvas::clear(uint32_t c) { std::fill(px_.begin(), px_.end(), c); }
+void Canvas::clear(uint32_t c) {
+    if (rec_) {  // (the whole canvas, whatever the clip)
+        dl::Cmd& k = record(int(dl::Op::Fill));
+        k.clip[0] = k.clip[1] = 0;
+        k.clip[2] = pw_;
+        k.clip[3] = ph_;
+        k.i[0] = k.i[1] = 0;
+        k.i[2] = pw_;
+        k.i[3] = ph_;
+        k.color = c;
+        k.alpha = 256;  // (as it is: transparency too)
+        return;
+    }
+    std::fill(px_.begin(), px_.end(), c);
+}
+
+int Canvas::seeThroughPixels() const {
+    int n = 0;
+    for (uint32_t p : px_) n += (p >> 24) != 0;
+    return n;
+}
 
 // ------------------------------------------------------------ real pixels
 void Canvas::pxPixel(int x, int y, uint32_t c, int a) {
     if (x < cx0_ || y < cy0_ || x >= cx1_ || y >= cy1_ || a <= 0) return;
+    if (rec_) {
+        dl::Cmd& k = record(int(dl::Op::Pixel));
+        k.i[0] = x, k.i[1] = y, k.color = c & 0xFFFFFFu, k.alpha = a;
+        return;
+    }
     uint32_t& d = px_[size_t(y) * pw_ + x];
-    d = mix(d, c, a);
+    d = mix(d, c & 0xFFFFFFu, a);  // (0.91.4: a colour is opaque - its top byte isn't the canvas's transparency)
 }
 
 void Canvas::pxSpan(int x0, int x1, int y, uint32_t c, int a) {  // [x0, x1)
     if (y < cy0_ || y >= cy1_ || a <= 0) return;
+    c &= 0xFFFFFFu;
+    if (rec_) {
+        if (x1 <= x0) return;
+        dl::Cmd& k = record(int(dl::Op::Fill));
+        k.i[0] = x0, k.i[1] = y, k.i[2] = x1, k.i[3] = y + 1, k.color = c, k.alpha = a;
+        return;
+    }
     x0 = std::max(x0, cx0_);
     x1 = std::min(x1, cx1_);
     if (x1 <= x0) return;
@@ -118,6 +201,12 @@ void Canvas::pxSpan(int x0, int x1, int y, uint32_t c, int a) {  // [x0, x1)
 }
 
 void Canvas::pxFillRect(int x0, int y0, int x1, int y1, uint32_t c, int a) {  // [x0, x1) x [y0, y1)
+    if (rec_) {
+        if (x1 <= x0 || y1 <= y0 || a <= 0) return;
+        dl::Cmd& k = record(int(dl::Op::Fill));
+        k.i[0] = x0, k.i[1] = y0, k.i[2] = x1, k.i[3] = y1, k.color = c & 0xFFFFFFu, k.alpha = a;
+        return;
+    }
     for (int yy = std::max(y0, cy0_); yy < std::min(y1, cy1_); ++yy) span(x0, x1, yy, c, a);
 }
 
@@ -165,6 +254,11 @@ static inline float clamp01(float v) { return v < 0.f ? 0.f : v > 1.f ? 1.f : v;
 
 // Rounded rectangles: straight parts as spans, corners sampled per pixel.
 void Canvas::pxRoundRect(int x, int y, int w, int h, int r, uint32_t c, int a) {
+    if (rec_) {
+        dl::Cmd& k = record(int(dl::Op::RoundFill));
+        k.i[0] = x, k.i[1] = y, k.i[2] = w, k.i[3] = h, k.i[4] = r, k.color = c & 0xFFFFFFu, k.alpha = a;
+        return;
+    }
     r = std::max(0, std::min(r, std::min(w, h) / 2));
     if (r == 0) {
         pxFillRect(x, y, x + w, y + h, c, a);
@@ -198,6 +292,11 @@ void Canvas::fillRoundRect(int x, int y, int w, int h, int r, uint32_t c, int a)
 }
 
 void Canvas::pxFrameRoundRect(int x, int y, int w, int h, int r, int t, uint32_t c, int a) {
+    if (rec_) {
+        dl::Cmd& k = record(int(dl::Op::RoundFrame));
+        k.i[0] = x, k.i[1] = y, k.i[2] = w, k.i[3] = h, k.i[4] = r, k.i[5] = t, k.color = c & 0xFFFFFFu, k.alpha = a;
+        return;
+    }
     r = std::max(0, std::min(r, std::min(w, h) / 2));
     if (r == 0) {
         pxFillRect(x, y, x + w, y + t, c, a);
@@ -241,6 +340,11 @@ void Canvas::frameRoundRect(int x, int y, int w, int h, int r, uint32_t c, int t
 
 // Anti-aliased thick line using distance to the segment.
 void Canvas::pxLine(float x0, float y0, float x1, float y1, uint32_t c, float thick, int a) {
+    if (rec_) {
+        dl::Cmd& k = record(int(dl::Op::Line));
+        k.f[0] = x0, k.f[1] = y0, k.f[2] = x1, k.f[3] = y1, k.f[4] = thick, k.color = c & 0xFFFFFFu, k.alpha = a;
+        return;
+    }
     const float hw = thick * 0.5f;
     int bx0 = int(std::floor(std::min(x0, x1) - hw - 1)), bx1 = int(std::ceil(std::max(x0, x1) + hw + 1));
     int by0 = int(std::floor(std::min(y0, y1) - hw - 1)), by1 = int(std::ceil(std::max(y0, y1) + hw + 1));
@@ -267,6 +371,12 @@ void Canvas::line(float x0, float y0, float x1, float y1, uint32_t c, float thic
 
 void Canvas::pxPolygon(const float* xs, const float* ys, int n, uint32_t c, int a) {
     if (n < 3) return;
+    if (rec_) {
+        dl::Cmd& k = record(int(dl::Op::Polygon));
+        k.i[0] = int(rec_->pts.size()), k.i[1] = n, k.color = c & 0xFFFFFFu, k.alpha = a;
+        for (int i = 0; i < n; ++i) rec_->pts.push_back(xs[i]), rec_->pts.push_back(ys[i]);
+        return;
+    }
     float miny = ys[0], maxy = ys[0];
     for (int i = 1; i < n; ++i) {
         miny = std::min(miny, ys[i]);
@@ -317,6 +427,11 @@ void Canvas::fillPolygon(const float* xs, const float* ys, int n, uint32_t c, in
 
 void Canvas::pxCircle(float cx, float cy, float r, uint32_t c, int a) {
     if (r <= 0) return;
+    if (rec_) {
+        dl::Cmd& k = record(int(dl::Op::Circle));
+        k.f[0] = cx, k.f[1] = cy, k.f[2] = r, k.color = c & 0xFFFFFFu, k.alpha = a;
+        return;
+    }
     int y0 = std::max(cy0_, int(std::floor(cy - r - 1))), y1 = std::min(cy1_ - 1, int(std::ceil(cy + r + 1)));
     const float rin = std::max(0.f, r - 0.5f), rin2 = rin * rin, rout2 = (r + 0.5f) * (r + 0.5f);
     for (int y = y0; y <= y1; ++y) {
@@ -351,6 +466,11 @@ void Canvas::fillCircle(float cx, float cy, float r, uint32_t c, int a) {
 }
 
 void Canvas::pxRing(float cx, float cy, float r, float thick, uint32_t c, int a) {
+    if (rec_) {
+        dl::Cmd& k = record(int(dl::Op::Ring));
+        k.f[0] = cx, k.f[1] = cy, k.f[2] = r, k.f[3] = thick, k.color = c & 0xFFFFFFu, k.alpha = a;
+        return;
+    }
     int y0 = std::max(cy0_, int(std::floor(cy - r - 1))), y1 = std::min(cy1_ - 1, int(std::ceil(cy + r + 1)));
     int x0 = std::max(cx0_, int(std::floor(cx - r - 1))), x1 = std::min(cx1_ - 1, int(std::ceil(cx + r + 1)));
     const float inner = r - thick;
@@ -373,6 +493,12 @@ void Canvas::ring(float cx, float cy, float r, float thick, uint32_t c, int a) {
 void Canvas::verticalGradient(int x, int y, int w, int h, uint32_t top, uint32_t bottom) {
     const bool st = edgeStretch(x, w);
     const int x0 = X(x), x1 = X(x + w), y0 = Y(y), y1 = Y(y + h), ph = y1 - y0;
+    if (rec_) {
+        dl::Cmd& k = record(int(dl::Op::Gradient));
+        k.i[0] = x0, k.i[1] = y0, k.i[2] = x1, k.i[3] = y1, k.color = top & 0xFFFFFFu, k.color2 = bottom & 0xFFFFFFu;
+        if (st) restoreClipX();
+        return;
+    }
     for (int j = 0; j < ph; ++j) {
         int a = ph > 1 ? (j * 255) / (ph - 1) : 0;
         span(x0, x1, y0 + j, mix(top, bottom, a), 255);
@@ -387,16 +513,28 @@ void Canvas::blitShade(const Image& img, int x, int y, uint32_t c, int a, bool m
 
 void Canvas::pxBlit(const Image& img, int x, int y, int a) {
     if (img.empty() || a <= 0) return;
+    if (rec_) {
+        if (x >= cx1_ || y >= cy1_ || x + img.w <= cx0_ || y + img.h <= cy0_) return;
+        dl::Cmd& k = record(int(dl::Op::Blit));
+        k.tex = rec_->addImage(img);
+        k.i[0] = x, k.i[1] = y, k.alpha = a, k.mode = img.mono ? 1 : 0, k.color = rgb(255, 255, 255);
+        return;
+    }
     if (img.mono) {
         pxBlitTint(img, x, y, rgb(255, 255, 255), a);
         return;
     }
-    const int x0 = std::max(x, cx0_), x1 = std::min(x + img.w, cx1_);
-    const int y0 = std::max(y, cy0_), y1 = std::min(y + img.h, cy1_);
+    pxBlitPx(img.px.data(), img.w, img.h, x, y, a);
+}
+
+void Canvas::pxBlitPx(const uint32_t* src, int iw, int ih, int x, int y, int a) {
+    if (!src || iw <= 0 || ih <= 0 || a <= 0) return;
+    const int x0 = std::max(x, cx0_), x1 = std::min(x + iw, cx1_);
+    const int y0 = std::max(y, cy0_), y1 = std::min(y + ih, cy1_);
     if (x0 >= x1 || y0 >= y1) return;  // 0.43.0: wholly off-screen (no pointer past the picture)
     const uint32_t fade = uint32_t(std::min(a, 255)) + (a >= 255 ? 1 : 0);  // 1..256
     for (int yy = y0; yy < y1; ++yy) {
-        const uint32_t* s = &img.px[size_t(yy - y) * img.w + (x0 - x)];
+        const uint32_t* s = &src[size_t(yy - y) * size_t(iw) + size_t(x0 - x)];
         uint32_t* d = &px_[size_t(yy) * pw_ + x0];
         for (int xx = x0; xx < x1; ++xx, ++s, ++d) {
             uint32_t p = *s;
@@ -414,18 +552,33 @@ void Canvas::pxBlit(const Image& img, int x, int y, int a) {
             uint32_t r = sr + (((q >> 16) & 255) * inv + 127) / 255;
             uint32_t g = sg + (((q >> 8) & 255) * inv + 127) / 255;
             uint32_t b = sb + ((q & 255) * inv + 127) / 255;
-            *d = (std::min(r, 255u) << 16) | (std::min(g, 255u) << 8) | std::min(b, 255u);
+            const uint32_t t = ((q >> 24) * inv + 127) / 255;  // (0.91.4: what still shows of a see-through pixel under it)
+            *d = (t << 24) | (std::min(r, 255u) << 16) | (std::min(g, 255u) << 8) | std::min(b, 255u);
         }
     }
 }
 
 void Canvas::pxBlitTint(const Image& img, int x, int y, uint32_t c, int a) {
     if (img.empty() || a <= 0) return;
-    const int x0 = std::max(x, cx0_), x1 = std::min(x + img.w, cx1_);
-    const int y0 = std::max(y, cy0_), y1 = std::min(y + img.h, cy1_);
+    c &= 0xFFFFFFu;
+    if (rec_) {
+        if (x >= cx1_ || y >= cy1_ || x + img.w <= cx0_ || y + img.h <= cy0_) return;
+        dl::Cmd& k = record(int(dl::Op::Blit));
+        k.tex = rec_->addImage(img);
+        k.i[0] = x, k.i[1] = y, k.alpha = a, k.mode = 1, k.color = c;
+        return;
+    }
+    pxBlitTintPx(img.px.data(), img.w, img.h, x, y, c, a);
+}
+
+void Canvas::pxBlitTintPx(const uint32_t* src, int iw, int ih, int x, int y, uint32_t c, int a) {
+    if (!src || iw <= 0 || ih <= 0 || a <= 0) return;
+    c &= 0xFFFFFFu;
+    const int x0 = std::max(x, cx0_), x1 = std::min(x + iw, cx1_);
+    const int y0 = std::max(y, cy0_), y1 = std::min(y + ih, cy1_);
     if (x0 >= x1 || y0 >= y1) return;  // 0.43.0: wholly off-screen (no pointer past the picture)
     for (int yy = y0; yy < y1; ++yy) {
-        const uint32_t* s = &img.px[size_t(yy - y) * img.w + (x0 - x)];
+        const uint32_t* s = &src[size_t(yy - y) * size_t(iw) + size_t(x0 - x)];
         uint32_t* d = &px_[size_t(yy) * pw_ + x0];
         for (int xx = x0; xx < x1; ++xx, ++s, ++d) {
             int sa = int(*s >> 24);
@@ -436,6 +589,18 @@ void Canvas::pxBlitTint(const Image& img, int x, int y, uint32_t c, int a) {
 
 void Canvas::pxBlitShade(const Image& img, int x, int y, uint32_t c, int a, bool mirror) {
     if (img.empty() || a <= 0) return;
+    if (rec_) {
+        if (x >= cx1_ || y >= cy1_ || x + img.w <= cx0_ || y + img.h <= cy0_) return;
+        dl::Cmd& k = record(int(dl::Op::Blit));
+        k.tex = rec_->addImage(img);
+        k.i[0] = x, k.i[1] = y, k.alpha = a, k.mode = mirror ? 3 : 2, k.color = c & 0xFFFFFFu;
+        return;
+    }
+    pxBlitShadePx(img.px.data(), img.w, img.h, x, y, c, a, mirror);
+}
+
+void Canvas::pxBlitShadePx(const uint32_t* src, int iw, int ih, int x, int y, uint32_t c, int a, bool mirror) {
+    if (!src || iw <= 0 || ih <= 0 || a <= 0) return;
     // colour ramp for the 256 grey levels, worked out once per call
     uint32_t ramp[256];
     const int cr = int((c >> 16) & 255), cg = int((c >> 8) & 255), cb = int(c & 255);
@@ -450,14 +615,14 @@ void Canvas::pxBlitShade(const Image& img, int x, int y, uint32_t c, int a, bool
         }
         ramp[t] = uint32_t((r << 16) | (g << 8) | b);
     }
-    const int x0 = std::max(x, cx0_), x1 = std::min(x + img.w, cx1_);
-    const int y0 = std::max(y, cy0_), y1 = std::min(y + img.h, cy1_);
+    const int x0 = std::max(x, cx0_), x1 = std::min(x + iw, cx1_);
+    const int y0 = std::max(y, cy0_), y1 = std::min(y + ih, cy1_);
     if (x0 >= x1 || y0 >= y1) return;  // 0.43.0: wholly off-screen (no pointer past the picture)
     for (int yy = y0; yy < y1; ++yy) {
-        const uint32_t* row = &img.px[size_t(yy - y) * img.w];
+        const uint32_t* row = &src[size_t(yy - y) * size_t(iw)];
         uint32_t* d = &px_[size_t(yy) * pw_ + x0];
         for (int xx = x0; xx < x1; ++xx, ++d) {
-            const int sx = mirror ? img.w - 1 - (xx - x) : xx - x;
+            const int sx = mirror ? iw - 1 - (xx - x) : xx - x;
             const uint32_t p = row[sx];
             const int sa = int(p >> 24);
             if (!sa) continue;

@@ -9,7 +9,7 @@
 
 #include "gfx/canvas.h"
 
-class Image;
+struct Image;
 
 namespace unlockbanner {
 

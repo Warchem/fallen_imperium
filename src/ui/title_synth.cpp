@@ -36,7 +36,7 @@ float smooth(float a, float b, float x) {
 }
 float fracf(float x) { return x - std::floor(x); }
 int ci(float v) { return v < 0.f ? 0 : v > 255.f ? 255 : int(v); }
-uint32_t col3(float r, float g, float b) { return 0xFF000000u | uint32_t(ci(r)) << 16 | uint32_t(ci(g)) << 8 | uint32_t(ci(b)); }
+uint32_t col3(float r, float g, float b) { return uint32_t(ci(r)) << 16 | uint32_t(ci(g)) << 8 | uint32_t(ci(b)); }
 struct C3 {
     float r, g, b;
 };
@@ -772,7 +772,7 @@ void pixelate(Canvas& c) {
             }
             const int n = xw * yh;
             const int* q = lut[kB[(by / f) & 3][(bx / f) & 3]];
-            const uint32_t col = 0xFF000000u | uint32_t(q[r / n]) << 16 | uint32_t(q[g / n]) << 8 | uint32_t(q[b / n]);
+            const uint32_t col = uint32_t(q[r / n]) << 16 | uint32_t(q[g / n]) << 8 | uint32_t(q[b / n]);
             for (int y = 0; y < yh; ++y) {
                 uint32_t* row = px + size_t(by + y) * size_t(W) + size_t(bx);
                 for (int x = 0; x < xw; ++x) row[x] = col;

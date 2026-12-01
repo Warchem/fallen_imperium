@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 #include "audio/audio.h"
 #include "core/log.h"
@@ -17,6 +18,7 @@
 App::App(Platform& p, Settings& s)
     : platform_(p), settings_(s), canvas_(std::max(theme::kScreenW, p.desiredWidth()), theme::kScreenH, p.desiredScale()) {
     flip_ = settings_.getBool("flip", false);
+    mapOff_ = settings_.getInt("map_gpu", 1) == 0 || std::getenv("TI4_NOGPUMAP") != nullptr;  // (0.91.4: map_gpu=0 keeps it on the processor)
     Canvas::screenScale() = canvas_.scale();
     theme::screenWRef() = canvas_.width();
     ++Canvas::scaleGeneration();
@@ -79,6 +81,25 @@ void App::checkSized() {
     }
     shownSized_ = false;
     dirty_ = true;
+}
+
+Canvas* App::mapRecorder(const Canvas& like) {
+    if (mapOff_ || rotateOutput() || like.recording()) return nullptr;
+    int dw = 0, dh = 0;
+    if (!platform_.mapLayer(like.pw(), like.ph(), dw, dh) || dw <= 0 || dh <= 0) return nullptr;
+    const float s = like.scale() * float(dh) / float(like.ph());
+    if (!mapRec_ || mapRec_->pw() != dw || mapRec_->ph() != dh || mapRec_->fullWidth() != like.fullWidth() || mapRec_->height() != like.height() ||
+        std::fabs(mapRec_->scale() - s) > 1e-4f) {
+        mapRec_.reset(new Canvas(like.fullWidth(), like.height(), s, dw, dh, &mapList_));
+        LOG("app: the map is recorded for the graphics card at %dx%d (scale %.3f; the picture %dx%d)", dw, dh, double(s), like.pw(), like.ph());
+    }
+    mapRec_->setView(like.viewX(), like.width());
+    mapRec_->resetClip();
+    mapList_.clear();
+    mapList_.w = dw;
+    mapList_.h = dh;
+    mapUsed_ = true;
+    return mapRec_.get();
 }
 
 void App::setFlip(bool f) {
@@ -328,6 +349,7 @@ int App::run() {
             hits::clear();  // the screen says again where its rows and buttons are
             imgcache::nextFrame();  // (0.91.x: the card pictures drawn from here on are this frame's)
             showSized_ = false;
+            mapUsed_ = false;
             if (top->wide() || canvas_.width() <= theme::kScreenW) {
                 top->draw(*this, canvas_, frameStart);
             } else {  // widescreen (0.46.0): a screen laid out for 640 units, centred
@@ -340,6 +362,7 @@ int App::run() {
             shownSized_ = showSized_ && sizedOn_;  // (0.91.0) the screen drew on the interface size's canvas
             drawPointerLight(*top);
             uint32_t t1 = monotonicMs();
+            platform_.setMapLayer(mapUsed_ ? &mapList_ : nullptr);  // (0.91.4) the map under the picture
             platform_.present(shownCanvas(), rotateOutput());
             uint32_t t2 = monotonicMs();
             drawMs_ = drawMs_ * 0.8f + float(t1 - t0) * 0.2f;

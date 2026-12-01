@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <chrono>
 #include <memory>
 
 #include "app/app.h"
@@ -50,6 +51,22 @@
 
 using namespace ti;
 
+// (test only, TI4_FTSPLIT=1 with TI4_UITEST_ONLY=frametimes) where a game frame's time goes: 0 background, 1 map, 2 combat tile,
+// 3 side panel, 4 feed + question, 5 upper layer
+double g_ftSplit[8];
+namespace {
+struct FtLap {
+    bool on;
+    std::chrono::steady_clock::time_point t;
+    FtLap() : on(std::getenv("TI4_FTSPLIT") != nullptr) { if (on) t = std::chrono::steady_clock::now(); }
+    void lap(int k) {
+        if (!on) return;
+        const auto n = std::chrono::steady_clock::now();
+        g_ftSplit[k] += std::chrono::duration<double, std::milli>(n - t).count();
+        t = n;
+    }
+};
+}  // namespace
 namespace {
 
 constexpr int kMapW = 420;  // (the 640-wide layout's; the menu overlay keeps it)
@@ -571,9 +588,23 @@ public:
                 wsCues_ = 0;
             }
         }
+        FtLap ft;
         layoutMap();
-        drawSpaceBackground(c, false);
-        if (const float cr = crimsonOf(now); cr > 0.f) ripple::crimson(c, cr, now - mapFx_.start);  // (0.73.8) behind the map
+        // (0.91.4, the plan after 0.90.0, Step 3 part 2) the background and the map drawn by the graphics card under this
+        // canvas, at the window's own pixels (App::mapRecorder) - this canvas see-through until the interface goes over it.
+        // Not while something works on the map's own pixels: the Fracture's crimson and ripple. (The fog's mist is worked on
+        // each fogged tile's own small canvas: map_fog.cpp.)
+        const float crimson = crimsonOf(now);
+        const bool mapRipple = mapFx_.on(now) && now - mapFx_.start >= mapFx_.rippleAt;
+        Canvas* gm = crimson <= 0.f && !mapRipple ? app.mapRecorder(s) : nullptr;
+        if (gm) {
+            c.clear(kTransparent);
+            drawSpaceBackground(*gm, false);
+        } else {
+            drawSpaceBackground(c, false);
+            if (crimson > 0.f) ripple::crimson(c, crimson, now - mapFx_.start);  // (0.73.8) behind the map
+        }
+        ft.lap(0);
         // (a system activated out of your sight isn't marked)
         map_.setActiveSystem(fv && !fv->sees(g.activeSystem) && g.activePlayer != session_->human() ? -1 : g.activeSystem);
         map_.setViewer(session_->seat());
@@ -592,8 +623,9 @@ public:
             map_.setCaled(from, to);
         }
         map_.setFog(fv);
-        map_.draw(c, fv ? fv->hidden() : g, now);
+        map_.draw(gm ? *gm : c, fv ? fv->hidden() : g, now);
         map_.setFog(nullptr);
+        ft.lap(1);
         if (mapFx_.on(now) && now - mapFx_.start >= mapFx_.rippleAt) {  // (0.73.5) the map bends as the ripple goes out over it
             if (!mapFx_.tore) {  // (its sound comes with it: the Obsidian's after the screams)
                 mapFx_.tore = true;
@@ -617,6 +649,7 @@ public:
                                !mapPick;
         if (tileShown) drawCombatTile(c, g, now, combatHold);
         heldVisible_ = combatHold && tileShown;
+        ft.lap(2);
         bool agendaPanel = g.currentAgenda >= 0 || int32_t(now - agendaResultUntil_) < 0;  // (also Executive Order)
         // (0.73.5) while the Fracture's ripple runs, the side panel steps aside: the whole map, Styx too, is in sight
         const bool rippling = mapFx_.start && now - mapFx_.start < mapFx_.length() - 250 && !(combat_.open && !combat_.fireOnly);
@@ -660,6 +693,7 @@ public:
             else if (tab_ == 0) drawSystemPanel(c, g);
             else drawPlayersPanel(c, g);
         }
+        ft.lap(3);
         bool showUi = ui_ && !peek_;
         // (0.71.0) the combat reactions: over the feed, while the fight is on screen (or has just closed - the last words
         // finish over the map); a fight skipped with START or a question answered on the map puts them away
@@ -676,6 +710,7 @@ public:
         }
         const bool uiLegacy = showUi && legacy && (ui_->centred() || ui_->fullScreen());
         if (!uiLegacy) drawQuestion(c, showUi, now);
+        ft.lap(4);
         if (legacy) {  // (0.91.0) the rest on the 480-unit canvas, over the game layer
             Canvas& l = toLegacy(s, lc, out);
             if (uiLegacy) drawQuestion(l, showUi, now);
@@ -683,6 +718,7 @@ public:
         } else {
             drawUpperLayer(app, c, g, now, combatHold, choiceHere, agendaPanel);
         }
+        ft.lap(5);
         return out;
     }
     void drawQuestion(Canvas& c, bool showUi, uint32_t now) {

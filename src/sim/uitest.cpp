@@ -40,6 +40,7 @@
 #include "ui/decision_ui.h"
 #include "ui/faction_table.h"
 #include "ui/info_screens.h"
+#include "gfx/drawlist.h"
 #include "ui/map_view.h"
 #include "ui/retro.h"
 #include "ui/title_hatred.h"
@@ -65,6 +66,7 @@
 
 std::unique_ptr<Scene> makeGameScene(std::unique_ptr<GameSession> session);
 
+extern double g_ftSplit[8];  // (scene_game.cpp: TI4_FTSPLIT)
 namespace {
 
 // TI4_SCALE=2.25: the screens drawn as on a 1080p PC monitor (0.27.0)
@@ -89,13 +91,21 @@ int testW() {
     return w;
 }
 
+bool g_noComposite = false;  // (0.91.4: frame times - the map recorded for the card isn't laid under the picture here)
 // as the app draws a screen: the whole width, or laid out for 640 and centred
 void drawTop(Scene& sc, App& app, Canvas& c, uint32_t t) {
     imgcache::nextFrame();  // (0.91.x: as the app does each frame)
     if (sc.wide() || c.width() <= theme::kScreenW) {
         app.testFrame();  // (0.91.0: TI4_UISIZE - the game screen draws on the interface size's canvas)
+        app.testMapFrame();
         sc.draw(app, c, t);
-        if (app.testShowsSized() && app.sizedCanvas().pw() == c.pw() && app.sizedCanvas().ph() == c.ph()) c.pxCopy(app.sizedCanvas(), 0, 0);
+        if (app.testShowsSized() && &app.sizedCanvas() != &c && app.sizedCanvas().pw() == c.pw() && app.sizedCanvas().ph() == c.ph())
+            c.pxCopy(app.sizedCanvas(), 0, 0);
+        if (!g_noComposite && app.mapRecorded() && app.mapList().w == c.pw() && app.mapList().h == c.ph()) {  // (0.91.4, TI4_FAKEMAP)
+            Canvas out(c.fullWidth(), c.height(), c.scale(), c.pw(), c.ph());
+            dl::composite(out, app.mapList(), c);
+            c.pxCopy(out, 0, 0);
+        }
         return;
     }
     c.clear(0);
@@ -108,6 +118,8 @@ void savePpm(const Canvas& c, const std::string& path) {
     FILE* f = std::fopen(path.c_str(), "wb");
     if (!f) return;
     std::fprintf(f, "P6\n%d %d\n255\n", c.pw(), c.ph());
+    if (std::getenv("TI4_TCHECK"))  // (0.91.4) a picture drawn the usual way is opaque everywhere
+        if (const int n = c.seeThroughPixels()) std::fprintf(stderr, "tcheck: %s has %d see-through pixels\n", path.c_str(), n);
     for (int i = 0; i < c.pw() * c.ph(); ++i) {
         uint32_t p = c.pixels()[i];
         unsigned char rgbv[3] = {uint8_t(p >> 16), uint8_t(p >> 8), uint8_t(p)};
@@ -663,6 +675,8 @@ static int revealBench(const std::string& outDir) {
 static int frameTimes(const std::string& outDir) {
     // (the game screen gives the bots 6 ms a frame - Normal speed; headless runs wait for every answer unless told)
     if (!std::getenv("TI4_BOTWAIT")) setenv("TI4_BOTWAIT", "6", 1);
+    if (const char* ts = std::getenv("TI4_TILESET")) retro::setTileset(std::atoi(ts));  // (0.91.4: any tileset)
+    g_noComposite = true;  // (TI4_FAKEMAP=1: the frames as the processor's share of them with the map on the card)
     std::unique_ptr<Platform> plat = makeHeadlessPlatform("", outDir);
     Settings settings;
     settings.setInt("ai_speed", 1);
@@ -688,7 +702,8 @@ static int frameTimes(const std::string& outDir) {
     std::vector<F> fs;
     uint32_t t = 1000;
     uint32_t heldAt = 0;
-    for (int frame = 0; frame < 200000 && !sp->over() && sp->game().round <= rounds; ++frame) {
+    const int maxFrames = std::getenv("TI4_FT_FRAMES") ? std::atoi(std::getenv("TI4_FT_FRAMES")) : 200000;  // (TI4_FT_FRAMES: a shorter run)
+    for (int frame = 0; frame < maxFrames && !sp->over() && sp->game().round <= rounds; ++frame) {
         t += 16;
         const auto a = std::chrono::steady_clock::now();
         in.beginFrame();
@@ -717,10 +732,115 @@ static int frameTimes(const std::string& outDir) {
     for (double x : v) over16 += x > 16.7 ? 1 : 0, over33 += x > 33.3 ? 1 : 0;
     std::printf("frametimes: %d frames, median %.2f ms, p95 %.2f, p99 %.2f, max %.2f; over 16.7 ms: %d, over 33.3 ms: %d\n", int(v.size()),
                 pct(0.5), pct(0.95), pct(0.99), v.back(), over16, over33);
+    if (std::getenv("TI4_FTSPLIT")) {  // (where the game frames' time went, per frame on average)
+        const char* names[] = {"background", "map", "combat tile", "side panel", "feed+question", "upper layer"};
+        for (int k = 0; k < 6; ++k) std::printf("  split %-14s %6.2f ms\n", names[k], g_ftSplit[k] / double(v.size()));
+    }
     std::sort(fs.begin(), fs.end(), [](const F& x, const F& y) { return x.ms > y.ms; });
     for (size_t i = 0; i < fs.size() && i < 20; ++i) std::printf("  slow %7.2f ms frame %6d: %s\n", fs[i].ms, fs[i].frame, fs[i].what.c_str());
     std::remove(GameSession::savePath().c_str());
     return int(v.size());
+}
+
+// (0.91.4, Step 3 part 2) The game screen with its map recorded for the graphics card and laid under the picture (as the
+// card does, here on the processor) against the same frame drawn the old way: a watched game in each tileset, at 640x480, the
+// sharp picture and 16:9, every 25th frame both ways - they must match to a few levels (blending over a see-through pixel and
+// then over the map rounds a little differently: up to 5 where see-through panels overlap), and a frame drawn the old way
+// must be opaque everywhere.
+// TI4_UITEST_ONLY=layered (in make test).
+static int layeredCheck(const std::string& outDir) {
+    setenv("TI4_FAKEMAP", "1", 1);
+    if (!std::getenv("TI4_BOTWAIT")) setenv("TI4_BOTWAIT", "6", 1);
+    int frames = 0, worst = 0, bad = 0, leaks = 0;
+    const int saved = retro::tileset();
+    for (int look = 0; look < 3; ++look) {
+        if (look && !retro::tilesetAvailable(look)) continue;
+        retro::setTileset(look);
+        for (int shape = 0; shape < 3; ++shape) {
+            const float scale = shape == 1 ? 2.25f : shape == 2 ? 1.5f : 1.f;
+            const int W = shape == 2 ? 854 : 640;
+            setenv("TI4_SCALE", shape == 1 ? "2.25" : shape == 2 ? "1.5" : "1", 1);
+            setenv("TI4_SCREENW", W == 854 ? "854" : "640", 1);
+            std::unique_ptr<Platform> plat = makeHeadlessPlatform("", outDir);
+            Settings settings;
+            settings.setInt("ai_speed", 1);
+            App app(*plat, settings);
+            GameSession::savePath() = outDir + "/layered_save.ti4";
+            std::unique_ptr<GameSession> session(new GameSession());
+            ti::Setup st;
+            st.players = 6;
+            st.human = -1;
+            st.seed = 31u + uint32_t(look * 3 + shape);
+            if (!session->startNew(st)) continue;
+            GameSession* sp = session.get();
+            std::unique_ptr<Scene> scene = makeGameScene(std::move(session));
+            Input in;
+            Canvas c(W, 480, scale);
+            uint32_t t = 1000, heldAt = 0;
+            for (int frame = 0; frame < 900 && !sp->over(); ++frame) {
+                t += 16;
+                in.beginFrame();
+                in.update(t);
+                if (sp->holding()) {
+                    if (!heldAt) heldAt = t;
+                    if (t - heldAt > 900) {
+                        sp->release();
+                        heldAt = 0;
+                    }
+                }
+                scene->update(app, in, t);
+                if (frame % 25 != 24) {
+                    drawTop(*scene, app, c, t);
+                    continue;
+                }
+                app.testMapOff(false);
+                drawTop(*scene, app, c, t);  // (laid over the recorded map when the map went to the "card")
+                const bool layered = app.mapRecorded();
+                Canvas a(c.fullWidth(), c.height(), c.scale(), c.pw(), c.ph());
+                a.pxCopy(c, 0, 0);
+                app.testMapOff(true);
+                drawTop(*scene, app, c, t);
+                app.testMapOff(false);
+                if (const int n = c.seeThroughPixels()) {
+                    ++leaks;
+                    std::printf("layered: tileset %d shape %d frame %d drawn the old way has %d see-through pixels\n", look, shape, frame, n);
+                }
+                if (!layered) continue;
+                ++frames;
+                if (std::getenv("TI4_LAYERSAVE") && frames % 20 == 1) {  // (test: a look at the pair)
+                    const std::string tag = "t" + std::to_string(look) + "_s" + std::to_string(shape) + "_f" + std::to_string(frame);
+                    savePpm(a, outDir + "/layered_" + tag + "_card.ppm");
+                    savePpm(c, outDir + "/layered_" + tag + "_cpu.ppm");
+                    std::printf("layered: %s: %zu pieces in the map\n", tag.c_str(), app.mapList().cmds.size());
+                }
+                int m = 0, x0 = -1, y0 = -1;
+                for (int i = 0; i < c.pw() * c.ph(); ++i) {
+                    const uint32_t p = a.pixels()[i], q = c.pixels()[i];
+                    if ((p & 0xFFFFFFu) == (q & 0xFFFFFFu)) continue;
+                    for (int sh = 0; sh < 24; sh += 8) {
+                        const int d = std::abs(int((p >> sh) & 255) - int((q >> sh) & 255));
+                        if (d > m) m = d, x0 = i % c.pw(), y0 = i / c.pw();
+                    }
+                }
+                worst = std::max(worst, m);
+                if (m > 8) {
+                    ++bad;
+                    const std::string tag = "t" + std::to_string(look) + "_s" + std::to_string(shape) + "_f" + std::to_string(frame);
+                    std::printf("layered: %s differs by %d at (%d, %d)\n", tag.c_str(), m, x0, y0);
+                    savePpm(a, outDir + "/layered_" + tag + "_card.ppm");
+                    savePpm(c, outDir + "/layered_" + tag + "_cpu.ppm");
+                }
+            }
+            std::remove(GameSession::savePath().c_str());
+        }
+    }
+    retro::setTileset(saved);
+    unsetenv("TI4_FAKEMAP");
+    unsetenv("TI4_SCALE");
+    unsetenv("TI4_SCREENW");
+    std::printf("layered: %d frames both ways, %d differ by more than 8 (worst %d), %d see-through frames drawn the old way\n", frames, bad, worst,
+                leaks);
+    return frames > 0 && !bad && !leaks ? frames : 0;
 }
 
 // Watch the computer players on the real game screen and save frames of the
@@ -5318,6 +5438,277 @@ int titleWarScreens(const std::string& outDir) {
     std::printf("title war: %.2f ms a frame, worst %.2f (%d frames)\n", total / std::max(1, frames - 4), worst, frames);
     return n;
 }
+// (0.91.4, Step 3 part 2) The map recorded for the graphics card (gfx/drawlist.h) and drawn back on an ordinary canvas
+// must be the map drawn directly, pixel for pixel: every tileset, every zoom, at 640x480, the sharp picture and 16:9,
+// with highlights, the active system, a flash, an arrow and a route on it. TI4_UITEST_ONLY=drawlist (in make test).
+int drawListCheck(const std::string& outDir) {
+    using namespace ti;
+    Engine e;
+    Setup s;
+    s.players = 6;
+    s.human = -1;
+    s.seed = 777;
+    e.start(s);
+    Rng rng(5);
+    for (int steps = 0; e.waiting() && steps < 60000 && !(e.game().round >= 3 && e.game().phase == Phase::Action); ++steps)
+        if (!e.answer(aiAnswer(e.game(), e.decision(), rng))) break;
+    const Game& g = e.game();
+    const int mec = std::max(0, g.mecatol());
+    std::vector<int> near;
+    for (size_t i = 0; i < g.systems.size() && near.size() < 4; ++i)
+        if (int(i) != mec && !g.systems[i].offBoard) near.push_back(int(i));
+    int pictures = 0, differ = 0;
+    size_t cmds = 0, texs = 0;
+    const int saved = retro::tileset();
+    for (int art = 0; art < retro::kTilesets; ++art) {
+        if (art != 0 && !retro::tilesetAvailable(art)) continue;
+        retro::setTileset(art);
+        for (int shape = 0; shape < 3; ++shape) {  // 640x480, the sharp picture (2.25), 16:9 at 1.5
+            const float scale = shape == 0 ? 1.f : shape == 1 ? 2.25f : 1.5f;
+            const int W = shape == 2 ? 854 : 640;
+            Canvas::screenScale() = scale;
+            ++Canvas::scaleGeneration();
+            for (int z = 0; z < MapView::kZoomLevels; ++z) {
+                MapView map;
+                map.setViewport(Rect{0, 24, W, 456});
+                map.setZoom(z);
+                map.setInfoTiles(true);
+                map.setCursor(g, mec);
+                map.setHighlights(near);
+                if (!near.empty()) {
+                    map.setActiveSystem(near[0]);
+                    map.flash(near.back(), rgb(255, 60, 60), 4000, 5000, z % 2 == 0);
+                    map.arrow(near[0], mec, rgb(120, 255, 160), 4000, 5000);
+                    MapView::RouteLine rl;
+                    rl.from = near[0];
+                    rl.stops = {mec};
+                    rl.to = near.size() > 1 ? near[1] : -1;
+                    rl.color = rgb(255, 200, 80);
+                    rl.editing = true;
+                    map.setRoutes({rl});
+                }
+                const uint32_t bg = rgb(6, 8, 16);
+                {  // (the tilesets build their tiles over a few frames)
+                    Canvas w(W, 480, scale);
+                    for (uint32_t now = 4000; now < 5000; now += 33) {
+                        w.clear(bg);
+                        map.draw(w, g, now);
+                    }
+                }
+                const uint32_t now = 5000;
+                Canvas a(W, 480, scale);
+                a.clear(bg);
+                map.draw(a, g, now);
+                dl::DrawList l;
+                Canvas r(W, 480, scale, a.pw(), a.ph(), &l);
+                r.clear(bg);
+                map.draw(r, g, now);
+                Canvas b(W, 480, scale);
+                dl::replay(b, l);
+                cmds += l.cmds.size();
+                texs += l.texs.size();
+                ++pictures;
+                int n = 0, x0 = a.pw(), y0 = a.ph(), x1 = -1, y1 = -1;
+                for (int y = 0; y < a.ph(); ++y)
+                    for (int x = 0; x < a.pw(); ++x)
+                        if (a.pixels()[size_t(y) * size_t(a.pw()) + size_t(x)] != b.pixels()[size_t(y) * size_t(a.pw()) + size_t(x)]) {
+                            ++n;
+                            x0 = std::min(x0, x), y0 = std::min(y0, y), x1 = std::max(x1, x), y1 = std::max(y1, y);
+                        }
+                const std::string tag = "t" + std::to_string(art) + "_s" + std::to_string(shape) + "_z" + std::to_string(z);
+                if (n) {
+                    ++differ;
+                    std::printf("drawlist: %s differs in %d pixels (%d,%d)-(%d,%d), %zu pieces\n", tag.c_str(), n, x0, y0, x1, y1, l.cmds.size());
+                    savePpm(a, outDir + "/dl_" + tag + "_direct.ppm");
+                    savePpm(b, outDir + "/dl_" + tag + "_replay.ppm");
+                } else if (z == 1) {
+                    savePpm(b, outDir + "/dl_" + tag + ".ppm");
+                }
+            }
+        }
+    }
+    // the animated colours (pcolors.h): each element worked on its own small canvas (an island) - close to the map drawn
+    // directly, not to the pixel (the finish meets the element's soft edges over nothing instead of over the tile)
+    {
+        Game ga = g;
+        int c = pcolours::kClassic;
+        for (int p = 0; p < ga.numPlayers; ++p) {
+            while (c < pcolours::kCount && !pcolours::animated(c)) ++c;
+            ga.players[size_t(p)].color = c < pcolours::kCount ? c++ : ga.players[size_t(p)].color;
+        }
+        for (int art : {0, 2}) {
+            if (art != 0 && !retro::tilesetAvailable(art)) continue;
+            retro::setTileset(art);
+            const float scale = 2.25f;
+            Canvas::screenScale() = scale;
+            ++Canvas::scaleGeneration();
+            MapView map;
+            map.setViewport(Rect{0, 24, 640, 456});
+            map.setZoom(2);
+            map.setCursor(ga, mec);
+            Canvas w(640, 480, scale);
+            for (uint32_t now = 4000; now < 5000; now += 33) {
+                pcolours::setNow(now);
+                w.clear(rgb(6, 8, 16));
+                map.draw(w, ga, now);
+            }
+            pcolours::setNow(5000);
+            Canvas a(640, 480, scale);
+            a.clear(rgb(6, 8, 16));
+            map.draw(a, ga, 5000);
+            dl::DrawList l;
+            Canvas r(640, 480, scale, a.pw(), a.ph(), &l);
+            r.clear(rgb(6, 8, 16));
+            map.draw(r, ga, 5000);
+            Canvas b(640, 480, scale);
+            dl::replay(b, l);
+            int n = 0, islands = 0, far = 0;
+            for (const dl::Cmd& k : l.cmds) islands += k.op == dl::Op::Island;
+            for (int i = 0; i < a.pw() * a.ph(); ++i) {
+                const uint32_t p = a.pixels()[i], q = b.pixels()[i];
+                if (p == q) continue;
+                ++n;
+                int d = 0;
+                for (int sh = 0; sh < 24; sh += 8) d = std::max(d, std::abs(int((p >> sh) & 255) - int((q >> sh) & 255)));
+                far += d > 48;
+            }
+            std::printf("drawlist: animated colours, tileset %d: %d islands, %d pixels differ (%d by more than 48)\n", art, islands, n, far);
+            savePpm(a, outDir + "/dl_anim_t" + std::to_string(art) + "_direct.ppm");
+            savePpm(b, outDir + "/dl_anim_t" + std::to_string(art) + "_replay.ppm");
+            if (!islands || far > a.pw() * a.ph() / 200) ++differ;
+        }
+    }
+    retro::setTileset(saved);
+    Canvas::screenScale() = 1.f;
+    ++Canvas::scaleGeneration();
+    std::printf("drawlist: %d pictures (%zu pieces, %zu pictures for the card), %d differ\n", pictures, cmds, texs, differ);
+    return differ ? 0 : pictures;
+}
+
+#ifdef TI4_SDL2
+// (0.91.4, Step 3 part 2) The graphics card's map against the processor's, in a real OpenGL window (the Linux build; run in
+// Xvfb with Mesa for the tests here): the pictures of the drawlist check drawn by the card, read back and compared with the
+// same list drawn on a canvas. Anti-aliased edges and the art's enlargement are worked out a little differently, so this
+// reports how close (and saves the worst) rather than demanding the same pixels. TI4_UITEST_ONLY=glcheck.
+int glCheck(const std::string& outDir) {
+    using namespace ti;
+    std::unique_ptr<Platform> plat = makeSdl2Platform();
+    if (!plat || !plat->init()) {
+        std::printf("glcheck: no OpenGL window\n");
+        return 0;
+    }
+    Engine e;
+    Setup s;
+    s.players = 6;
+    s.human = -1;
+    s.seed = 777;
+    e.start(s);
+    Rng rng(5);
+    for (int steps = 0; e.waiting() && steps < 60000 && !(e.game().round >= 3 && e.game().phase == Phase::Action); ++steps)
+        if (!e.answer(aiAnswer(e.game(), e.decision(), rng))) break;
+    Game g = e.game();
+    const int mec = std::max(0, g.mecatol());
+    std::vector<int> near;
+    for (size_t i = 0; i < g.systems.size() && near.size() < 4; ++i)
+        if (int(i) != mec && !g.systems[i].offBoard) near.push_back(int(i));
+    int pictures = 0, skipped = 0;
+    double worstMean = 0;
+    const int saved = retro::tileset();
+    for (int pass = 0; pass < 2; ++pass) {  // 1: the animated colours (islands)
+        if (pass == 1) {
+            int c = pcolours::kClassic;
+            for (int p = 0; p < g.numPlayers; ++p) {
+                while (c < pcolours::kCount && !pcolours::animated(c)) ++c;
+                if (c < pcolours::kCount) g.players[size_t(p)].color = c++;
+            }
+        }
+        for (int art = 0; art < retro::kTilesets; ++art) {
+            if (art != 0 && !retro::tilesetAvailable(art)) continue;
+            if (pass == 1 && art != 0 && art != 2) continue;
+            if (const char* only = std::getenv("TI4_GLCHECK_ART"); only && std::atoi(only) != art) continue;  // (test: one tileset)
+            retro::setTileset(art);
+            for (int shape = 0; shape < 3; ++shape) {
+                if (const char* only = std::getenv("TI4_GLCHECK_SHAPE"); only && std::atoi(only) != shape) continue;
+                const float scale = shape == 0 ? 1.f : shape == 1 ? 1.5f : 2.f;
+                const int W = shape == 1 ? 854 : 640;
+                Canvas::screenScale() = scale;
+                ++Canvas::scaleGeneration();
+                for (int z = 0; z < MapView::kZoomLevels; ++z) {
+                    if (pass == 1 && z != 2) continue;
+                    MapView map;
+                    map.setViewport(Rect{0, 24, W, 456});
+                    map.setZoom(z);
+                    map.setInfoTiles(true);
+                    map.setCursor(g, mec);
+                    map.setHighlights(near);
+                    if (!near.empty()) {
+                        map.setActiveSystem(near[0]);
+                        map.flash(near.back(), rgb(255, 60, 60), 4000, 5000, z % 2 == 0);
+                        map.arrow(near[0], mec, rgb(120, 255, 160), 4000, 5000);
+                        MapView::RouteLine rl;
+                        rl.from = near[0];
+                        rl.stops = {mec};
+                        rl.to = near.size() > 1 ? near[1] : -1;
+                        rl.color = rgb(255, 200, 80);
+                        rl.editing = true;
+                        map.setRoutes({rl});
+                    }
+                    const uint32_t bg = rgb(6, 8, 16);
+                    {
+                        Canvas w(W, 480, scale);
+                        for (uint32_t now = 4000; now < 5000; now += 33) {
+                            pcolours::setNow(now);
+                            w.clear(bg);
+                            map.draw(w, g, now);
+                        }
+                    }
+                    pcolours::setNow(5000);
+                    Canvas a(W, 480, scale);
+                    dl::DrawList l;
+                    Canvas r(W, 480, scale, a.pw(), a.ph(), &l);
+                    r.clear(bg);
+                    map.draw(r, g, 5000);
+                    a.clear(0);
+                    dl::replay(a, l);
+                    std::vector<uint32_t> gpu;
+                    if (!plat->testMapPixels(l, gpu)) {
+                        ++skipped;
+                        continue;
+                    }
+                    ++pictures;
+                    double sum = 0;
+                    int far = 0, worst = 0;
+                    Canvas d(W, 480, scale);  // the card's picture
+                    for (int i = 0; i < a.pw() * a.ph(); ++i) {
+                        const uint32_t p = a.pixels()[i], q = gpu[size_t(i)];
+                        d.pixels()[i] = q;
+                        int m = 0;
+                        for (int sh = 0; sh < 24; sh += 8) m = std::max(m, std::abs(int((p >> sh) & 255) - int((q >> sh) & 255)));
+                        sum += m;
+                        far += m > 64;
+                        worst = std::max(worst, m);
+                    }
+                    const double mean = sum / double(a.pw() * a.ph());
+                    worstMean = std::max(worstMean, mean);
+                    const std::string tag = std::string(pass ? "anim_" : "") + "t" + std::to_string(art) + "_s" + std::to_string(shape) + "_z" +
+                                            std::to_string(z);
+                    std::printf("glcheck: %s %dx%d: mean difference %.2f, %d pixels by more than 64 (%.2f%%), worst %d; %zu pieces\n", tag.c_str(),
+                                a.pw(), a.ph(), mean, far, 100.0 * far / double(a.pw() * a.ph()), worst, l.cmds.size());
+                    if (z == 1 || pass == 1 || mean > 3.0) {
+                        savePpm(a, outDir + "/gl_" + tag + "_cpu.ppm");
+                        savePpm(d, outDir + "/gl_" + tag + "_gpu.ppm");
+                    }
+                }
+            }
+        }
+    }
+    retro::setTileset(saved);
+    plat->shutdown();
+    std::printf("glcheck: %d pictures compared (%d too big for the window), worst mean difference %.2f\n", pictures, skipped, worstMean);
+    return pictures;
+}
+#endif
+
 int retroScreens(const std::string& outDir) {
     using namespace ti;
     // 0.32.0 (owner): the rolling stars behind Credits and New Game vanished once the game had run a while
@@ -59013,6 +59404,11 @@ int runUiTest(const std::string& outDir) {
             return 0;
         }
         if (std::string(only) == "retro") return retroScreens(outDir) > 0 ? 0 : 1;
+        if (std::string(only) == "drawlist") return drawListCheck(outDir) > 0 ? 0 : 1;  // (0.91.4)
+        if (std::string(only) == "layered") return layeredCheck(outDir) > 0 ? 0 : 1;    // (0.91.4)
+#ifdef TI4_SDL2
+        if (std::string(only) == "glcheck") return glCheck(outDir) > 0 ? 0 : 1;          // (0.91.4: the Linux build in a window)
+#endif
         if (std::string(only) == "titlebg") return titleBgScreens(outDir) > 0 ? 0 : 1;
         if (std::string(only) == "leaguedrafts") return leagueDraftScreens(outDir) > 0 ? 0 : 1;  // (0.80.0, sim/league_drafts.cpp)
         if (std::string(only) == "leaguerun") return leagueRunTest(outDir) > 0 ? 0 : 1;          // (0.80.0, sim/league_test.cpp)

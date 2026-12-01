@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "core/log.h"
+#include "gfx/drawlist.h"
 #include "platform/pixelconv.h"
 #include "platform/platform.h"
 
@@ -181,10 +182,26 @@ public:
     void present(const Canvas& c, bool rotate) override {
         if (last_.width() != c.pw() || last_.height() != c.ph()) last_ = Canvas(c.pw(), c.ph());  // a sharp-picture test (TI4_SCALE)
         PixelFormatDesc fmt;
-        convertFrame(c, reinterpret_cast<uint8_t*>(last_.pixels()), last_.width() * 4, last_.width(),
-                     last_.height(), fmt, rotate);
+        if (layer_ && !rotate) {  // (0.91.4, TI4_FAKEMAP) as the graphics card would: the map, the picture over it
+            Canvas out(c.pw(), c.ph());
+            dl::composite(out, *layer_, c);
+            convertFrame(out, reinterpret_cast<uint8_t*>(last_.pixels()), last_.width() * 4, last_.width(), last_.height(), fmt, rotate);
+        } else {
+            convertFrame(c, reinterpret_cast<uint8_t*>(last_.pixels()), last_.width() * 4, last_.width(), last_.height(), fmt, rotate);
+        }
+        layer_ = nullptr;
         ++presents_;
     }
+    // (0.91.4, test only: TI4_FAKEMAP=1) the game screen's map recorded as for the graphics card and put under the picture here
+    // on the processor - the layering tested without a card
+    bool mapLayer(int pw, int ph, int& destW, int& destH) override {
+        static const bool on = std::getenv("TI4_FAKEMAP") != nullptr;
+        if (!on) return false;
+        destW = pw;
+        destH = ph;
+        return true;
+    }
+    void setMapLayer(const dl::DrawList* l) override { layer_ = l; }
 
     bool defaultRotate() const override { return false; }
     std::string rawKeyName(int raw) const override { return "script " + std::to_string(raw); }
@@ -220,6 +237,11 @@ private:
             return;
         }
         std::fprintf(f, "P6\n%d %d\n255\n", last_.width(), last_.height());
+        if (std::getenv("TI4_TCHECK")) {  // (0.91.4) a picture drawn the usual way is opaque everywhere
+            int n = 0;
+            for (int i = 0; i < last_.width() * last_.height(); ++i) n += (last_.pixels()[i] >> 24) != 0;
+            if (n) std::fprintf(stderr, "tcheck: %s has %d see-through pixels\n", path.c_str(), n);
+        }
         std::vector<uint8_t> row(size_t(last_.width()) * 3);
         for (int y = 0; y < last_.height(); ++y) {
             const uint32_t* p = last_.pixels() + size_t(y) * last_.width();
@@ -234,6 +256,7 @@ private:
         LOG("headless: saved %s (frame %d, %d presents)", path.c_str(), frame_, presents_);
     }
 
+    const dl::DrawList* layer_ = nullptr;  // (0.91.4)
     std::string scriptPath_, outDir_;
     std::vector<std::string> lines_;
     size_t pc_ = 0;

@@ -12,23 +12,37 @@
 // sharp instead of being blown up.
 #pragma once
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
 struct Image;
+class Canvas;
+namespace dl {
+struct DrawList;
+struct Cmd;
+void replay(Canvas& c, const DrawList& l);
+void replayRange(Canvas& c, const DrawList& l, size_t from, size_t to, int dx, int dy);
+}  // namespace dl
 
 inline constexpr uint32_t rgb(int r, int g, int b) {
     return (uint32_t(r & 255) << 16) | (uint32_t(g & 255) << 8) | uint32_t(b & 255);
 }
+// (0.91.4, Step 3 part 2) The top byte of a canvas pixel is its transparency: 0 = opaque (every colour made by rgb(), so
+// nothing changes for the screens), 255 = see-through (kTransparent), with the colour premultiplied - a pixel is
+// rgb + whatever lies under it x transparency / 255. mix() blends all four bytes, so drawing over a see-through pixel
+// is the usual "over" and the result says how much of what is under it still shows. Only the game screen's map, drawn
+// by the graphics card under the interface, looks at it; the old ways of showing the picture ignore the byte.
+inline constexpr uint32_t kTransparent = 0xFF000000u;
 inline uint32_t mix(uint32_t d, uint32_t s, int a) {  // a: 0..255 weight of s
     if (a >= 255) return s;
     if (a <= 0) return d;
-    // Red and blue are blended together in one multiply; the >> 8 (not / 255)
-    // keeps red's fractional bits out of the blue channel.
+    // Red and blue are blended together in one multiply, green and the transparency in another; the >> 8 (not / 255)
+    // keeps one channel's fractional bits out of the next.
     const uint32_t w = uint32_t(a) + (uint32_t(a) >> 7);  // 0..256
     uint32_t rb = (((s & 0xFF00FF) * w + (d & 0xFF00FF) * (256 - w)) >> 8) & 0xFF00FF;
-    uint32_t g = (((s & 0x00FF00) * w + (d & 0x00FF00) * (256 - w)) >> 8) & 0x00FF00;
-    return rb | g;
+    uint32_t tg = (((s >> 8) & 0xFF00FF) * w + ((d >> 8) & 0xFF00FF) * (256 - w)) & 0xFF00FF00u;
+    return rb | tg;
 }
 inline uint32_t shade(uint32_t c, float k) {  // k<1 darker, k>1 lighter
     auto ch = [&](int v) { int r = int(v * k); return r < 0 ? 0 : r > 255 ? 255 : r; };
@@ -44,6 +58,12 @@ public:
     Canvas(int w, int h, float scale = 1.f);
     // (0.91.0, interface size) w x h units over exactly pw x ph real pixels (units past the edge are clipped)
     Canvas(int w, int h, float scale, int pw, int ph);
+    // (0.91.4) the same, recording what is drawn into `rec` instead of drawing it (gfx/drawlist.h); it has no pixels
+    Canvas(int w, int h, float scale, int pw, int ph, dl::DrawList* rec);
+    bool recording() const { return rec_ != nullptr; }
+    dl::DrawList* recorder() const { return rec_; }
+    // a new piece in the list (op: a dl::Op), with the clip as it is now (recording canvases only)
+    dl::Cmd& record(int op) const;
     // size in the game's units (640 x 480 for the screen; wider on a widescreen PC, 0.46.0)
     int width() const { return vw_; }
     int height() const { return h_; }
@@ -63,8 +83,10 @@ public:
     bool unscaled() const { return one_; }
     int pw() const { return pw_; }
     int ph() const { return ph_; }
-    const uint32_t* pixels() const { return px_.data(); }
-    uint32_t* pixels() { return px_.data(); }
+    // (a recording canvas has none: code that works on the pixels themselves checks recording() first - anything that
+    // doesn't writes into a scratch buffer nobody sees)
+    const uint32_t* pixels() const { return rec_ ? sink() : px_.data(); }
+    uint32_t* pixels() { return rec_ ? sink() : px_.data(); }
     // game units -> pixels (whole units land on whole pixels; scale 1 = unchanged)
     int X(int x) const { return one_ ? x + ox_ : int(std::floor(float(x + ox_) * s_ + 0.5f)); }
     int Y(int y) const { return one_ ? y : int(std::floor(float(y) * s_ + 0.5f)); }
@@ -80,6 +102,8 @@ public:
     Rect pxClip() const { return {cx0_, cy0_, cx1_ - cx0_, cy1_ - cy0_}; }
 
     void clear(uint32_t c);
+    // (0.91.4, test) how many pixels aren't opaque - a screen drawn the usual way should have none
+    int seeThroughPixels() const;
     void pixel(int x, int y, uint32_t c, int a = 255);
     void fillRect(int x, int y, int w, int h, uint32_t c, int a = 255);
     void frameRect(int x, int y, int w, int h, uint32_t c, int t = 1, int a = 255);
@@ -111,6 +135,10 @@ public:
     void pxCopy(const Canvas& src, int x, int y);
     void pxBlitTint(const Image& img, int x, int y, uint32_t c, int a = 255);
     void pxBlitShade(const Image& img, int x, int y, uint32_t c, int a = 255, bool mirror = false);
+    // (0.91.4) the same from a picture's pixels (w x h, premultiplied 0xAARRGGBB rows) - a draw list's replay
+    void pxBlitPx(const uint32_t* px, int w, int h, int x, int y, int a = 255);
+    void pxBlitTintPx(const uint32_t* px, int w, int h, int x, int y, uint32_t c, int a = 255);
+    void pxBlitShadePx(const uint32_t* px, int w, int h, int x, int y, uint32_t c, int a = 255, bool mirror = false);
 
     // The screen's scale: pictures made for drawing on the screen (cards,
     // icons, battle backdrops) are made at this scale. Set by the app.
@@ -119,6 +147,11 @@ public:
     static int& scaleGeneration();
 
 private:
+    friend void dl::replay(Canvas& c, const dl::DrawList& l);
+    friend void dl::replayRange(Canvas& c, const dl::DrawList& l, size_t from, size_t to, int dx, int dy);
+    dl::DrawList* rec_ = nullptr;
+    mutable std::vector<uint32_t> sink_;
+    uint32_t* sink() const;
     int w_, h_, pw_, ph_;
     int ox_ = 0, vw_ = 0;  // the view (widescreen, 0.46.0)
     float s_;

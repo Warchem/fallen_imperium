@@ -13,6 +13,7 @@
 
 #include "core/log.h"
 #include "engine/data.h"
+#include "gfx/drawlist.h"
 #include "gfx/font.h"
 #include "gfx/image.h"
 #include "gfx/picture.h"
@@ -1697,6 +1698,55 @@ void blitScaled(Canvas& c, const Built& b, float pcx, float pcy, float R, int al
     }
 }
 
+// (0.91.4) a recorded tile drawn on a canvas (gfx/drawlist.h replay): what drawCore would have done
+void replayTile(Canvas& c, const dl::Cmd& k) {
+    const Built& b = *static_cast<const Built*>(k.src);
+    if (k.mode == 0) blit(c, b, k.i[0], k.i[1], k.alpha);
+    else blitScaled(c, b, k.f[0], k.f[1], k.f[2], k.alpha);
+}
+// (0.91.4) the tile recorded for the graphics card: its frame and its mask (a copy kept on the card, sent again when
+// the frame moves on), drawn 1:1 (mode 0, top left x0 y0) or enlarged / shrunk round (pcx, pcy) to corner radius R as
+// blitScaled does (mode 1). f: the centre and R (replay); i[2..5]: where it lands; f[4..7]: the part of the frame shown
+void recordTile(Canvas& c, const Built& b, uint64_t key, int mode, int x0, int y0, float pcx, float pcy, float R, int alpha) {
+    if (!b.frame || alpha <= 0) return;
+    int dx, dy, dw, dh;
+    float sx, sy, sw, sh;
+    if (mode == 0) {
+        dx = x0, dy = y0, dw = b.W, dh = b.H;
+        sx = 0.f, sy = 0.f, sw = float(b.W), sh = float(b.H);
+    } else {  // (as blitScaled: W x H pixels round the centre, nearest texel)
+        const float k = b.R / R;
+        const int W = int(std::ceil(2.f * R)) + 2, H = int(std::ceil(2.f * kS3 * R)) + 2;
+        dx = int(std::floor(pcx - float(W) * 0.5f + 0.5f)), dy = int(std::floor(pcy - float(H) * 0.5f + 0.5f)), dw = W, dh = H;
+        sx = b.cx - float(W) * 0.5f * k, sy = b.cy - float(H) * 0.5f * k, sw = float(W) * k, sh = float(H) * k;
+    }
+    const Rect cl = c.pxClip();
+    if (dx >= cl.x + cl.w || dy >= cl.y + cl.h || dx + dw <= cl.x || dy + dh <= cl.y) return;
+    dl::Tex fr;
+    fr.key = key ^ 0x7666ull << 48;
+    fr.version = uint64_t(b.tick) * 2654435761ull + uint64_t(b.W) * 131u + uint64_t(b.H);
+    fr.w = fr.stride = b.W;
+    fr.h = b.H;
+    fr.fmt = dl::Tex::Xrgb;
+    fr.data = b.frame->pixels();
+    dl::Tex m;
+    m.key = key ^ 0x766Dull << 48;
+    m.version = uint64_t(b.W) * 131u + uint64_t(b.H);
+    m.w = m.stride = b.W;
+    m.h = b.H;
+    m.fmt = dl::Tex::Alpha8;
+    m.data = b.mask.data();
+    dl::Cmd& k = c.record(int(dl::Op::Masked));
+    k.tex = c.recorder()->addTex(fr);
+    k.tex2 = c.recorder()->addTex(m);
+    k.mode = uint8_t(mode);
+    k.i[0] = x0, k.i[1] = y0, k.i[2] = dx, k.i[3] = dy, k.i[4] = dw, k.i[5] = dh;
+    k.f[0] = pcx, k.f[1] = pcy, k.f[2] = R, k.f[4] = sx, k.f[5] = sy, k.f[6] = sw, k.f[7] = sh;
+    k.alpha = alpha;
+    k.src = &b;
+    k.cpu = replayTile;
+}
+
 }  // namespace
 
 bool available() { return pack().ok; }
@@ -1787,7 +1837,8 @@ static void drawCore(Canvas& c, const retro::Tile& t, float cx, float cy, float 
                 const float ratio = b2 != C.end() ? b2->second.R / R : 0.f;
                 if (b2 != C.end() && now - b2->second.used <= 300u && b2->second.frame && ratio > 0.7f && ratio < 1.45f) {
                     b2->second.used = now;
-                    blitScaled(c, b2->second, pcx, pcy, R, alpha);
+                    if (c.recording()) recordTile(c, b2->second, b2->first, 1, 0, 0, pcx, pcy, R, alpha);
+                    else blitScaled(c, b2->second, pcx, pcy, R, alpha);
                     return;
                 }
             }
@@ -1809,7 +1860,8 @@ static void drawCore(Canvas& c, const retro::Tile& t, float cx, float cy, float 
                 const float ratio = b2 != C.end() ? b2->second.R / R : 0.f;
                 if (b2 != C.end() && b2->second.frame && ratio > 0.55f && ratio < 1.8f) {
                     b2->second.used = now;
-                    blitScaled(c, b2->second, pcx, pcy, R, alpha);
+                    if (c.recording()) recordTile(c, b2->second, b2->first, 1, 0, 0, pcx, pcy, R, alpha);
+                    else blitScaled(c, b2->second, pcx, pcy, R, alpha);
                     return;
                 }
             }
@@ -1834,7 +1886,8 @@ static void drawCore(Canvas& c, const retro::Tile& t, float cx, float cy, float 
         animate(b, t, tick * step - offset);
     }
     const int x0 = int(std::floor(pcx - b.cx + 0.5f)), y0 = int(std::floor(pcy - b.cy + 0.5f));
-    blit(c, b, x0, y0, alpha);
+    if (c.recording()) recordTile(c, b, it->first, 0, x0, y0, 0.f, 0.f, 0.f, alpha);
+    else blit(c, b, x0, y0, alpha);
     // the wormholes' letters, on the screen (sharp text)
     const float k = size / retro::kArtR;
     for (const retro::Piece& p : t.pieces) {

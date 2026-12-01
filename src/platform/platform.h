@@ -18,6 +18,9 @@
 #include "gfx/canvas.h"
 
 class Settings;
+namespace dl {
+struct DrawList;
+}
 
 struct KeyEvent {
     Btn btn;   // Btn::None if the key isn't one we know
@@ -71,6 +74,21 @@ public:
     // Holding SELECT for 3 s swaps fbdev <-> sdl (a rescue for a blank screen
     // on the Miyoo). Backends with nothing to swap to turn it off.
     virtual bool screenRescue() const { return true; }
+    // (0.91.4, Step 3 part 2) The game screen's map drawn by the graphics card under the picture: false when this window
+    // can't (no OpenGL path, or the card can't draw the map); else destW x destH = the real pixels the window shows a
+    // picture of pw x ph at (the map is recorded for those).
+    virtual bool mapLayer(int pw, int ph, int& destW, int& destH) {
+        (void)pw, (void)ph, (void)destW, (void)destH;
+        return false;
+    }
+    // The map to draw under the next present()'s picture (nullptr: the picture is all there is, as before).
+    virtual void setMapLayer(const dl::DrawList* l) { (void)l; }
+    // (tests: TI4_UITEST_ONLY=glcheck) the list drawn by the graphics card alone and read back (0x00RRGGBB rows); false: no
+    // card for it here
+    virtual bool testMapPixels(const dl::DrawList& l, std::vector<uint32_t>& out) {
+        (void)l, (void)out;
+        return false;
+    }
 };
 
 std::unique_ptr<Platform> makeFbdevPlatform();

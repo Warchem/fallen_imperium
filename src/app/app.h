@@ -11,9 +11,10 @@
 #include "core/input.h"
 #include "core/settings.h"
 #include "gfx/canvas.h"
+#include "gfx/drawlist.h"
 #include "platform/platform.h"
 
-#define TI4_VERSION "0.91.3"
+#define TI4_VERSION "0.91.4"
 #if defined(_WIN32) || defined(TI4_SDL2)
 #define TI4_STAGE "Stage 12: PC edition \xC2\xB7 Pre-Beta"
 #else
@@ -100,7 +101,19 @@ public:
         checkSized();
         showSized_ = false;
     }
-    bool testShowsSized() const { return showSized_ && sizedOn_; }
+    // (0.91.4: also without an interface size - the game screen then drew on canvas_, not on the test's own canvas; the
+    // watched-game frames of --uitest had come out black since 0.91.0)
+    bool testShowsSized() const { return showSized_; }
+
+    // (0.91.4, the plan after 0.90.0, Step 3 part 2) The map drawn by the graphics card: a canvas with `like`'s units that
+    // records what is drawn on it (the background and the map) for the card to draw under this frame's picture, at the
+    // window's own pixels; the picture must then be see-through where the map shows (canvas.h). nullptr: not this frame
+    // (no card for it, the picture turned round, the setting off) - draw on `like` as before.
+    Canvas* mapRecorder(const Canvas& like);
+    bool mapRecorded() const { return mapUsed_; }  // (this frame's map went to the card)
+    const dl::DrawList& mapList() const { return mapList_; }
+    void testMapOff(bool off) { mapOff_ = off; }    // (tests: the same frame with the map on the processor)
+    void testMapFrame() { mapUsed_ = false; }       // (tests that draw scenes themselves: a new frame)
 
     const std::deque<KeyLogEntry>& keyLog() const { return keyLog_; }
     float fps() const { return fps_; }
@@ -134,6 +147,9 @@ private:
     float fps_ = 0, drawMs_ = 0, presentMs_ = 0;
     volatile std::sig_atomic_t* stopFlag_ = nullptr;
     std::thread preload_;  // (0.91.x, Step 2) reads the big pictures ahead (portraits, the comms backgrounds, card backs)
+    dl::DrawList mapList_;                // (0.91.4) this frame's map for the graphics card
+    std::unique_ptr<Canvas> mapRec_;      // the canvas recording it
+    bool mapUsed_ = false, mapOff_ = false;
 };
 
 // Screens
