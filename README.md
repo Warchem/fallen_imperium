@@ -47,7 +47,7 @@ started with an older version keep their own rules, so old saves replay exactly 
 - **0.91.7 - fleets that fly across the map.** Moving ships fly along the route they really took (Waypoint Mode's,
   or the one the rules picked - through gravity rifts and wormholes), with engine trails, and land in the system they
   went to; under the fog of war they show only where you can see. The Miyoo build is retired from the main line
-  (git tag `miyoo-last` rebuilds 0.91.6).
+  (commit `adf7642` rebuilds 0.91.6).
 - **0.91.6 - three Twilight's Fall fixes, and the last Miyoo Mini build.** The Scepter of Emelpar now works on the Twilight's Fall cards' secondaries;
   the Fracture appears in Twilight's Fall games without Thunder's Edge (Unravel, Planesplitter); the Technology screen
   in that mode shows only Wavelength and Antimatter. Every relic checked in simulations.
@@ -138,7 +138,7 @@ make windows-toolchain && make windows-package   # dist/TI4-Windows-<version>.zi
 make linux-package                                 # dist/TI4-SteamDeck-<version>.tar.gz
 ```
 
-The Miyoo Mini Plus build (0.91.6, the last one): `git checkout miyoo-last && make toolchain && make package`.
+The Miyoo Mini Plus build (0.91.6, the last one): `git checkout adf7642 && make toolchain && make package`.
 
 `ti4 --simulate N` plays N computer-only games and checks every answer against the rules.
 
