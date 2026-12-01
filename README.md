@@ -4,7 +4,7 @@ An unofficial fan-made digital version of **Twilight Imperium 4th Edition** for 
 (Linux) and the Miyoo Mini Plus handheld, played against computer opponents (3 to 8 players, or hot-seat with
 friends).
 
-**Current version: 0.91.5 (Pre-Beta).** Downloads are on the [Releases](../../releases) page.
+**Current version: 0.91.6 (Pre-Beta).** Downloads are on the [Releases](../../releases) page.
 
 > Unofficial fan project. Twilight Imperium is a trademark of Fantasy Flight Games; this project is not
 > affiliated with or endorsed by Fantasy Flight Games or Asmodee. It is free and not for sale.
@@ -44,6 +44,9 @@ friends).
 The full list, version by version, is in `GUIDE.txt` (in the download, and `package/README.txt` here). Games
 started with an older version keep their own rules, so old saves replay exactly as before.
 
+- **0.91.6 - three Twilight's Fall fixes.** The Scepter of Emelpar now works on the Twilight's Fall cards' secondaries;
+  the Fracture appears in Twilight's Fall games without Thunder's Edge (Unravel, Planesplitter); the Technology screen
+  in that mode shows only Wavelength and Antimatter. Every relic checked in simulations.
 - **0.91.5 - the battles and the whole game screen on the graphics card (Windows and Steam Deck).** The space and
   ground battles (every tileset's look: chunky pixels, colour grade, grain, the war sun ripple), the panels, log,
   questions, menus, the expanded tile, the cards shown large and the planetfall are drawn by the graphics card; nothing

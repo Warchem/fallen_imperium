@@ -301,6 +301,9 @@ bool x89Omega(const Game& g, int p);
 // 0.43.4 (owner, RULES-CHECK X1): the Codex's Omega cards are in play with the Codex ticked - or with Thunder's Edge,
 // which comes with the updated Codex (games started with fixes >= 5)
 bool codexOn(const Game& g);
+// (0.91.6, fixes 56) The Fracture can come into play: Thunder's Edge games, and Twilight's Fall games (its cards put it into play -
+// Planesplitter, Unravel - with or without the Thunder's Edge module ticked)
+bool fractureOn(const Game& g);
 bool codex3Explore(int card);
 // (0.61.0, fixes 31) Demilitarized Zone: "During the agenda phase, this planet's planet card can be traded as part of a transaction"
 bool dmzTradeable(const Game& g, int who, int planet);  // (0.61.0) Codex III's frontier cards: Entropic Fields, Keleres Ship, Dead World

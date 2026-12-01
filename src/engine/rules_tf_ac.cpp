@@ -791,7 +791,7 @@ bool Rules::tfResolve(int p, int card, const WinCtx* c) {
         purged(q);
         if (q != p) {
             gainVP(q, 1, "Unravel");
-        } else if (G.modules & kModThundersEdge) {
+        } else if (fractureOn(G)) {  // (0.91.6, fixes 56, owner: "no fracture appeared" - Twilight's Fall without Thunder's Edge)
             if (!G.fractureIn) fractureEnter(p, false);
             std::vector<Option> spots;
             for (size_t s = 0; s < G.systems.size(); ++s)

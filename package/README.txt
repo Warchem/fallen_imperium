@@ -1,9 +1,28 @@
 FALLEN IMPERIUM - Miyoo Mini Plus homebrew
 (an unofficial fan project of Twilight Imperium)
 Not affiliated with or endorsed by Asmodee or Fantasy Flight Games.
-Version 0.91.5 - Pre-Beta
+Version 0.91.6 - Pre-Beta
 
-NEW IN 0.91.5 - Step 3 of the plan after 0.90, part 3: everything on the
+NEW IN 0.91.6 - three Twilight's Fall bugs you found (rules level 56 for new
+games - saved games keep what they did)
+  - The Scepter of Emelpar now works on the Twilight's Fall cards'
+    secondaries: when you follow one, the game asks whether to exhaust the
+    Scepter and take the token from your reinforcements instead. It already
+    worked for the base game's strategy cards and for objectives.
+  - The Fracture now appears in Twilight's Fall games without Thunder's
+    Edge ticked: Unravel (purging your own relic) and Planesplitter put it
+    into play, but the game only had room for it with the Thunder's Edge
+    module. Its place beside the board is kept clear from the start.
+  - Technology screen in Twilight's Fall: only the two Twilight's Fall
+    technologies, Wavelength and Antimatter, as large cards (yours lit,
+    the other dimmed); A shows the card in full. The base game's technology
+    grid is gone from that mode.
+  - Every relic checked in Twilight's Fall simulations: the others all do
+    their thing. Maw of Worlds, the Prophet's Tears and Quantumcore are left
+    out of the relic deck in that mode on purpose (they deal with
+    technology the usual way, which Twilight's Fall replaces).
+
+NEW IN 0.91.5 -Step 3 of the plan after 0.90, part 3: everything on the
 game screen drawn by the graphics card (Windows and Steam Deck)
   - The space and ground battles are now drawn by the graphics card, with
     every tileset's look: Retrowave's chunky pixels, the painted

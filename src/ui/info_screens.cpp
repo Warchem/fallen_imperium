@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "engine/tf.h"
+#include "ui/tf_cards.h"
 #include "engine/breakthroughs.h"
 #include "engine/deal.h"
 #include "engine/query.h"
@@ -2429,8 +2430,72 @@ std::unique_ptr<InfoScreen> makeFactionSheet(const Game& g, int human, int start
     if (tfOn(g) && !objectivesPage) return makeTfSheet(g, human, start, objectivesPage);
     return makeClassicFactionSheet(g, human, start, objectivesPage);
 }
+// (0.91.6, owner 2026-12-01: "the technology from the base game is showing in the tech tab, when it should only be the wavelength
+// and antimatter cards as they are specific to the twilights fall game mode") Twilight's Fall's technology: the kings' two faction
+// technologies, as cards - yours ticked
+class TfTechScreen : public GridScreen {
+public:
+    TfTechScreen(const Game& g, int human) : GridScreen(g, human) {
+        title_ = "Technology";
+        cols_ = 2;
+        cardH_ = 230;
+        rebuild();
+    }
+
+protected:
+    static tfcards::Face faceOf(int k) {
+        tfcards::Face f;
+        f.title = k == 0 ? "Wavelength" : "Antimatter";
+        f.sub = "Faction technology";
+        f.text = kTfFactionTechText[k];
+        return f;
+    }
+    bool owns(int k) const { return human_ >= 0 && ((g_.players[size_t(human_)].tf.techs >> k) & 1) != 0; }
+    void rebuild() override {
+        items_ = {0, 1};
+        count_ = 2;
+    }
+    std::string header() const override {
+        return "Twilight's Fall: the two faction technologies - gained instead of a card in a splice, each once";
+    }
+    void drawCard(Canvas& c, int i, Rect r, bool sel, uint32_t now) override {
+        const int k = items_[size_t(i)];
+        const tfcards::Face f = faceOf(k);
+        int w = r.w - 16;  // (the cards are landscape: as wide as the cell allows)
+        int h = tfcards::faceHeight(tfcards::Kind::Ability, f, w);
+        if (h > r.h - 26) {
+            w = w * (r.h - 26) / h;
+            h = tfcards::faceHeight(tfcards::Kind::Ability, f, w);
+        }
+        const Rect cr{r.x + (r.w - w) / 2, r.y + 2, w, h};
+        tfcards::face(c, tfcards::Kind::Ability, f, cr, now, owns(k) ? 255 : 150);
+        if (sel) {
+            const float pulse = 0.5f + 0.5f * std::sin(float(now % 1500) / 1500.f * 6.2831853f);
+            c.frameRoundRect(cr.x - 3, cr.y - 3, cr.w + 6, cr.h + 6, 8, mix(theme::goldDim, theme::gold, int(pulse * 255)), 2);
+        }
+        drawTextAligned(c, FONT_SMB, r.x, cr.y + cr.h + 6, r.w, Align::Center, owns(k) ? "Yours" : "Not yours",
+                        owns(k) ? theme::green : theme::faint);
+    }
+    void drawDetail(Canvas& c, int i, Rect r) override {
+        const int k = items_[size_t(i)];
+        const tfcards::Face f = faceOf(k);
+        detailFrame(c, r, tfcards::kindColour(tfcards::Kind::Ability));
+        int w = r.w - 60;
+        int h = tfcards::faceHeight(tfcards::Kind::Ability, f, w);
+        if (h > r.h - 60) {
+            w = w * (r.h - 60) / h;
+            h = tfcards::faceHeight(tfcards::Kind::Ability, f, w);
+        }
+        const int y = r.y + (r.h - 30 - h) / 2;
+        tfcards::face(c, tfcards::Kind::Ability, f, Rect{r.x + (r.w - w) / 2, y, w, h}, now_, 255);
+        drawTextAligned(c, FONT_MDB, r.x, y + h + 8, r.w, Align::Center, owns(k) ? "Yours" : "Not yours", owns(k) ? theme::green : theme::dim);
+    }
+    std::vector<int> items_;
+};
+
 std::unique_ptr<InfoScreen> makeTechScreen(const Game& g, int human) {
     if (!factionsChosen(g)) return makeNotYetScreen(g);  // (0.89.93)
+    if (tfOn(g)) return std::unique_ptr<InfoScreen>(new TfTechScreen(g, human));  // (0.91.6)
     return std::unique_ptr<InfoScreen>(new TechScreen(g, human));
 }
 std::unique_ptr<ResearchPick> makeResearchPick(const Game& g, int player, const std::vector<int>& techs,

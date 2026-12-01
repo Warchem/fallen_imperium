@@ -31,6 +31,7 @@ bool owns(const Game& g, int p, const char* techKeyName) { return ownsTechKey(g,
 }  // namespace
 
 bool codexOn(const Game& g) { return (g.modules & kModCodex) || ((g.modules & kModThundersEdge) && g.fixes >= 5); }
+bool fractureOn(const Game& g) { return (g.modules & kModThundersEdge) || ((g.modules & kModTwilight) && g.fixes >= 56); }
 bool dmzTradeable(const Game& g, int who, int planet) {
     return g.fixes >= 31 && g.phase == Phase::Agenda && planet >= 0 && planet < int(g.planets.size()) && g.planets[size_t(planet)].owner == who &&
            !g.planets[size_t(planet)].destroyed && hasAttachment(g, planet, "dmz") && !isStation(g, planet);

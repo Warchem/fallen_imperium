@@ -303,7 +303,7 @@ std::vector<int> Rules::ingressCandidates(TechColor c) const {
 }
 
 void Rules::fractureEnter(int p, bool byBreakthrough) {
-    if (G.fractureIn || !(G.modules & kModThundersEdge)) return;
+    if (G.fractureIn || !fractureOn(G)) return;  // (0.91.6: Twilight's Fall too)
     // its place (fixed when the galaxy was built; again if new systems have taken it since)
     bool free = !(G.fracturePos[3] == Hex{});
     for (const Hex& h : G.fracturePos)

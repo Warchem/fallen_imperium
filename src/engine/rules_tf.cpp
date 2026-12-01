@@ -203,7 +203,7 @@ void Rules::tfSetupDecks() {
     G.tf = Game::TfState{};
     G.tf.veiled = (E.setup().tf & 1) != 0;
     for (int a = 0; a < kTfAbilityCount; ++a) {
-        if (a == tfa::Planesplitter && !(G.modules & kModThundersEdge)) continue;  // (puts The Fracture into play)
+        if (a == tfa::Planesplitter && !fractureOn(G)) continue;  // (puts The Fracture into play)
         G.tf.abDeck.push_back(int16_t(a));
     }
     for (int u = 0; u < kTfUpgradeCount; ++u) G.tf.upDeck.push_back(int16_t(u));
@@ -691,7 +691,7 @@ void Rules::tfGained(int p, TfDeck d, int c) {
         removing_ = false;
         if (gone) say(p, pn(p) + " returns " + std::to_string(gone) + " war sun" + (gone > 1 ? "s" : "") + " to the reinforcements (The Dragon, Freed).");
     }
-    if (d == TfDeck::Ability && c == tfa::Planesplitter && !G.fractureIn && (G.modules & kModThundersEdge))
+    if (d == TfDeck::Ability && c == tfa::Planesplitter && !G.fractureIn && fractureOn(G))
         fractureEnter(p, "Planesplitter");  // "When you gain this card, put The Fracture into play."
 }
 
@@ -764,7 +764,7 @@ void Rules::tfSetupGame() {
         throw std::runtime_error(err);
     }
     for (int p = 0; p < n; ++p) tfSetupFaction(p);
-    if (G.modules & kModThundersEdge) tePlacement(G);
+    if (fractureOn(G)) tePlacement(G);  // (0.91.6, fixes 56: Twilight's Fall without Thunder's Edge too - the Fracture's place)
 
     // objectives (step 12): the usual decks, without the secrets that need agendas or promissory notes
     std::vector<int16_t> s1, s2, sec;

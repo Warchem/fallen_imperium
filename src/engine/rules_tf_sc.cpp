@@ -129,7 +129,9 @@ bool Rules::tfSecondary(int q, int card, int initiator) {
         kind = o.size() == 1 ? o[0].id : tfAsk(q, Ab::TfChoice, kTfAskMagus2, "Magus: pay with...", o);
         if (!pay(q, 3, kind == 1, "Magus", true)) return false;
     }
-    spendStrategy(q, 1);
+    // (0.91.6, fixes 56, owner: "The scepter relic didn't trigger when I spent a strategy token") the Scepter of Emelpar: a token
+    // from the reinforcements instead, as with the base game's secondaries (rules_strategy.cpp)
+    if (G.fixes < 56 || !scepter(q)) spendStrategy(q, 1);
     {
         Event e;
         e.kind = EventKind::Secondary;

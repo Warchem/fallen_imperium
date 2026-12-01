@@ -33,7 +33,7 @@ std::vector<std::pair<int, int>> g_draftMonMap;  // (Monuments+ drafts) planet, 
 // not drawn until it is in play, but the map keeps its room so nothing moves when it appears
 std::vector<Hex> hiddenFracture(const Game& g) {
     std::vector<Hex> out;
-    if ((g.modules & kModThundersEdge) && !g.fractureIn && !(g.fracturePos[3] == Hex{}) && !g.draft.active)
+    if (fractureOn(g) && !g.fractureIn && !(g.fracturePos[3] == Hex{}) && !g.draft.active)
         out.assign(std::begin(g.fracturePos), std::end(g.fracturePos));
     return out;
 }
@@ -495,7 +495,8 @@ const std::vector<MapView::InfoCells>& MapView::infoCells(const Game& g) const {
     size_t key = size_t(g.numPlayers) * 7919u + g.systems.size() * 31u + (g.draft.active ? g.draft.cells.size() : 0u);
     for (const Player& pl : g.players) key = key * 131u + size_t(pl.homeSystem + 1);
     const bool te = (g.modules & kModThundersEdge) != 0;
-    if (te) key = key * 977u + size_t(g.fracturePos[3].q + 64) * 3u + size_t(g.tePos.r + 64) * 5u + size_t(g.tePos.q + 64);
+    const bool frac = fractureOn(g);  // (0.91.6: Twilight's Fall games keep the Fracture's room too)
+    if (te || frac) key = key * 977u + size_t(g.fracturePos[3].q + 64) * 3u + size_t(g.tePos.r + 64) * 5u + size_t(g.tePos.q + 64);
     if (key == infoKey_ && info_.size() == size_t(g.numPlayers)) return info_;
     infoKey_ = key;
     info_.assign(size_t(g.numPlayers), InfoCells());
@@ -505,10 +506,9 @@ const std::vector<MapView::InfoCells>& MapView::infoCells(const Game& g) const {
         for (const DraftCell& d : g.draft.cells) used.push_back(d.pos);
     // (the tester's report, 2026-11-14: a click on Thunder's Edge opened a player's play area) where Thunder's Edge and the
     // Fracture wait beside the board (the engine places them) - always kept clear, so no tile moves once they are in play
-    if (te) {
+    if (frac)
         for (const Hex& h : g.fracturePos) used.push_back(h);
-        used.push_back(g.tePos);
-    }
+    if (te) used.push_back(g.tePos);
     auto taken = [&](Hex h) { return std::find(used.begin(), used.end(), h) != used.end(); };
     auto freeAround = [&](Hex h) {
         int n = 0;

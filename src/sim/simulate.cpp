@@ -396,7 +396,8 @@ int runSimulation(int games, int players, uint32_t seed, bool verbose) {
         // as if traded, so the notes' effects come up. Skipped for the games that check undo / reload.
         // (0.43.0: TI4_SIMTECHS / TI4_SIMUNLOCK alone used to do nothing - only with one of the other three)
         bool testSetupDone = !((std::getenv("TI4_SIMNOTES") || std::getenv("TI4_SIMNEUTRAL") || std::getenv("TI4_SIMBT") ||
-                                std::getenv("TI4_SIMTECHS") || std::getenv("TI4_SIMUNLOCK") || std::getenv("TI4_SIMTFGIVE")) && gi >= 8);
+                                std::getenv("TI4_SIMTECHS") || std::getenv("TI4_SIMUNLOCK") || std::getenv("TI4_SIMTFGIVE") ||
+                                std::getenv("TI4_SIMRELICS")) && gi >= 8);
         bool galaxyCounted = false;
         auto testSetup = [&]() {
             testSetupDone = true;
@@ -423,6 +424,22 @@ int runSimulation(int games, int players, uint32_t seed, bool verbose) {
                                     pl.unit[int(kUnits[u].type)] = int16_t(u);
                     }
                 }
+            // (0.91.6, test only) TI4_SIMRELICS="key,key,...": these relics (out of the deck) dealt round the table from the start
+            if (const char* tr = std::getenv("TI4_SIMRELICS")) {
+                std::string list = std::string(tr) + ",";
+                int seat = int(gi) % n;
+                for (size_t at = 0, c; (c = list.find(',', at)) != std::string::npos; at = c + 1) {
+                    const std::string key = list.substr(at, c - at);
+                    for (int r = 0; r < kRelicCount; ++r) {
+                        if (key != kRelics[r].key) continue;
+                        gg.relicDeck.erase(std::remove(gg.relicDeck.begin(), gg.relicDeck.end(), int16_t(r)), gg.relicDeck.end());
+                        bool held = false;
+                        for (const Player& q : gg.players) held = held || q.hasRelic(r);
+                        if (!held) gg.players[size_t(seat)].relics.push_back(int16_t(r));
+                        seat = (seat + 1) % n;
+                    }
+                }
+            }
             // (0.89.88, test only) TI4_SIMTFGIVE="Name,Name,...": these Twilight's Fall genomes / paradigms / abilities, dealt round the
             // table (out of the decks and everyone's hands) - so the rare ones come up in simulations
             if (const char* tg = std::getenv("TI4_SIMTFGIVE"); tg && (gg.modules & kModTwilight)) {
@@ -999,6 +1016,9 @@ int runSimulation(int games, int players, uint32_t seed, bool verbose) {
                     if (line.find(" purges ") != std::string::npos && line.find("fragments") == std::string::npos)
                         ++stats["relic used: " + line.substr(line.find(" purges ") + 8)];
                     if (line.find("Crown of Thalnos") != std::string::npos) ++stats["~ thalnos rerolls"];
+                    for (int r = 0; r < kRelicCount; ++r)  // (0.91.6) every line naming a relic: is it doing anything?
+                        if (line.find(kRelics[r].name) != std::string::npos && line.find(" gains the relic ") == std::string::npos)
+                            ++stats[std::string("relic line   ") + kRelics[r].name];
                     if (line.find("wormhole nexus becomes active") != std::string::npos) ++stats["~ nexus activated"];
                     if (line.find("is destroyed by the Stellar Converter") != std::string::npos) ++stats["~ planets destroyed"];
                     if (line.find("(Psychoarchaeology)") != std::string::npos) ++stats["~ psychoarchaeology"];

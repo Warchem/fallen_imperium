@@ -250,10 +250,9 @@ void Rules::minorFactions() {
                 used.push_back(s2.pos);
                 if (!s2.offBoard) maxRing = std::max(maxRing, hexRingOf(s2.pos));
             }
-            if (G.modules & kModThundersEdge) {
+            if (fractureOn(G))  // (0.91.6, fixes 56: Twilight's Fall games keep the Fracture's room too)
                 for (const Hex& h : G.fracturePos) used.push_back(h);
-                used.push_back(G.tePos);
-            }
+            if (G.modules & kModThundersEdge) used.push_back(G.tePos);
             Hex best{99, 99};
             int bestD = 1 << 20;
             for (const Hex& h : hexRing(maxRing + 1)) {

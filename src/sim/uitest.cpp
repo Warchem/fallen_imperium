@@ -1854,6 +1854,12 @@ static int tfSheetScreens(const std::string& outDir) {
     drawInfo(*makeFactionSheet(g, 0), outDir + "/tf_sheet1.ppm", {Btn::R1, Btn::Down, Btn::Down});
     drawInfo(*makeFactionSheet(g, 0), outDir + "/tf_sheet1_card.ppm", {Btn::R1, Btn::Down, Btn::Down, Btn::Down, Btn::A});
     drawInfo(*makeFactionSheet(g, 0), outDir + "/tf_sheet_classic.ppm", {Btn::X});
+    {  // (0.91.6, owner 2026-12-01) the Technology screen in Twilight's Fall: Wavelength and Antimatter only (one of them yours here)
+        Game gt = g;
+        gt.players[0].tf.techs = 1;
+        drawInfo(*makeTechScreen(gt, 0), outDir + "/tf_tech.ppm", {});
+        drawInfo(*makeTechScreen(gt, 0), outDir + "/tf_tech_card.ppm", {Btn::Right, Btn::A});
+    }
     {  // (0.90.02, owner 2026-11-29 22:24) captured units on the sheet: 2 ships from two kings + 3 infantry tokens
         Game gc = g;
         const int who = gc.players[0].faction >= 0 ? 0 : -1;
