@@ -775,7 +775,7 @@ UnitDef kUnits[375] = {
   {"pinktf_mech", "Analyzer", UnitType::Mech, 76, -1, -1, 4, 0, 0, 6, 1, 0, 0, 0, 0, 0, 0, false, true, false, false, 0, false, false},
   {"blacktf_flagship", "A Strangled Whisper", UnitType::Flagship, 77, -1, -1, 16, 1, 1, 7, 2, 0, 0, 7, 1, 0, 0, false, true, false, false, 0, false, false},
   {"blacktf_mech", "Bone Picked Clean", UnitType::Mech, 77, -1, -1, 4, 0, 0, 5, 2, 0, 0, 0, 0, 0, 0, false, true, false, false, 0, false, false},
-  {"tf_warsun", "Twilight Fall War Sun", UnitType::WarSun, -3, -1, -1, 24, 0, 6, 5, 2, 0, 0, 5, 3, 0, 0, false, true, false, false, 0, false, false},
+  {"tf_warsun", "Warsun (TF)", UnitType::WarSun, -3, -1, -1, 24, 0, 6, 5, 2, 0, 0, 5, 3, 0, 0, false, true, false, false, 0, false, false},
   {"tf-yssarilinfantry", "Guild Agents", UnitType::Infantry, -3, -1, -1, 1, 0, 0, 7, 1, 0, 0, 0, 0, 0, 0, false, false, false, false, 0, false, false},
   {"tf-lataniwarrior", "Letani Warrior", UnitType::Infantry, -3, -1, -1, 1, 0, 0, 7, 1, 0, 0, 0, 0, 0, 0, false, false, false, false, 2, false, false},
   {"tf-yinclone", "Yin Clone", UnitType::Infantry, -3, -1, -1, 1, 0, 0, 7, 1, 0, 0, 0, 0, 0, 0, false, false, false, false, 0, false, false},

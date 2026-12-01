@@ -4,7 +4,7 @@ An unofficial fan-made digital version of **Twilight Imperium 4th Edition** for 
 (Linux), played against computer opponents (3 to 8 players, or hot-seat with friends). It began on the Miyoo Mini
 Plus handheld, whose last version is 0.91.6.
 
-**Current version: 0.91.8 (Pre-Beta).** Downloads are on the [Releases](../../releases) page.
+**Current version: 0.91.9 (Pre-Beta).** Downloads are on the [Releases](../../releases) page.
 
 > Unofficial fan project. Twilight Imperium is a trademark of Fantasy Flight Games; this project is not
 > affiliated with or endorsed by Fantasy Flight Games or Asmodee. It is free and not for sale.
@@ -44,6 +44,7 @@ Plus handheld, whose last version is 0.91.6.
 The full list, version by version, is in `GUIDE.txt` (in the download, and `package/README.txt` here). Games
 started with an older version keep their own rules, so old saves replay exactly as before.
 
+- **0.91.9 - sharper art for 4K screens, and a Twilight's Fall fix.** The painted tilesets (Voidfall, Cosmic Hatred, Artificial) are painted at twice the size, so skies and planets keep their detail at 1440p and 4K (halved copies keep small tiles clean); sharper faction emblems, icons, card back and backdrops. Twilight's Fall: the starting war sun is now "Warsun (TF)" and gets a gravity rift's +1 (and Crucible's), and Crucible stops rolls for printed rifts too.
 - **0.91.8 - glow and light, smoother zooming, screen shake.** Lasers, beams and explosions light up the ships and troops
   around them; wormholes and supernovas glow on the map; zooming and the map's camera glide instead of jumping; big hits
   shake the battle a little. Options > Game > Motion: Reduced turns the shake and the gliding off.

@@ -23,6 +23,10 @@ from PIL import Image, ImageChops
 
 MASTER = 64
 MASTER_UNITS = 128  # unit pictures (gen_unit_art.py) are drawn larger, in the tile view
+# (0.91.9, 4K) faction emblems and the other icons keep more of their sources' detail: a 4K screen draws them up to ~4x the old
+# 64 px (never larger than the source - nothing is gained by enlarging)
+MASTER_FACTIONS = 256
+MASTER_GENERAL = 128
 MONO = {"action_card", "agenda", "codex", "pok", "promissory", "legendary_black"}
 
 
@@ -56,6 +60,7 @@ def load(path, mono, master=MASTER):
     box = im.getchannel("A").point(lambda a: 255 if a > 8 else 0).getbbox()
     if box:
         im = im.crop(box)
+    master = min(master, max(im.size)) if master > MASTER else master  # (0.91.9: the bigger masters stop at the source's size)
     k = master / max(im.size)
     w, h = max(1, round(im.width * k)), max(1, round(im.height * k))
     # Premultiply before resampling so transparent edges don't bleed dark fringes.
@@ -91,7 +96,7 @@ def main():
                 continue
             name = ("faction/" if group.startswith("factions") else "") + key  # factions_ds / factions_te too (0.28.2)
             mono = not group.startswith("factions") and key in MONO
-            w, h, px = load(os.path.join(gdir, f), mono)
+            w, h, px = load(os.path.join(gdir, f), mono, MASTER_FACTIONS if group.startswith("factions") else MASTER_GENERAL)
             entries.append((name, w, h, 1 if mono else 0, pack_rle(px)))
     out = bytearray(b"TI4I")
     out += struct.pack("<HH", 1, len(entries))

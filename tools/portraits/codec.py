@@ -21,8 +21,9 @@ def font(path, size):
 
 
 def background(img, tint=(10, 8, 24), grid=(40, 30, 80), neb=((150, 40, 170), (40, 110, 190)), planet=(70, 60, 150),
-               seed=7):
-    """deep space behind the codec: nebula clouds, a dense starfield, a distant ringed planet with a neon rim"""
+               seed=7, k=1):
+    """deep space behind the codec: nebula clouds, a dense starfield, a distant ringed planet with a neon rim
+    (0.91.9: k = 2 paints it twice as large for 4K screens - every size in pixels doubled)"""
     import numpy as np
     W, H = img.size
     rng = np.random.default_rng(seed)
@@ -40,50 +41,54 @@ def background(img, tint=(10, 8, 24), grid=(40, 30, 80), neb=((150, 40, 170), (4
             amp *= 0.5
             scale /= 2
         return out / tot
-    n1, n2 = noise(260), noise(200)
+    n1, n2 = noise(260 * k), noise(200 * k)
     band = np.clip(1 - np.abs((yy - H * 0.45 - (xx - W / 2) * 0.35) / (H * 0.42)), 0, 1)
     c1 = np.clip((n1 - 0.45) * 2.4, 0, 1) * band
     c2 = np.clip((n2 - 0.5) * 2.2, 0, 1) * (1 - band * 0.5)
     col = base + c1[..., None] * np.array(neb[0], float) * 0.9 + c2[..., None] * np.array(neb[1], float) * 0.55
     # dust lanes: darker veins through the nebula
-    col *= (1 - 0.45 * np.clip((noise(90, 3) - 0.62) * 4, 0, 1))[..., None]
+    col *= (1 - 0.45 * np.clip((noise(90 * k, 3) - 0.62) * 4, 0, 1))[..., None]
     arr = np.clip(col, 0, 255).astype(np.uint8)
     im = Image.fromarray(arr, 'RGB').convert('RGBA')
     # the distant planet, lower right, lit from the left with a neon rim, a thin ring
     pl = Image.new('RGBA', (W, H), (0, 0, 0, 0))
     pd = ImageDraw.Draw(pl)
     px_, py_, pr = int(W * 0.5), int(H * 1.55), int(H * 0.95)
-    for k in range(pr, 0, -2):
-        t = k / pr
+    for q in range(pr, 0, -2):
+        t = q / pr
         c = tuple(int(planet[i] * (0.25 + 0.75 * (1 - t) ** 0.6)) for i in range(3))
-        pd.ellipse((px_ - k - (pr - k) * 0.35, py_ - k - (pr - k) * 0.35, px_ + k - (pr - k) * 0.35, py_ + k - (pr - k) * 0.35),
+        pd.ellipse((px_ - q - (pr - q) * 0.35, py_ - q - (pr - q) * 0.35, px_ + q - (pr - q) * 0.35, py_ + q - (pr - q) * 0.35),
                    fill=c + (255,))
-    pd.arc((px_ - pr, py_ - pr, px_ + pr, py_ + pr), 200, 340, fill=(255, 120, 220, 255), width=4)
-    for k, a_ in enumerate((90, 60, 30)):  # an atmosphere glow along the horizon
-        pd.arc((px_ - pr - 4 - k * 4, py_ - pr - 4 - k * 4, px_ + pr + 4 + k * 4, py_ + pr + 4 + k * 4), 205, 335,
-               fill=(255, 110, 220, a_), width=4)
-    pl = pl.filter(ImageFilter.GaussianBlur(0.6))
+    pd.arc((px_ - pr, py_ - pr, px_ + pr, py_ + pr), 200, 340, fill=(255, 120, 220, 255), width=4 * k)
+    for j, a_ in enumerate((90, 60, 30)):  # an atmosphere glow along the horizon
+        e = (4 + j * 4) * k
+        pd.arc((px_ - pr - e, py_ - pr - e, px_ + pr + e, py_ + pr + e), 205, 335, fill=(255, 110, 220, a_), width=4 * k)
+    pl = pl.filter(ImageFilter.GaussianBlur(0.6 * k))
     im.alpha_composite(pl)
     # stars: many faint, some bright with glow and cross flares
     d = ImageDraw.Draw(im)
     rnd = random.Random(seed)
     for _ in range(900):
-        x, y = rnd.randrange(W), rnd.randrange(H)
+        x, y = rnd.randrange(W // k) * k, rnd.randrange(H // k) * k
         v = rnd.random()
         c = (int(150 + 100 * v), int(150 + 100 * v), 255) if rnd.random() < 0.7 else (255, int(170 + 80 * v), int(220 + 30 * v))
-        im.putpixel((x, y), c + (255,))
+        if k == 1:
+            im.putpixel((x, y), c + (255,))
+        else:
+            d.rectangle((x, y, x + k - 1, y + k - 1), fill=c + (255,))
     glow = Image.new('RGBA', (W, H), (0, 0, 0, 0))
     gd = ImageDraw.Draw(glow)
     for _ in range(40):
-        x, y = rnd.randrange(W), rnd.randrange(H)
-        r = rnd.choice([2, 3, 3, 4, 6])
+        x, y = rnd.randrange(W // k) * k, rnd.randrange(H // k) * k
+        r0 = rnd.choice([2, 3, 3, 4, 6])
+        r = r0 * k
         c = rnd.choice([(255, 255, 255), (180, 220, 255), (255, 190, 240)])
         gd.ellipse((x - r * 2, y - r * 2, x + r * 2, y + r * 2), fill=c + (70,))
-        if r >= 4:
-            gd.line([(x - r * 4, y), (x + r * 4, y)], fill=c + (160,), width=1)
-            gd.line([(x, y - r * 4), (x, y + r * 4)], fill=c + (160,), width=1)
-        gd.ellipse((x - 1, y - 1, x + 1, y + 1), fill=c + (255,))
-    glow = glow.filter(ImageFilter.GaussianBlur(1.2))
+        if r0 >= 4:
+            gd.line([(x - r * 4, y), (x + r * 4, y)], fill=c + (160,), width=k)
+            gd.line([(x, y - r * 4), (x, y + r * 4)], fill=c + (160,), width=k)
+        gd.ellipse((x - k, y - k, x + k, y + k), fill=c + (255,))
+    glow = glow.filter(ImageFilter.GaussianBlur(1.2 * k))
     im.alpha_composite(glow)
     img.paste(im, (0, 0))
 

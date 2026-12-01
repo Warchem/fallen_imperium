@@ -1,7 +1,26 @@
 FALLEN IMPERIUM - for Windows and the Steam Deck
 (an unofficial fan project of Twilight Imperium)
 Not affiliated with or endorsed by Asmodee or Fantasy Flight Games.
-Version 0.91.8 - Pre-Beta
+Version 0.91.9 - Pre-Beta
+
+NEW IN 0.91.9 - sharper art for 4K screens (Step 4, part 4) and a Twilight's Fall fix
+  - The painted tilesets (Voidfall, Cosmic Hatred, Artificial) are painted at
+    twice the size: their skies, the pictures that turn and drift over them
+    and every planet's surface hold their detail on a 1440p or 4K screen
+    instead of going soft. Zoomed out, the game uses halved copies, so small
+    tiles stay calm and clean (no shimmer).
+  - Sharper faction emblems and icons, a sharper action card back, and 4K
+    backdrops for the negotiation screens and the New Game screen.
+  - Twilight's Fall: the war sun every king starts with is now called
+    "Warsun (TF)". Its printed move is 0: when it starts in a gravity rift it
+    now gets the rift's +1 (rule 41.1) and can fly out to the system next
+    door - it rolls for the rift as any ship does (and with the Crucible card,
+    which also gets its extra +1, it doesn't roll). The +1 from Command,
+    Aetherstream, Slipstream, Planesplitter and the Echo cards already
+    applied to it in games started on 0.90.0 or later.
+  - Crucible (Twilight's Fall): "Your ships do not roll for gravity rifts" -
+    now also for the printed gravity rifts (before, only for Dimensional
+    Tears). New games only; saved games keep their old rules.
 
 NEW IN 0.91.8 - glow and light, smoother zooming, screen shake (Step 4, part 2)
   - Light in the battles: lasers, beams, missiles, explosions and a war sun

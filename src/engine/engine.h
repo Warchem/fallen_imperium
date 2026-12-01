@@ -95,7 +95,7 @@ struct Setup {
     // Rule fixes (0.33.0) that change what happened in older games, so they only apply to games started
     // with them: 1 = Lucky Shot destroys the ship that was picked (it misread odd-numbered systems).
     // Saves without the line load as 0.
-    int fixes = 56;  // 1 Lucky Shot target (0.33.0), 2 the 0.43.0 fixes, 3 the Fracture's planets at its ends (0.43.2),
+    int fixes = 57;  // 1 Lucky Shot target (0.33.0), 2 the 0.43.0 fixes, 3 the Fracture's planets at its ends (0.43.2),
                     // 4 a token gained in a tactical action no longer gives another action (0.43.3),
                     // 5 the 0.43.4 fixes (entropic scars at the start of the status phase, ...),
                     // 6 the Veldyr start with all 4 Branch Offices (0.44.1: Tax Haven was missing),
@@ -409,6 +409,9 @@ struct Setup {
                     // 56 (0.91.6, owner's Twilight's Fall bugs 2026-12-01): the Scepter of Emelpar for the Twilight's Fall cards'
                     //    secondaries; the Fracture can come into play in Twilight's Fall games without Thunder's Edge (Unravel,
                     //    Planesplitter - fractureOn)
+                    // 57 (0.91.9, owner's tester 2026-12-01: "+1 movement not being applied to the twilight fall's War Sun"): the
+                    //    printed-0 war sun (zeroMoveShip) also moves with a gravity rift's +1 (moving out of one) and Crucible's
+                    //    extra +1 - shipReachCore / shipReachViaCore no longer stop it before the route is worked out
     // 0.54.0: the human players' habits from their earlier games (the bots adapt to them); saved as "habits" when known
     HabitProfile habits;
     // The Council Keleres (0.21.0): per seat, the faction whose home system a

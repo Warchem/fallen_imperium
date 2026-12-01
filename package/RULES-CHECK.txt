@@ -1,5 +1,23 @@
-RULES-CHECK - version 0.91.6 (no new questions; T1 from 0.90.02 still open)
+RULES-CHECK - version 0.91.9 (one new question: W1; T1 from 0.90.02 still open)
 ===========================================================================================================================
+
+0.91.9 - rules level 57 for new games (your tester's report: "+1 movement not being applied to the twilight fall's War
+   Sun"). Saved games keep what they did.
+   - The war sun every king starts with in Twilight's Fall is now named "Warsun (TF)" (as you asked). Its printed move is 0.
+   - What I found: in games started on 0.90.0 or later, the +1 from Command, Aetherstream, Slipstream, Planesplitter and the
+     Echo cards already applied to it (0.90.0 fixed that - a game your tester started before 0.90.0 keeps the old rules,
+     where nothing could move it). One +1 still didn't: a gravity rift's. 41.1: "A ship that moves out of or through a
+     gravity rift applies +1 to its move value" - the move-0 war sun sitting in a rift could not fly out of it. Now it can
+     (one system), and it rolls for the rift like any ship (41.2: 1-3, it is removed).
+   - Crucible (Twilight's Fall card): "Your ships do not roll for gravity rifts; apply an additional +1 ..." - its +1 now
+     works for the war sun too, and its owner no longer rolls for the printed gravity rifts either (before, only the
+     Dimensional Tears went without a roll).
+W1 (a question): a nebula and the move-0 war sun. 59.2: "A ship that begins the Movement step of a tactical action in a
+   nebula treats its move value as 1 for the duration of that step." Read word for word, the Warsun (TF) starting in a
+   nebula could move 1 (out of it). The game keeps it at 0 there (a nebula only slows ships down). Keep it at 0, or let
+   the nebula give it the 1?
+
+0.91.7 / 0.91.8 - no rule changes (fleets that fly, glow and light, smoother zooming). Saved games play as in 0.91.6.
 
 0.91.6 - rules level 56 for new games (your Twilight's Fall bugs, 2026-12-01). Saved games keep what they did.
    - Scepter of Emelpar: also for the Twilight's Fall cards' secondaries (a token from the reinforcements instead).

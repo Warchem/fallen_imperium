@@ -14,11 +14,14 @@ import codec  # noqa: E402
 def main(out):
     for name, kw in (('codec_space', {}), ('codec_alert', dict(tint=(22, 4, 10), neb=((200, 30, 50), (120, 20, 90)),
                                                                planet=(110, 40, 40), seed=11))):
-        img = Image.new('RGBA', (1920, 1080))
-        codec.background(img, **kw)
+        # (0.91.9) the PC's at 3840 x 2160 (4K screens), painted twice as large; the Miyoo's copy from the old 1920 x 1080 one
+        img = Image.new('RGBA', (3840, 2160))
+        codec.background(img, k=2, **kw)
         img.convert('RGB').save(os.path.join(out, name + '-pc.jpg'), quality=88)
-        Image.open(os.path.join(out, name + '-pc.jpg')).resize((854, 480), Image.LANCZOS).save(
-            os.path.join(out, name + '-miyoo.jpg'), quality=88)
+        if os.environ.get('CODEC_MIYOO'):
+            small = Image.new('RGBA', (1920, 1080))
+            codec.background(small, **kw)
+            small.convert('RGB').resize((854, 480), Image.LANCZOS).save(os.path.join(out, name + '-miyoo.jpg'), quality=88)
         print(name, os.path.getsize(os.path.join(out, name + '-pc.jpg')))
 
 

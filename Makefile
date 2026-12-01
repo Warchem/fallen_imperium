@@ -9,7 +9,7 @@
 #   make icons       repack assets/icons/**.png into assets/icons.dat (Python + Pillow)
 #   make retro       rebake the Retrowave tileset art -> assets/retro.dat + the sharp PC art assets/retro-pc.dat
 #                    (Python + numpy, ~1 + ~5 min)
-#   make voidfall    paint the Voidfall tileset -> assets/voidfall-pc.dat / -miyoo.dat (numpy + scipy, ~1 min)
+#   make voidfall    paint the Voidfall tileset -> assets/voidfall-pc.dat (4K: twice the size, 0.91.9) / -miyoo.dat (numpy + scipy)
 #   make hatred      paint the Cosmic Hatred tileset -> assets/hatred-pc.dat / -miyoo.dat
 #   make artificial  draw the Artificial tileset -> assets/artificial-pc.dat / -miyoo.dat
 #   make art         campaign backdrops -> assets/art/ (Python + numpy + Pillow; in git)
@@ -220,16 +220,19 @@ retro: build/host/ti4
 voidfall: build/host/ti4
 	./build/host/ti4 --dumpdata > build/retro_data.json
 	python3 tools/gen_voidfall.py build/retro_data.json assets
+	VF_SCALE=2 python3 tools/gen_voidfall.py build/retro_data.json assets
 
 # (0.88.0) the Cosmic Hatred tileset -> assets/hatred-pc.dat / -miyoo.dat (same engine and format as Voidfall)
 hatred: build/host/ti4
 	./build/host/ti4 --dumpdata > build/retro_data.json
 	python3 tools/gen_hatred.py build/retro_data.json assets
+	VF_SCALE=2 python3 tools/gen_hatred.py build/retro_data.json assets
 
 # (0.88.0) the Artificial tileset (the galaxy as a machine maps it) -> assets/artificial-pc.dat / -miyoo.dat
 artificial: build/host/ti4
 	./build/host/ti4 --dumpdata > build/retro_data.json
 	python3 tools/gen_artificial.py build/retro_data.json assets
+	VF_SCALE=2 python3 tools/gen_artificial.py build/retro_data.json assets
 
 clean:
 	rm -rf build dist

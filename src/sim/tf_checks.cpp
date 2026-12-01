@@ -1081,6 +1081,68 @@ int tfDebugCheck(const std::string&) {
                    (r.refused.empty() ? "" : ", REFUSED: " + r.refused[0]));
     }
 
+    // ---- 27. (0.91.9, rules 57 - the owner's tester: "+1 movement not being applied to the twilight fall's War Sun") the printed-0 war
+    // sun alone in a gravity rift: a ship moving out of a rift gets +1 (rule 41.1), so it can fly to the system next door. With the
+    // Crucible card it doesn't roll for the rift (57 - the printed rifts rolled before). 56: it stays.
+    for (int variant = 0; variant < 3; ++variant) {  // 0 = 57 + Crucible, 1 = 57 without (it rolls), 2 = 56 + Crucible
+        TfCase c;
+        c.name = "warsun rift";
+        c.fixes = variant == 2 ? 56 : 57;
+        c.actor = f;
+        c.seed = 8600;
+        int rift = -1, target = -1;
+        bool moveAsked = false;
+        c.setup = [&](Game& g) {
+            rift = target = -1;
+            if (std::strcmp(unitDef(g, f, UnitType::WarSun).key, "tf_warsun")) return false;
+            for (size_t s = 0; s < g.systems.size() && rift < 0; ++s) {
+                const SystemState& ss = g.systems[s];
+                if (ss.offBoard || ss.isHyperlane() || ss.home >= 0 || !(ss.d().anomalies & kRift)) continue;
+                const int t = plainNext(g, int(s));
+                if (t >= 0) rift = int(s), target = t;
+            }
+            if (rift < 0) return false;
+            clearSystem(g, rift);
+            clearSystem(g, target);
+            for (size_t s = 0; s < g.systems.size(); ++s) {
+                Force& sp = g.systems[s].space[f];
+                for (int t : kShipIdx) sp.n[t] = 0, sp.dmg[t] = 0;
+                sp.n[int(UnitType::Infantry)] = sp.n[int(UnitType::Mech)] = 0;
+            }
+            g.systems[size_t(rift)].space[f].add(UnitType::WarSun, 1);
+            if (variant != 1) give(g, f, TfDeck::Ability, tfa::Crucible);
+            return true;
+        };
+        c.drive = [&](const Game&, const Decision& d, Answer& a) {
+            if (d.player != f) return false;
+            if (d.tag == Tag::Activate) return a = Answer{}, a.picks = {target}, true;
+            if (d.tag == Tag::ActivateConfirm) return a = Answer{}, a.picks = {1}, true;
+            if (d.kind == DecisionKind::Move) {
+                moveAsked = true;
+                a = Answer{};
+                if (variant != 2) a.data = {rift, -1, int(UnitType::WarSun), 1};
+                return true;
+            }
+            return false;
+        };
+        TfResult r = tfRun(c);
+        const int there = target >= 0 ? r.end.systems[size_t(target)].space[f].count(UnitType::WarSun) : -1;
+        const int stayed = rift >= 0 ? r.end.systems[size_t(rift)].space[f].count(UnitType::WarSun) : -1;
+        bool rolled = false;
+        for (const std::string& l : r.log)
+            if (l.find("gravity rift") != std::string::npos || l.find("Gravity rift") != std::string::npos) rolled = true;
+        const bool ok = r.setUp && r.acted && r.refused.empty() &&
+                        (variant == 0 ? moveAsked && there == 1 && !rolled
+                                      : variant == 1 ? moveAsked && stayed == 0 && rolled  // (it may be lost to the roll)
+                                                     : stayed == 1 && there == 0);
+        report(variant == 0 ? "27a the move-0 war sun flies out of a gravity rift, Crucible: no roll (rules 57)"
+                            : variant == 1 ? "27b ... without Crucible it rolls for the rift (rules 57)" : "27c ... rules 56: it stays",
+               ok,
+               std::string("movement ") + (moveAsked ? "asked" : "skipped") + ", " + std::to_string(there) + " war sun in the active system, " +
+                   std::to_string(stayed) + " in the rift" + (rolled ? ", rolled for the rift" : "") +
+                   (r.refused.empty() ? "" : ", REFUSED: " + r.refused[0]));
+    }
+
     std::printf("tfdebug: %d cases, %d wrong\n", done, bad);
     return bad == 0 ? 1 : 0;
 }

@@ -17,6 +17,8 @@ resolution (src/ui/voidfall.cpp) from:
     where it has them, turned on its sphere by the game.
 
 Two packs: voidfall-pc.dat (skies 512 wide, planets 256 x 128) and voidfall-miyoo.dat (half size).
+(0.91.9, 4K) VF_SCALE=2 paints everything twice as large in the same design units (skies 1024 wide, planets 512 x 256,
+noise with one more octave of fine detail) and writes only voidfall-pc.dat - the game picks a halved copy for small tiles.
 A pack is "VFD1", a table of contents and the files (JPEG / PNG) one after another; index.txt in it holds
 each picture's settings for the game.
 
@@ -35,9 +37,14 @@ from PIL import Image
 from scipy import ndimage as ndi
 
 TAU = 2 * math.pi
-BW, BH = 512, 444          # a sky: the hex's box (corner radius 256)
-PW, PH = 256, 128          # a planet's map
-VS = 256                   # a veil (tileable)
+# (0.91.9) the 4K pack: K = VF_SCALE (1 or 2). Shapes are worked out in DESIGN units (a sky's corner radius 256, a field 512
+# across); K only says how many pixels a design unit gets - so the look stays and the detail doubles
+K = int(os.environ.get("VF_SCALE", "1"))
+BW, BH = 512 * K, 444 * K  # a sky: the hex's box (corner radius 256 design units)
+PW, PH = 256 * K, 128 * K  # a planet's map
+VS = 256 * K               # a veil (tileable)
+FS = 512 * K               # a noise field / a turning picture (512 design units across)
+XOCT = int(round(math.log2(K))) if K > 1 else 0  # the extra octaves of fine detail
 
 
 def hexc(s):
@@ -68,12 +75,13 @@ def tnoise(rng, size, base):
     return z[:size, :size]
 
 
-def fbm(seed, size=512, base=4, octaves=7, gain=0.55):
-    """tileable fractal noise, 0..1"""
+def fbm(seed, size=None, base=4, octaves=7, gain=0.55):
+    """tileable fractal noise, 0..1 (size in pixels: K times the design size; K > 1 adds octaves of fine detail)"""
+    size = FS if size is None else size
     rng = np.random.default_rng(seed)
     out = np.zeros((size, size))
     amp, tot, b = 1.0, 0.0, base
-    for _ in range(octaves):
+    for _ in range(octaves + XOCT):
         if b > size // 2:
             break
         out += amp * tnoise(rng, size, b)
@@ -86,12 +94,14 @@ def fbm(seed, size=512, base=4, octaves=7, gain=0.55):
 
 
 def warp(field, dx, dy, amt):
+    amt = amt * K  # (design units -> pixels)
     n = field.shape[0]
     yy, xx = np.mgrid[0:n, 0:n].astype(float)
     return ndi.map_coordinates(field, [yy + (dy - 0.5) * amt, xx + (dx - 0.5) * amt], order=1, mode="grid-wrap")
 
 
-def nebula_field(seed, size=512, warp_amt=90.0, base=3):
+def nebula_field(seed, size=None, warp_amt=90.0, base=3):
+    size = FS if size is None else size
     a = fbm(seed, size, base=base)
     dx = fbm(seed + 1, size, base=2, octaves=5)
     dy = fbm(seed + 2, size, base=2, octaves=5)
@@ -106,18 +116,24 @@ def crop(a, w=BW, h=BH):
 
 def grid(w=BW, h=BH):
     yy, xx = np.mgrid[0:h, 0:w].astype(float)
-    return xx - w / 2 + 0.5, yy - h / 2 + 0.5   # from the centre, in sky pixels (corner radius 256)
+    return (xx - w / 2 + 0.5) / K, (yy - h / 2 + 0.5) / K   # from the centre, in design units (corner radius 256)
+
+
+def centred(S=FS):
+    """(0.91.9) a square picture's pixels from its middle, in design units"""
+    yy, xx = np.mgrid[0:S, 0:S].astype(float)
+    return (xx - S / 2 + 0.5) / K, (yy - S / 2 + 0.5) / K
 
 
 def stars(img, seed, density=0.0016, warm=0.3, big=0.04):
     h, w, _ = img.shape
     rng = np.random.default_rng(seed)
-    n = int(w * h * density)
+    n = int(w * h * density / (K * K))  # (density per design pixel)
     xs, ys = rng.uniform(0, w, n), rng.uniform(0, h, n)
     br = rng.random(n) ** 3
     cols = np.where(rng.random(n)[:, None] < warm, hexc("ffd9b8"), hexc("dcd6ff"))
     for x, y, b, c in zip(xs, ys, br, cols):
-        r = 0.6 + 1.6 * b
+        r = (0.6 + 1.6 * b) * K
         x0, x1 = int(max(0, x - 4 * r)), int(min(w, x + 4 * r + 1))
         y0, y1 = int(max(0, y - 4 * r)), int(min(h, y + 4 * r + 1))
         if x0 >= x1 or y0 >= y1:
@@ -126,8 +142,8 @@ def stars(img, seed, density=0.0016, warm=0.3, big=0.04):
         d = np.hypot(xx + 0.5 - x, yy + 0.5 - y)
         g = np.exp(-(d / (0.55 * r)) ** 2) * (0.35 + 0.65 * b)
         if b > 1 - big:  # a few with a cross flare
-            g = g + 0.5 * b * (np.exp(-np.abs(xx + 0.5 - x) / 0.6) * np.exp(-np.abs(yy + 0.5 - y) / (3.5 * r)) +
-                               np.exp(-np.abs(yy + 0.5 - y) / 0.6) * np.exp(-np.abs(xx + 0.5 - x) / (3.5 * r)))
+            g = g + 0.5 * b * (np.exp(-np.abs(xx + 0.5 - x) / (0.6 * K)) * np.exp(-np.abs(yy + 0.5 - y) / (3.5 * r)) +
+                               np.exp(-np.abs(yy + 0.5 - y) / (0.6 * K)) * np.exp(-np.abs(xx + 0.5 - x) / (3.5 * r)))
         img[y0:y1, x0:x1] = 1 - (1 - img[y0:y1, x0:x1]) * (1 - np.clip(g, 0, 1)[..., None] * c)
     return img
 
@@ -136,7 +152,7 @@ def hatch(img, amt=0.045, period=7.0):
     """the box art's diagonal print lines"""
     h, w, _ = img.shape
     yy, xx = np.mgrid[0:h, 0:w].astype(float)
-    s = 0.5 + 0.5 * np.cos((xx + yy) * TAU / period)
+    s = 0.5 + 0.5 * np.cos((xx + yy) * TAU / (period * K))
     return img * (1 - amt * smooth(0.55, 0.95, s))[..., None]
 
 
@@ -224,9 +240,8 @@ def sky_rift():
 
 def flow_rift():
     """spiral arms of glowing gas round the middle (turned by the game); additive"""
-    S = 512
-    yy, xx = np.mgrid[0:S, 0:S].astype(float)
-    x, y = xx - S / 2 + 0.5, yy - S / 2 + 0.5
+    S = FS
+    x, y = centred(S)
     r, a = np.hypot(x, y), np.arctan2(y, x)
     n = fbm(4111, S, base=6)
     arms = np.clip(np.cos(a * 2 - np.log(r + 10) * 7 + n * 2.5) * 0.5 + 0.5, 0, 1) ** 3
@@ -253,9 +268,8 @@ def sky_supernova(hot="ffb060"):
 
 def flow_corona():
     """flames round a star: rays that turn and flicker (additive, centred)"""
-    S = 512
-    yy, xx = np.mgrid[0:S, 0:S].astype(float)
-    x, y = xx - S / 2 + 0.5, yy - S / 2 + 0.5
+    S = FS
+    x, y = centred(S)
     r, a = np.hypot(x, y), np.arctan2(y, x)
     n = fbm(4311, S, base=8)
     rays = (0.5 + 0.5 * np.cos(a * 9 + n * 4)) ** 4 + 0.6 * (0.5 + 0.5 * np.cos(a * 17 - n * 3)) ** 6
@@ -273,14 +287,15 @@ def sky_nebula():
     return hatch(img)
 
 
-def rocks_layer(seed, n=34, smin=6, smax=26, size=512, warm=True):
-    """tileable asteroids with a warm key light and a magenta rim; RGBA"""
+def rocks_layer(seed, n=34, smin=6, smax=26, size=None, warm=True):
+    """tileable asteroids with a warm key light and a magenta rim; RGBA (smin / smax in design units)"""
+    size = FS if size is None else size
     rng = np.random.default_rng(seed)
     col = np.zeros((size, size, 3))
     alpha = np.zeros((size, size))
     for _ in range(n):
         cx, cy = rng.uniform(0, size, 2)
-        s = smin + (smax - smin) * rng.random() ** 2.2
+        s = (smin + (smax - smin) * rng.random() ** 2.2) * K
         k = rng.integers(5, 9)
         ph = rng.uniform(0, TAU, 4)
         for ox in (-size, 0, size):
@@ -301,7 +316,7 @@ def rocks_layer(seed, n=34, smin=6, smax=26, size=512, warm=True):
                 lx, ly = -dx / (edge + 1e-6), -dy / (edge + 1e-6)
                 lam = np.clip(0.55 * lx + 0.45 * ly + 0.5 * nz, 0, 1)
                 rim = np.clip(-0.6 * lx - 0.5 * ly, 0, 1) * (1 - nz) ** 1.5
-                tex = 0.75 + 0.25 * np.cos(dx * 0.9 + ph[3]) * np.cos(dy * 0.8 - ph[3])
+                tex = 0.75 + 0.25 * np.cos(dx / K * 0.9 + ph[3]) * np.cos(dy / K * 0.8 - ph[3])
                 base = hexc("3a2a4a") * 0.6 + hexc("6a5070") * 0.4
                 c = base * (0.25 + 0.95 * lam * tex)[..., None]
                 if warm:
@@ -444,9 +459,8 @@ def sky_creuss():
 
 
 def flow_spiral(seed, rmp, arms=4, inner=40, outer=250, tight=5.0, amt=1.0):
-    S = 512
-    yy, xx = np.mgrid[0:S, 0:S].astype(float)
-    x, y = xx - S / 2 + 0.5, yy - S / 2 + 0.5
+    S = FS
+    x, y = centred(S)
     r, a = np.hypot(x, y), np.arctan2(y, x)
     n = fbm(seed, S, base=6)
     v = np.clip(np.cos(a * arms + np.log(r + 10) * tight + n * 2) * 0.5 + 0.5, 0, 1) ** 2.5
@@ -479,9 +493,8 @@ def sky_mecatol():
 
 
 def flow_halo():
-    S = 512
-    yy, xx = np.mgrid[0:S, 0:S].astype(float)
-    x, y = xx - S / 2 + 0.5, yy - S / 2 + 0.5
+    S = FS
+    x, y = centred(S)
     r, a = np.hypot(x, y), np.arctan2(y, x)
     n = fbm(1811, S, base=8)
     # fine rays of light round the throne world, some longer than others, fading out
@@ -540,9 +553,9 @@ def sky_hyperlane():
 
 def veil(seed, size=VS):
     """tileable wisps, grey (the game tints and adds them)"""
-    a = nebula_field(seed, size, warp_amt=size * 0.3, base=3)
+    a = nebula_field(seed, size, warp_amt=size / K * 0.3, base=3)
     v = smooth(0.5, 0.95, a) ** 1.3
-    ridge = 1 - np.abs(nebula_field(seed + 5, size, warp_amt=size * 0.25, base=4) - 0.5) * 2
+    ridge = 1 - np.abs(nebula_field(seed + 5, size, warp_amt=size / K * 0.25, base=4) - 0.5) * 2
     v = np.clip(v * (0.55 + 0.6 * ridge ** 3), 0, 1)
     return v
 
@@ -567,6 +580,7 @@ def snoise(seed, freq=2.0, octaves=6, gain=0.52, N=64):
     rng = np.random.default_rng(seed)
     out = np.zeros(P3.shape[:2])
     amp, tot, f = 1.0, 0.0, freq
+    done = 0
     for _ in range(octaves):
         if f > N * 0.45:
             break
@@ -576,6 +590,20 @@ def snoise(seed, freq=2.0, octaves=6, gain=0.52, N=64):
         tot += amp
         amp *= gain
         f *= 2.0
+        done += 1
+    # (0.91.9, the 4K pack) the octaves the 64-cell grid had no room for, from a finer grid of their own (its own random
+    # numbers: the coarse ones above stay as they were, so each world keeps its face)
+    if K > 1:
+        N2 = N * K
+        rng2 = np.random.default_rng(seed + 7000003)
+        while done < octaves and f <= N2 * 0.45:
+            g = rng2.random((N2, N2, N2)).astype(np.float32)
+            c = (P3 * f + N2 / 2).transpose(2, 0, 1)
+            out += amp * ndi.map_coordinates(g, c, order=3, mode="grid-wrap")
+            tot += amp
+            amp *= gain
+            f *= 2.0
+            done += 1
     out /= tot
     lo, hi = np.percentile(out, 1), np.percentile(out, 99)
     return np.clip((out - lo) / (hi - lo + 1e-9), 0, 1)
@@ -791,7 +819,8 @@ def k_cabal(S, s):
     pts = rng.normal(size=(260, 3))
     pts /= np.linalg.norm(pts, axis=1)[:, None]
     flat = P3.reshape(-1, 3)
-    d = np.sort(np.linalg.norm(flat[:, None, :] - pts[None, :, :], axis=2), axis=1)
+    d = np.concatenate([np.sort(np.linalg.norm(flat[i:i + 16384, None, :] - pts[None, :, :], axis=2), axis=1)[:, :2]
+                        for i in range(0, len(flat), 16384)])  # (0.91.9: in pieces - the 4K map is 4x the pixels)
     d1 = d[:, 0].reshape(P3.shape[:2])
     edge = (d[:, 1] - d[:, 0]).reshape(P3.shape[:2])
     rad = 0.1 + 0.05 * snoise(s + 2, freq=3)
@@ -992,8 +1021,8 @@ def cracked(seed, kind, accent, impact=(0.0, 0.0)):
         srng = np.random.default_rng(seed * 1000 + int(sid))
         ox, oy, ang = srng.uniform(0, 512), srng.uniform(0, 512), srng.uniform(0, TAU)
         c, s = math.cos(ang), math.sin(ang)
-        u = (X[m] * c - Y[m] * s + ox) % 512
-        v = (X[m] * s + Y[m] * c + oy) % 512
+        u = ((X[m] * c - Y[m] * s + ox) % 512) * K
+        v = ((X[m] * s + Y[m] * c + oy) % 512) * K
         d = ndi.map_coordinates(neb, [v, u], order=1, mode="grid-wrap")
         d2 = ndi.map_coordinates(neb2, [v, u], order=1, mode="grid-wrap")
         col = SPACE(0.2 + 0.55 * d2)
@@ -1050,10 +1079,10 @@ def cracked(seed, kind, accent, impact=(0.0, 0.0)):
     for _ in range({"planet": 150, "void": 320, "egress": 260}[kind]):
         x, y = erng.uniform(0, BW), erng.uniform(0, BH)
         xi, yi = int(x), int(y)
-        if edge[yi, xi] > 30 * erng.random() + 3:
+        if edge[yi, xi] > 30 * erng.random() + 3:  # (edge: design units)
             continue
-        rr = erng.uniform(0.5, 1.6)
-        y0, y1, x0, x1 = max(0, yi - 5), min(BH, yi + 6), max(0, xi - 5), min(BW, xi + 6)
+        rr = erng.uniform(0.5, 1.6) * K
+        y0, y1, x0, x1 = max(0, yi - 5 * K), min(BH, yi + 6 * K), max(0, xi - 5 * K), min(BW, xi + 6 * K)
         yy, xx = np.mgrid[y0:y1, x0:x1]
         emb[y0:y1, x0:x1] += np.exp(-(np.hypot(xx - x, yy - y) / rr) ** 2) * erng.uniform(0.35, 1.0)
     img = screen(img, hexc("ffa060")[None, None, :] * np.clip(emb, 0, 1)[..., None])
@@ -1081,9 +1110,9 @@ def cyclone(seed, X, Y, arms=3, tight=1.5):
     shear = tight * np.log(r / 60.0)
     c, s = np.cos(shear), np.sin(shear)
     # puffy cloud, its coordinates turned more the further out (the arms drag it round)
-    puff = fbm(seed, 512, base=5, octaves=7, gain=0.6)
-    u = ((X * c - Y * s) * 0.9 + 256) % 512
-    v = ((X * s + Y * c) * 1.6 + 256) % 512
+    puff = fbm(seed, FS, base=5, octaves=7, gain=0.6)
+    u = (((X * c - Y * s) * 0.9 + 256) % 512) * K
+    v = (((X * s + Y * c) * 1.6 + 256) % 512) * K
     p = ndi.map_coordinates(puff, [v, u], order=1, mode="grid-wrap")
     band = 0.5 + 0.5 * np.cos(arms * (th + shear))
     dens = np.clip((0.35 + 0.65 * band) * (0.25 + 0.95 * p), 0, 1)
@@ -1119,9 +1148,7 @@ def sky_te():
 
 def flow_te():
     """the moving layer: wisps of pale cloud (added to the sky), turning round the eye"""
-    S = 512
-    yy, xx = np.mgrid[0:S, 0:S].astype(float)
-    X, Y = xx - S / 2 + 0.5, yy - S / 2 + 0.5
+    X, Y = centred(FS)
     dens, r, th, p = cyclone(9611, X, Y, arms=4, tight=1.8)
     a = smooth(0.5, 0.85, dens) * smooth(70.0, 115.0, r) * smooth(256.0, 160.0, r)
     return np.clip(np.stack([a * 0.38, a * 0.42, a * 0.55], -1), 0, 1)
@@ -1170,7 +1197,7 @@ def tendril_strokes(w, h, seed, n, scale=1.0):
                 spread = w0 * off * 1.6 * math.sin(math.pi * min(1.0, u * 1.3)) + 0.4 * w0 * math.sin(u * 4 + ph)
                 pt = ((px - math.sin(a) * spread) * S, (py - math.cos(a) * spread) * S)
                 if prev is not None:
-                    width = sw * (1 - u) ** 1.25 + 0.7
+                    width = sw * (1 - u) ** 1.25 + 0.7 * K
                     lw = max(1, int(round(width * S)))
                     val = int(255 * (0.55 + 0.45 * (1 - u)) * (0.85 + 0.15 * math.sin(u * 5 + ph)))
                     for d, v in ((dc, val), (da, int(255 * u)), (dt, int(255 * stone))):
@@ -1180,13 +1207,13 @@ def tendril_strokes(w, h, seed, n, scale=1.0):
                 prev = pt
                 seg = ln / steps
                 px, py = px + math.cos(a) * seg, py - math.sin(a) * seg
-    cov = cov.filter(ImageFilter.GaussianBlur(0.8 * S)).resize((w, h), Image.LANCZOS)
+    cov = cov.filter(ImageFilter.GaussianBlur(0.8 * S * K)).resize((w, h), Image.LANCZOS)
     along = along.resize((w, h), Image.LANCZOS)
     tone = tone.resize((w, h), Image.LANCZOS)
     return np.asarray(cov, float) / 255.0, np.asarray(along, float) / 255.0, np.asarray(tone, float) / 255.0
 
 
-def newgame_backdrop(w=1280, h=960):
+def newgame_backdrop(w=1280 * K, h=960 * K):
     """the Voidfall New Game screen: void tendrils sweeping in from the upper right, blue and pink clouds
     swirling low on the left, a teal sea of light along the bottom, stars, the print lines"""
     from PIL import ImageFilter
@@ -1288,10 +1315,12 @@ def main():
         h, w = a.shape[:2]
         if kind == "jpg":
             pc.append((name, jpg(a, q)))
-            mi.append((name, jpg(a, q - 4, w // 2, h // 2)))
+            if K == 1:  # (0.91.9: the 4K pack is the PC's alone - the Miyoo pack stays as it was)
+                mi.append((name, jpg(a, q - 4, w // 2, h // 2)))
         else:
             pc.append((name, png_rgba(a)))
-            mi.append((name, png_rgba(a, w // 2, h // 2)))
+            if K == 1:
+                mi.append((name, png_rgba(a, w // 2, h // 2)))
         if prev:
             im = Image.fromarray(to_u8(a[..., :3] if a.ndim == 3 else a))
             im.thumbnail((256, 256))
@@ -1380,7 +1409,8 @@ def main():
     pc.append(("index.txt", idx))
     mi.append(("index.txt", idx))
     write_pack(os.path.join(out, "voidfall-pc.dat"), pc)
-    write_pack(os.path.join(out, "voidfall-miyoo.dat"), mi)
+    if K == 1:
+        write_pack(os.path.join(out, "voidfall-miyoo.dat"), mi)
 
 
 if __name__ == "__main__":

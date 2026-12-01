@@ -4,7 +4,7 @@
 The action card back (docs/owner/action_card_back_reference.png, sent by the owner) is cut to the card
 and its glow: inside the glowing frame the picture is kept as it is; outside it the glow fades out over
 a few pixels, so the card sits on any background. Two sizes, like the campaign art:
-  action_back-pc.png    (Windows / Steam Deck: drawn at up to 2.25x)
+  action_back-pc.png    (Windows / Steam Deck: 0.91.9 - the whole source, 473 px across, for 4K screens)
   action_back-miyoo.png (the Miyoo's 640 x 480)
 
 usage: gen_card_backs.py OWNER_DIR OUT_DIR
@@ -18,7 +18,7 @@ from PIL import Image
 # the glowing frame of the card in the owner's 603 x 861 picture, and how much glow to keep round it
 FRAME = (81, 87, 521, 804)   # x0, y0, x1, y1
 MARGIN = 16
-SIZES = {"pc": 360, "miyoo": 160}
+SIZES = {"pc": None, "miyoo": 160}  # (0.91.9: None = the source's own size)
 
 
 def main(src_dir, out_dir):
@@ -40,8 +40,9 @@ def main(src_dir, out_dir):
     img = Image.fromarray((np.clip(rgba, 0, 1) * 255 + 0.5).astype(np.uint8), "RGBA")
     os.makedirs(out_dir, exist_ok=True)
     for name, width in SIZES.items():
+        width = width or w
         height = int(round(width * h / w))
-        out = img.resize((width, height), Image.LANCZOS)
+        out = img if width == w else img.resize((width, height), Image.LANCZOS)
         path = os.path.join(out_dir, "action_back-%s.png" % name)
         out.save(path, optimize=True)
         print("wrote", path, out.size)

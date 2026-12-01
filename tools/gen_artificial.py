@@ -38,6 +38,12 @@ import gen_voidfall as vf  # noqa: E402
 import gen_hatred_088 as gh  # noqa: E402  (its review-sheet helpers: hex_tile, render_planet, LAYOUTS)
 from gen_voidfall import (TAU, BW, BH, PW, PH, VS, hexc, ramp, smooth, fbm, crop, grid, screen, polar, snoise, swarp,  # noqa: E402
                           Surf, write_pack, jpg, png_rgba, to_u8, nebula_field)
+from gen_voidfall import K, FS  # noqa: E402  (0.91.9: VF_SCALE - the 4K pack paints everything K times as large)
+
+# (0.91.9) shapes, Pen coordinates and line widths are in DESIGN units: a sky 512 x 444, a veil 256 across. The arrays (grid(),
+# crop(), fbm(), the planets' maps) are K times as large; the Pen draws in design units and hands back masks at K x.
+BW, BH = 512, 444
+VS = 256
 
 # ---------------------------------------------------------------- the palette: a vector screen's phosphors on deep blue-black
 DEEP = ramp([(0.0, "020309"), (0.5, "050a18"), (1.0, "0c1630")])
@@ -46,6 +52,7 @@ TINTS = ["38e8ff", "8a6aff", "2affc8", "ffb03a"]
 
 
 def blur(a, s):
+    s = s * K  # (design units -> pixels)
     if a.ndim == 3:
         return np.stack([ndi.gaussian_filter(a[..., k], s, mode="nearest") for k in range(a.shape[2])], -1)
     return ndi.gaussian_filter(a, s, mode="nearest")
@@ -65,8 +72,8 @@ class Pen:
     """anti-aliased line art: drawn 3x as large on a grey canvas, shrunk (wrap: tileable)"""
 
     def __init__(self, w=BW, h=BH, ss=3):
-        self.w, self.h, self.ss = w, h, ss
-        self.im = Image.new("L", (w * ss, h * ss), 0)
+        self.w, self.h, self.ss = w, h, ss * K  # (design size; drawn ss x the pixel size)
+        self.im = Image.new("L", (int(w * self.ss), int(h * self.ss)), 0)
         self.d = ImageDraw.Draw(self.im)
 
     def line(self, pts, width=1.0, v=255):
@@ -87,7 +94,7 @@ class Pen:
         self.d.polygon([(x * s, y * s) for x, y in pts], fill=int(v))
 
     def mask(self):
-        a = np.asarray(self.im.resize((self.w, self.h), Image.BOX), float) / 255.0
+        a = np.asarray(self.im.resize((int(self.w * K), int(self.h * K)), Image.BOX), float) / 255.0
         return a
 
 
@@ -124,7 +131,7 @@ def isolines(field, levels, width=1.0, gmin=0.03):
     gy, gx = np.gradient(q)
     g = np.maximum(np.hypot(gx, gy), gmin)
     d = np.abs(q - np.round(q)) / g
-    return np.clip(1.0 - d / width, 0, 1) * smooth(gmin * 0.5, gmin * 2.0, np.hypot(gx, gy))
+    return np.clip(1.0 - d / (width * K), 0, 1) * smooth(gmin * 0.5 / K, gmin * 2.0 / K, np.hypot(gx, gy))
 
 
 def stars_points(img, seed, n, tint, big=6, graph=True, brackets=True):
@@ -165,7 +172,7 @@ def stars_points(img, seed, n, tint, big=6, graph=True, brackets=True):
 
 def scan_rows(img, amt=0.05):
     """an 80s screen's faint scan rows"""
-    y = np.arange(img.shape[0])
+    y = np.arange(img.shape[0]) // K
     k = 1 - amt * (y % 3 == 0)
     return img * k[:, None, None]
 
@@ -194,13 +201,13 @@ def veil_a(seed, size=VS):
                 p.line([(x + ox - L, y + oy), (x + ox, y + oy)], 0.6, 120)
                 p.circle(x + ox, y + oy, 0.8, 255)
     m = p.mask()
-    band = fbm(seed + 3, size, base=3, octaves=4)
+    band = fbm(seed + 3, size * K, base=3, octaves=4)
     return np.clip(m * 0.9 + smooth(0.55, 0.9, band) * 0.18, 0, 1)
 
 
 # ---------------------------------------------------------------- nebulae: a flow field
 def curl_field(seed, base_=3):
-    psi = blur(fbm(seed, 512, base=base_, octaves=5), 6)
+    psi = blur(fbm(seed, FS, base=base_, octaves=5), 6)
     gy, gx = np.gradient(psi)
     vx, vy = gy, -gx
     m = np.hypot(vx, vy) + 1e-9
@@ -214,13 +221,13 @@ def streamlines(seed, n=1400, steps=40, h=2.4, width=0.7, base_=3, density=None)
     S = vx.shape[0]
     for _ in range(n):
         x, y = rng.uniform(0, BW), rng.uniform(0, BH)
-        if density is not None and rng.random() > density[int(y) % BH, int(x) % BW]:
+        if density is not None and rng.random() > density[int(y * K) % (BH * K), int(x * K) % (BW * K)]:
             continue
         pts = [(x, y)]
-        for _ in range(steps):
-            ix, iy = int(x) % S, int(y) % S
+        for _ in range(steps):  # (the field is K times as large as the design)
+            ix, iy = int(x * K) % S, int(y * K) % S
             x2, y2 = x + vx[iy, ix] * h * 0.5, y + vy[iy, ix] * h * 0.5
-            ix, iy = int(x2) % S, int(y2) % S
+            ix, iy = int(x2 * K) % S, int(y2 * K) % S
             x, y = x + vx[iy, ix] * h, y + vy[iy, ix] * h
             if not (-4 < x < BW + 4 and -4 < y < BH + 4):
                 break
@@ -295,7 +302,7 @@ def flow_accretion(seed=4111, size=512):
             pts.append((c + math.cos(a) * r, c + math.sin(a) * r))
         p.line(pts, 0.6 + rng.random() * 0.6, 80 + rng.integers(0, 170))
     m = p.mask()
-    rr = np.hypot(*(np.mgrid[0:size, 0:size] - c + 0.5))
+    rr = np.hypot(*((np.mgrid[0:size * K, 0:size * K] + 0.5) / K - c))
     return np.clip(m * smooth(24, 60, rr) * smooth(250, 200, rr), 0, 1)
 
 
@@ -501,7 +508,7 @@ def geodesic_layer(size=512, R=190, tilt=0.5):
         za = (P[a][2] + P[b][2]) / 2
         (pen if za > 0 else back).line([P[a][:2], P[b][:2]], 0.7, 230 if za > 0 else 110)
     m = np.clip(pen.mask() + back.mask() * 0.45, 0, 1)
-    rr = np.hypot(*(np.mgrid[0:size, 0:size] - c + 0.5))
+    rr = np.hypot(*((np.mgrid[0:size * K, 0:size * K] + 0.5) / K - c))
     return m * smooth(70, 110, rr) * 0.5  # (behind the planet: quieter than the links)
 
 
@@ -537,8 +544,8 @@ def sky_sink(seed=5401):
     m = crop(mesh_layer(seed, n=90, maxlen=70, col=MAG, node="ff9ab0", alpha=False))
     rng = np.random.default_rng(seed)
     for _ in range(26):  # blocks of the mesh knocked sideways (corrupted)
-        bx, by = int(rng.uniform(0, BW - 60)), int(rng.uniform(0, BH - 20))
-        bw, bh, sh = int(rng.uniform(20, 90)), int(rng.uniform(3, 14)), int(rng.uniform(-24, 24))
+        bx, by = int(rng.uniform(0, BW - 60) * K), int(rng.uniform(0, BH - 20) * K)
+        bw, bh, sh = int(rng.uniform(20, 90) * K), int(rng.uniform(3, 14) * K), int(rng.uniform(-24, 24) * K)
         m[by:by + bh, bx:bx + bw] = np.roll(m[by:by + bh, bx:bx + bw], sh, axis=1)
     img = add_light(img, m * (smooth(40, 150, r) * 0.75)[..., None])
     img = img * (1 - 0.92 * smooth(110, 40, r))[..., None]
@@ -577,15 +584,15 @@ def sky_corrupt(seed=11401):
     out = img.copy()
     rows = np.where(band.any(axis=1))[0]
     for yy in rows:  # rows inside the band slip sideways and lose a colour channel
-        sh = int(rng.normal(0, 14))
+        sh = int(rng.normal(0, 14) * K)
         cols = band[yy]
         out[yy, cols] = np.roll(img[yy], sh, axis=0)[cols]
         out[yy, cols, rng.integers(0, 3)] *= 0.3
-    noise = rng.random((BH, BW)) ** 6
-    blocks = np.zeros((BH, BW))
+    noise = rng.random((BH * K, BW * K)) ** 6
+    blocks = np.zeros((BH * K, BW * K))
     for _ in range(40):
-        bx, by = int(rng.uniform(0, BW - 30)), int(rng.uniform(0, BH - 8))
-        blocks[by:by + int(rng.uniform(2, 8)), bx:bx + int(rng.uniform(8, 40))] = rng.uniform(0.4, 1)
+        bx, by = int(rng.uniform(0, BW - 30) * K), int(rng.uniform(0, BH - 8) * K)
+        blocks[by:by + int(rng.uniform(2, 8) * K), bx:bx + int(rng.uniform(8, 40) * K)] = rng.uniform(0.4, 1)
     corrupt = (blocks + noise * 0.7) * band
     out = add_light(out, hexc(MAG) * (corrupt * 0.8)[..., None])
     edge = np.clip(1 - np.abs(np.abs(x * 0.55 + y * 0.83 + 20 * np.sin(x / 40.0)) - 46) / 2.0, 0, 1)
@@ -681,7 +688,7 @@ def graticule(step=30.0, width=0.7):
     la, lo = np.degrees(np.arcsin(np.clip(lat(), -1, 1))), np.degrees(lon())
     dl = np.abs(la / step - np.round(la / step)) * step / (180.0 / PH)
     dm = np.abs(lo / step - np.round(lo / step)) * step / (360.0 / PW) * np.cos(np.radians(la))
-    return np.maximum(np.clip(1 - dl / width, 0, 1), np.clip(1 - dm / width, 0, 1) * (np.abs(la) < 78))
+    return np.maximum(np.clip(1 - dl / (width * K), 0, 1), np.clip(1 - dm / (width * K), 0, 1) * (np.abs(la) < 78))
 
 
 def iso_sphere(h, levels, width=0.9, gmin=0.02):
@@ -690,8 +697,8 @@ def iso_sphere(h, levels, width=0.9, gmin=0.02):
     gy, gx = np.gradient(q)
     gx = np.where(np.abs(gx) > levels * 0.5, 0, gx)  # (the seam)
     gm = np.hypot(gx, gy)
-    d = np.abs(q - np.round(q)) / np.maximum(gm, gmin)
-    return np.clip(1 - d / width, 0, 1) * smooth(gmin * 0.5, gmin * 2.0, gm)
+    d = np.abs(q - np.round(q)) / np.maximum(gm, gmin / K)
+    return np.clip(1 - d / (width * K), 0, 1) * smooth(gmin * 0.5 / K, gmin * 2.0 / K, gm)
 
 
 def level_line(h, level, width=1.2):
@@ -699,7 +706,7 @@ def level_line(h, level, width=1.2):
     gy, gx = np.gradient(h)
     gx = np.where(np.abs(gx) > 0.5, 0, gx)
     g = np.maximum(np.hypot(gx, gy), 1e-4)
-    return np.clip(1 - np.abs(h - level) / g / width, 0, 1)
+    return np.clip(1 - np.abs(h - level) / g / (width * K), 0, 1)
 
 
 def nodes_on(h, lo_, hi_, seed, n=60, size=1.0):
@@ -712,7 +719,7 @@ def nodes_on(h, lo_, hi_, seed, n=60, size=1.0):
         if not (lo_ <= h[int(v), int(u)] <= hi_):
             continue
         d = np.hypot((xx - u + PW / 2) % PW - PW / 2, yy - v)
-        out = np.maximum(out, np.exp(-(d / (0.9 * size)) ** 2))
+        out = np.maximum(out, np.exp(-(d / (0.9 * size * K)) ** 2))
         n -= 1
         if n <= 0:
             break
@@ -839,16 +846,16 @@ def k_steel(S, s):
         x, y = rng.integers(0, PW), rng.integers(int(PH * 0.15), int(PH * 0.85))
         for _ in range(rng.integers(2, 5)):
             if rng.random() < 0.5:
-                L = rng.integers(6, 30)
+                L = rng.integers(6, 30) * K
                 xs = (np.arange(L) + x) % PW
-                tr[y, xs] = 1
+                tr[y:y + K, xs] = 1
                 x = (x + L) % PW
             else:
-                L = rng.integers(4, 14)
+                L = rng.integers(4, 14) * K
                 ys = np.clip(np.arange(L) + y, 0, PH - 1)
-                tr[ys, x] = 1
+                tr[ys, x:x + K] = 1
                 y = min(PH - 1, y + L)
-    tr = np.clip(tr + ndi.gaussian_filter(tr, 0.8) * 0.6, 0, 1)
+    tr = np.clip(tr + ndi.gaussian_filter(tr, 0.8 * K) * 0.6, 0, 1)
     S.alb = np.clip(screen(S.alb, hexc(CYAN) * (tr * 0.8)[..., None]), 0, 1)
     S.emis = np.maximum(S.emis, tr * 0.8)
     S.emis_col = CYAN
@@ -944,7 +951,7 @@ def paint_planet(p):
 
 # ---------------------------------------------------------------- the New Game backdrop (the owner's sunset; the game draws it live -
 # this still is only a stand-in for a game without the live scene)
-def newgame_backdrop(w=1280, h=960):
+def newgame_backdrop(w=1280 * K, h=960 * K):
     yy, xx = np.mgrid[0:h, 0:w].astype(float)
     H = h * 0.56
     sky_t = np.clip((H - yy) / H, 0, 1)
@@ -993,10 +1000,12 @@ def main(data, out, prev=None):
         h, w = a.shape[:2]
         if kind == "jpg":
             pc.append((name, jpg(a, q)))
-            mi.append((name, jpg(a, q - 4, w // 2, h // 2)))
+            if K == 1:  # (0.91.9: the 4K pack is the PC's alone)
+                mi.append((name, jpg(a, q - 4, w // 2, h // 2)))
         else:
             pc.append((name, png_rgba(a)))
-            mi.append((name, png_rgba(a, w // 2, h // 2)))
+            if K == 1:
+                mi.append((name, png_rgba(a, w // 2, h // 2)))
         if prev:
             im = Image.fromarray(to_u8(a[..., :3] if a.ndim == 3 else a))
             im.thumbnail((256, 256))
@@ -1101,7 +1110,8 @@ def main(data, out, prev=None):
     pc.append(("index.txt", idx))
     mi.append(("index.txt", idx))
     write_pack(os.path.join(out, "artificial-pc.dat"), pc)
-    write_pack(os.path.join(out, "artificial-miyoo.dat"), mi)
+    if K == 1:
+        write_pack(os.path.join(out, "artificial-miyoo.dat"), mi)
 
 
 # ---------------------------------------------------------------- the review sheet

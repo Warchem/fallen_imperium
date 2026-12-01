@@ -2081,6 +2081,9 @@ namespace {
 bool riftRolls(const Game& g, int p, int s) {
     if ((g.modules & kModThundersEdge) && relicHeld(g, p, "circletofthevoid")) return false;  // Circlet of the Void
     if ((g.modules & kModDiscordant) && p >= 0 && p < g.numPlayers && isFaction(g, p, "nivyn")) return false;  // Celestial Guides (Nivyn)
+    // (fixes 57) Twilight's Fall's Crucible card: "Your ships do not roll for gravity rifts" - the printed ones too (before 57 only the
+    // Dimensional Tears went without a roll; the printed rifts below returned first)
+    if (g.fixes >= 57 && tfOn(g) && tfAbility(g, p, tfa::Crucible)) return false;
     if ((g.modules & kModDiscordant) && s == g.dsWound) return true;  // the Wound is a gravity rift
     if (nivynRift(g, s)) return true;                                  // (fixes 29) the Nivyn home
     if (g.systems[s].d().anomalies & kRift) return true;
@@ -2820,7 +2823,8 @@ Reach shipReachCore(const Game& g, int p, int from, int to, UnitType t, int bonu
     if (from == to) return r;
     if (mawBlocks(g, p, from)) return r;  // (0.82.3) The Maw (Nivyn monument): other players' ships can't move out of it
     int mv = moveValue(g, p, from, t);
-    if ((mv <= 0 && !(bonus > 0 && zeroMoveShip(g, p, t))) || !canEnter(g, p, to)) return r;  // (fixes 50: a printed 0 + a bonus)
+    // (fixes 50: a printed 0 + a bonus; fixes 57: or a gravity rift's +1 - the routes below decide)
+    if ((mv <= 0 && !((bonus > 0 || g.fixes >= 57) && zeroMoveShip(g, p, t))) || !canEnter(g, p, to)) return r;
     // Spatial Conduit Cylinder: the active system is adjacent to every system with the active player's units.
     // (0.44.7, fixes 11: routeNeighbors has it - the routing below rolls for rifts)
     if (g.fixes < 11 && g.fx.conduit && p == g.activePlayer && to == g.activeSystem && hasUnits(g, p, from)) {
@@ -2916,7 +2920,7 @@ namespace {
 Reach shipReachViaCore(const Game& g, int p, int from, const std::vector<int>& via, int to, UnitType t, int bonus, std::string* why) {
     Reach r;
     const int mv = moveValue(g, p, from, t);
-    if (mv <= 0 && !(bonus > 0 && zeroMoveShip(g, p, t))) {  // (fixes 50: a printed 0 + a bonus)
+    if (mv <= 0 && !((bonus > 0 || g.fixes >= 57) && zeroMoveShip(g, p, t))) {  // (fixes 50: a printed 0 + a bonus; 57: or a rift)
         if (why) *why = "It can't move.";
         return r;
     }

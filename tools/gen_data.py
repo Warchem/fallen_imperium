@@ -419,7 +419,8 @@ for u in load("data/units/monuments.json"):
 # origins are in kTfUpgrades.
 tf_units_all = {u["id"]: u for u in load_tf("data/units/twilights_fall.json")}
 # (0.89.2) an obvious misspelling in the source: the card is "The Dragon, Freed" (its id is tf-dragonfreed; New Dawn spells it so too)
-TF_NAME_FIX = {"The Dragon, Fred": "The Dragon, Freed"}
+# (0.91.9, owner 2026-12-01: "change the name of the Twilight Fall's Warsun name to Warsun (TF)") - the starting war sun
+TF_NAME_FIX = {"The Dragon, Fred": "The Dragon, Freed", "Twilight Fall War Sun": "Warsun (TF)"}
 for _u in tf_units_all.values():
     _u["name"] = TF_NAME_FIX.get(_u.get("name"), _u.get("name"))
 tf_decks = {d["alias"]: d for d in load_tf("data/decks/twilights_fall.json")}

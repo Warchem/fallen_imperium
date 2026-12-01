@@ -275,6 +275,71 @@ const Grey* texGrey(const std::string& name) {
     return &g;
 }
 
+// (0.91.9) the 4K packs paint every picture twice as large: a tile drawn smaller than its pictures samples a halved copy
+// (2 x 2 averages, made once and kept with the pack) so nothing shimmers zoomed out. lodFor: how many halvings bring a picture
+// to about a texel and a half per pixel (never below 16 texels across).
+int lodFor(int w, float texelsPerPixel) {
+    int l = 0;
+    while (texelsPerPixel > 1.5f && (w >> (l + 1)) >= 16 && l < 6) {
+        texelsPerPixel *= 0.5f;
+        ++l;
+    }
+    return l;
+}
+const Tex* texRgbLevel(const std::string& name, int level) {
+    if (level <= 0) return texRgb(name);
+    Pack& p = pack();
+    const std::string key = name + "@" + std::to_string(level);
+    auto it = p.rgb.find(key);
+    if (it != p.rgb.end()) return it->second.ok() ? &it->second : nullptr;
+    const Tex* up = texRgbLevel(name, level - 1);
+    Tex& t = p.rgb[key];
+    if (!up) return nullptr;
+    t.w = std::max(1, up->w / 2);
+    t.h = std::max(1, up->h / 2);
+    t.px.resize(size_t(t.w) * size_t(t.h));
+    for (int y = 0; y < t.h; ++y) {
+        const uint32_t* r0 = &up->px[size_t(std::min(up->h - 1, 2 * y)) * size_t(up->w)];
+        const uint32_t* r1 = &up->px[size_t(std::min(up->h - 1, 2 * y + 1)) * size_t(up->w)];
+        for (int x = 0; x < t.w; ++x) {
+            const int x0 = std::min(up->w - 1, 2 * x), x1 = std::min(up->w - 1, 2 * x + 1);
+            const uint32_t q[4] = {r0[x0], r0[x1], r1[x0], r1[x1]};
+            uint32_t out = 0;
+            for (int sh = 0; sh < 32; sh += 8) {
+                uint32_t sum = 2;
+                for (uint32_t c : q) sum += (c >> sh) & 255u;
+                out |= (sum >> 2) << sh;
+            }
+            t.px[size_t(y) * size_t(t.w) + size_t(x)] = out;
+        }
+    }
+    return &t;
+}
+const Grey* texGreyLevel(const std::string& name, int level) {
+    if (level <= 0) return texGrey(name);
+    Pack& p = pack();
+    const std::string key = name + "@" + std::to_string(level);
+    auto it = p.grey.find(key);
+    if (it != p.grey.end()) return it->second.ok() ? &it->second : nullptr;
+    const Grey* up = texGreyLevel(name, level - 1);
+    Grey& g = p.grey[key];
+    if (!up) return nullptr;
+    g.w = std::max(1, up->w / 2);
+    g.h = std::max(1, up->h / 2);
+    g.v.resize(size_t(g.w) * size_t(g.h));
+    for (int y = 0; y < g.h; ++y) {
+        const uint8_t* r0 = &up->v[size_t(std::min(up->h - 1, 2 * y)) * size_t(up->w)];
+        const uint8_t* r1 = &up->v[size_t(std::min(up->h - 1, 2 * y + 1)) * size_t(up->w)];
+        for (int x = 0; x < g.w; ++x) {
+            const int x0 = std::min(up->w - 1, 2 * x), x1 = std::min(up->w - 1, 2 * x + 1);
+            g.v[size_t(y) * size_t(g.w) + size_t(x)] = uint8_t((int(r0[x0]) + r0[x1] + r1[x0] + r1[x1] + 2) >> 2);
+        }
+    }
+    return &g;
+}
+// the level for a picture centred on a tile of corner radius R whose half width spans the tile's (skies, turning pictures, masks)
+int lodCentred(int w, float R) { return lodFor(w, float(w) * 0.5f / std::max(1.f, R)); }
+
 // ------------------------------------------------------------------ pixels
 inline uint32_t lerpRGB(uint32_t a, uint32_t b, uint32_t w) {  // w 0..256: b's share
     const uint32_t rb = (((a & 0xFF00FFu) * (256 - w) + (b & 0xFF00FFu) * w) >> 8) & 0xFF00FFu;
@@ -431,6 +496,8 @@ const VeilPlane* veilPlane(const std::string& name, float R) {
     VeilPlane& p = cache[key];
     const Grey* g = texGrey(name);
     if (!g) return nullptr;
+    g = texGreyLevel(name, lodFor(g->w, float(g->w) / float(n)));  // (0.91.9)
+    if (!g) return nullptr;
     p.n = n;
     p.v.resize(size_t(n) * size_t(n));
     const float k = float(g->w) / float(n);  // texels per pixel (the veil is square, a power of two)
@@ -456,6 +523,7 @@ struct PlanetDraw {
     float x = 0, y = 0, r = 0;  // in the tile's pixels
     bool dim = false;
     bool station = false;  // Thunder's Edge (0.34.0): painted as a space station (drawStation)
+    int lv = 0;            // (0.91.9) which halving of its maps it is painted from (lodFor: small planets, small copies)
     int bx = 0, by = 0, bw = 0, bh = 0;
     std::vector<PlanetPix> lut;
     // (0.32.1) the planet as last painted, kept until it has turned by a texel (or its glow moved)
@@ -604,6 +672,7 @@ void buildBase(Built& b, const retro::Tile& t, float R, Pack& pk) {
     b.sky = sit != pk.skies.end() ? &sit->second : nullptr;
     b.hyper = sn && !std::strcmp(sn, "hyper");
     const Tex* sky = b.sky ? texRgb(b.sky->name) : nullptr;
+    if (sky) sky = texRgbLevel(b.sky->name, lodCentred(sky->w, R));  // (0.91.9: a halved copy when the tile is small)
     // the sky fills the hex's box: (-R, -sqrt3/2 R) .. (R, sqrt3/2 R); starfields are mirrored by the seed
     const uint32_t hs = hash32(t.seed * 7919u + 17u);
     const bool fx = b.sky && b.sky->name.compare(0, 4, "star") == 0 && (hs & 1u);
@@ -668,7 +737,8 @@ void buildBase(Built& b, const retro::Tile& t, float R, Pack& pk) {
     // (0.43.1) the pulse mask's pixels (the Fracture's cracks), sampled like the sky
     b.pulse.clear();
     if (b.sky && !b.sky->pulseMask.empty())
-        if (const Grey* pm = texGrey(b.sky->pulseMask)) {
+        if (const Grey* pm0 = texGrey(b.sky->pulseMask)) {
+            const Grey* pm = texGreyLevel(b.sky->pulseMask, lodCentred(pm0->w, R));
             const float pk = float(pm->w) * 0.5f / R;
             for (int y = 0; y < b.H; ++y) {
                 const float dy = float(y) + 0.5f - b.cy;
@@ -711,6 +781,10 @@ void buildBase(Built& b, const retro::Tile& t, float R, Pack& pk) {
         pd.dim = p.dim;
         pd.station = (ti::kPlanets[p.id].flags & ti::kPlanetStation) != 0;
         const Tex* alb = pd.rec && !pd.station ? texRgb("p_" + pd.rec->key) : nullptr;
+        if (alb) {  // (0.91.9) the map halved until a pixel of the planet's middle covers about a texel and a half
+            pd.lv = lodFor(alb->w, float(alb->w) / (6.2832f * pd.r));
+            alb = texRgbLevel("p_" + pd.rec->key, pd.lv);
+        }
         if (alb) buildPlanet(pd, *alb, b.W, b.H);
         // its atmosphere's glow, into the sky
         if (pd.rec && pd.rec->hasAtmo && !pd.station) {
@@ -789,6 +863,13 @@ void buildBase(Built& b, const retro::Tile& t, float R, Pack& pk) {
 }
 
 // ---- the moving parts
+// (0.91.9) a moving layer's picture, halved for a small tile (the same level for its speed and its drawing)
+const Tex* flowTex(const Sky& s, float R) {
+    const Tex* fl = texRgb(s.flow);
+    if (!fl) return nullptr;
+    const float tpp = s.motion == Turn ? float(fl->w) * 0.5f / std::max(1.f, R) : float(fl->w) / (2.4f * std::max(1.f, R));
+    return texRgbLevel(s.flow, lodFor(fl->w, tpp));
+}
 // Where the moving layer is now, in whole pixels (or turn steps): the layer is only redrawn when this changes.
 int64_t flowKeyOf(const Built& b, const Sky& s, uint32_t now) {
     const float t = float(now % 3600000u) / 1000.f;
@@ -799,7 +880,7 @@ int64_t flowKeyOf(const Built& b, const Sky& s, uint32_t now) {
     }
     if (s.motion == Turn) return int64_t(std::floor(s.speed * 0.25f * t * b.R * 0.9f));  // a pixel at the rim
     if (s.motion == Static) return int64_t(now / 70u);  // (0.88.0) the grain: a new roll 14 times a second
-    const Tex* fl = texRgb(s.flow);
+    const Tex* fl = flowTex(s, b.R);
     if (!fl) return 0;
     const float tk = float(fl->w) / (2.4f * b.R);
     return int64_t(std::floor(s.speed * float(fl->w) / 90.f * t / tk));  // slide: a pixel at a time
@@ -863,6 +944,8 @@ void drawFlowOf(Built& b, const Sky& s, uint32_t now, uint32_t* px) {
         // again every step, the rows flicker in pairs like a bad picture, and a band of brighter noise rolls up the cloud
         const Grey* m = texGrey(s.flow);
         if (!m) return;
+        m = texGreyLevel(s.flow, lodCentred(m->w, b.R));  // (0.91.9)
+        if (!m) return;
         const float tk = float(m->w) * 0.5f / b.R;
         const uint32_t step = now / 70u;
         const int roll = int((now / 30u) % uint32_t(std::max(1, b.H + 40))) - 20;
@@ -887,7 +970,7 @@ void drawFlowOf(Built& b, const Sky& s, uint32_t now, uint32_t* px) {
         }
         return;
     }
-    const Tex* fl = texRgb(s.flow);
+    const Tex* fl = flowTex(s, b.R);
     if (!fl) return;
     if (s.motion == Turn) {
         const float w = s.speed * 0.25f * t;  // radians
@@ -1047,10 +1130,10 @@ void drawStars(Built& b, uint32_t now, Canvas& f) {
 void drawPlanet(PlanetDraw& pd, uint32_t now, Canvas& f, int W) {
     if (!pd.rec || pd.lut.empty()) return;
     const PlanetRec& r = *pd.rec;
-    const Tex* alb = texRgb("p_" + r.key);
+    const Tex* alb = texRgbLevel("p_" + r.key, pd.lv);
     if (!alb) return;
-    const Grey* em = r.hasE ? texGrey("e_" + r.key) : nullptr;
-    const Grey* cl = r.hasC ? texGrey("c_" + r.key) : nullptr;
+    const Grey* em = r.hasE ? texGreyLevel("e_" + r.key, pd.lv) : nullptr;
+    const Grey* cl = r.hasC ? texGreyLevel("c_" + r.key, pd.lv) : nullptr;
     const uint32_t per = uint32_t(std::max(4.f, r.period) * 1000.f);
     const int turn = int(int64_t(now % per) * int64_t(alb->w) * 256 / int64_t(per));
     const int turnC = int(int64_t(now % (per * 4 / 5)) * int64_t(cl ? cl->w : 1) * 256 / int64_t(per * 4 / 5));

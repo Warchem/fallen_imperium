@@ -41,12 +41,19 @@ import gen_voidfall as vf  # noqa: E402  (only number helpers: noise, the pack w
 from gen_voidfall import (TAU, BW, BH, PW, PH, VS, hexc, smooth, fbm, crop, grid, snoise, swarp,  # noqa: E402
                           write_pack, jpg, png_rgba, to_u8, nebula_field)
 from gen_artificial import Pen  # noqa: E402  (anti-aliased line art helper)
+from gen_voidfall import K, FS  # noqa: E402  (0.91.9: VF_SCALE - the 4K pack paints everything K times as large)
+
+# (0.91.9) shapes, Pen coordinates and line widths are in DESIGN units: a sky 512 x 444, a veil 256 across. The arrays (grid(),
+# crop(), fbm(), the planets' maps) are K times as large; the Pen draws in design units and hands back masks at K x.
+BW, BH = 512, 444
+VS = 256
 
 # ---------------------------------------------------------------- ink, bone, blood
 INK, BONE, BONE2, ASHC, BLOOD, EMBER, GREEN = "050202", "e6dac4", "b4a892", "6e665c", "a00e0a", "ff4014", "3fd86a"
 
 
 def blur(a, s):
+    s = s * K  # (design units -> pixels)
     if a.ndim == 3:
         return np.stack([ndi.gaussian_filter(a[..., k], s, mode="nearest") for k in range(a.shape[2])], -1)
     return ndi.gaussian_filter(a, s, mode="nearest")
@@ -74,7 +81,9 @@ def etch(B, psi, g=None, gmin=1e-3):
     if g is None:
         gy, gx = np.gradient(psi)
         g = np.hypot(gx, gy)
-    g = np.maximum(g, gmin)
+    else:
+        g = g / K  # (a slope worked out in design units -> per pixel)
+    g = np.maximum(g, gmin / K)
     f = np.abs(psi - np.round(psi)) * 2.0
     B = np.clip(B, 0, 1)
     return np.clip((B - f) / (2.0 * g) + 0.5, 0, 1) * (B > 0.01)
@@ -98,7 +107,7 @@ def stipple(dens, seed, rmin=0.5, rmax=1.2, n=1600):
     for _ in range(n):
         x, y = rng.uniform(0, w), rng.uniform(0, h)
         if rng.random() < dens[int(y), int(x)]:
-            p.circle(x, y, rng.uniform(rmin, rmax))
+            p.circle(x / K, y / K, rng.uniform(rmin, rmax))  # (dens: pixels; the Pen: design units)
     return p.mask()
 
 
@@ -310,7 +319,7 @@ def sky_static(seed, face=False):
     D = crop(nebula_field(seed, warp_amt=110, base=3))
     x, y = grid()
     cloud = smooth(0.4, 0.62, D)
-    lit = np.clip((blur(D, 6) - np.roll(np.roll(blur(D, 6), 9, 0), 9, 1)) * 6 + 0.5, 0, 1)  # lit from the upper left
+    lit = np.clip((blur(D, 6) - np.roll(np.roll(blur(D, 6), 9 * K, 0), 9 * K, 1)) * 6 + 0.5, 0, 1)  # lit from the upper left
     img = scratch(img, etch(0.32 * cloud * (1 - lit), (x * 0.74 + y * 0.67) / 3.2), BONE2, 0.75)
     from gen_artificial import isolines
     rims = isolines(D, 5, 0.9) * smooth(0.3, 0.45, D)
@@ -348,8 +357,7 @@ def sky_spiral(seed, arms=30, tight=2.6):
 
 def flow_spiral(arms=22, tight=1.6, size=512):
     """the turning layer: a finer spiral the other way (against the one below it, the eye reads a pull inwards)"""
-    yy, xx = np.mgrid[0:size, 0:size].astype(float)
-    x, y = xx - size / 2 + 0.5, yy - size / 2 + 0.5
+    x, y = vf.centred(size * K)
     r, a = np.hypot(x, y), np.arctan2(y, x)
     psi, g = spiral_psi(r, -a, arms, tight)
     m = etch_px(0.8 * smooth(40, 80, r) * smooth(255, 150, r), psi, g) * 0.55
@@ -392,9 +400,10 @@ def flow_corona(seed=4311, size=512):
 # ---------------------------------------------------------------- asteroid fields: an ossuary - bone shards, teeth, vertebrae
 def bone_layer(seed, n=18, size=512):
     rng = np.random.default_rng(seed)
-    yy, xx = np.mgrid[0:size, 0:size].astype(float)
-    col = np.zeros((size, size, 3))
-    alpha = np.zeros((size, size))
+    yy, xx = np.mgrid[0:size * K, 0:size * K].astype(float)
+    yy, xx = (yy + 0.5) / K - 0.5, (xx + 0.5) / K - 0.5  # (design units)
+    col = np.zeros((size * K, size * K, 3))
+    alpha = np.zeros((size * K, size * K))
     for i in range(n):
         cx, cy = rng.uniform(0, size), rng.uniform(0, size)
         s = rng.uniform(14, 34)
@@ -428,7 +437,7 @@ def bone_layer(seed, n=18, size=512):
         lines = etch(np.clip(1 - tone * 0.9, 0, 1), ((xx - cx) * math.cos(rot + 1) + (yy - cy) * math.sin(rot + 1)) / 2.6)
         boneTone = hexc(BONE) * (0.9 + 0.1 * tone)[..., None]
         piece = boneTone * (1 - lines * 0.85)[..., None] + hexc(INK) * (lines * 0.85)[..., None]
-        edge = np.clip(m - ndi.binary_erosion(m > 0.5, iterations=1).astype(float), 0, 1)
+        edge = np.clip(m - ndi.binary_erosion(m > 0.5, iterations=K).astype(float), 0, 1)
         piece = piece * (1 - edge * 0.95)[..., None]
         col = col * (1 - m)[..., None] + piece * m[..., None]
         alpha = np.maximum(alpha, m)
@@ -616,8 +625,7 @@ def sky_fort(seed=1801):
 
 def flow_searchlights(size=512):
     """the turning layer: two pale searchlight beams (light, not ink)"""
-    yy, xx = np.mgrid[0:size, 0:size].astype(float)
-    x, y = xx - size / 2 + 0.5, yy - size / 2 + 0.5
+    x, y = vf.centred(size * K)
     r, a = np.hypot(x, y), np.arctan2(y, x)
     beam = np.zeros_like(r)
     for a0 in (0.4, 0.4 + math.pi * 0.95):
@@ -779,6 +787,12 @@ def lat():
     return vf.P3[..., 1]
 
 
+def speckle(seed, p):
+    """(0.91.9) points scattered over a planet's map: drawn per DESIGN texel, so the 4K map has as many (each K x K)"""
+    r = (np.random.default_rng(seed).random((PH // K, PW // K)) > p).astype(float)
+    return np.kron(r, np.ones((K, K))) if K > 1 else r
+
+
 def paper(tone, tint=BONE):
     return np.clip(hexc(tint) * np.clip(tone, 0, 1)[..., None], 0, 1)
 
@@ -803,7 +817,7 @@ def k_drowned(S, s):  # ocean: black water over it all; pale continents; a few d
     h = swarp(s, freq=1.6)
     land = smooth(0.55, 0.6, h)
     S.alb = paper(0.22 + 0.62 * land + 0.08 * snoise(s + 1, freq=5))
-    S.emis = (np.random.default_rng(s).random((PH, PW)) > 0.996) * (1 - land) * 0.6
+    S.emis = speckle(s, 0.996) * (1 - land) * 0.6
 
 
 def k_withered(S, s):  # lush / jungle: dead forests - mottled, rotting patches
@@ -880,15 +894,15 @@ def k_husk(S, s):  # steel: a dead machine world - plates, seams, a few red ligh
     la, lo = np.degrees(np.arcsin(np.clip(lat(), -1, 1))), np.degrees(np.arctan2(vf.P3[..., 0], vf.P3[..., 2]))
     seams = np.maximum(smooth(0.6, 0.0, np.abs(la / 9 - np.round(la / 9)) * 9), smooth(0.9, 0.0, np.abs(lo / 12 - np.round(lo / 12)) * 12 * np.cos(np.radians(la))))
     S.alb = paper(0.38 + 0.15 * snoise(s, 6) - 0.25 * seams, "b8b8b8")
-    S.emis = (np.random.default_rng(s).random((PH, PW)) > 0.994).astype(float)
+    S.emis = speckle(s, 0.994)
 
 
 def k_bastion(S, s):  # Mecatol Rex: the last fortress world - walls in rings, its fires
     la, lo = np.degrees(np.arcsin(np.clip(lat(), -1, 1))), np.degrees(np.arctan2(vf.P3[..., 0], vf.P3[..., 2]))
     walls = smooth(0.8, 0.0, np.abs(la / 15 - np.round(la / 15)) * 15) + smooth(1.2, 0.0, np.abs(lo / 20 - np.round(lo / 20)) * 20 * np.cos(np.radians(la)))
     S.alb = paper(0.3 + 0.55 * np.clip(walls, 0, 1), "d8ccb0")
-    fires = (np.random.default_rng(s).random((PH, PW)) > 0.985) * 1.0
-    S.emis = np.clip(ndi.gaussian_filter(fires, 0.6) * 3, 0, 1)
+    fires = speckle(s, 0.985)
+    S.emis = np.clip(ndi.gaussian_filter(fires, 0.6 * K) * 3, 0, 1)
     S.emis_col = "ff7a2a"
 
 
@@ -1030,10 +1044,12 @@ def main(data, out, prev=None):
         h, w = a.shape[:2]
         if kind == "jpg":
             pc.append((name, jpg(a, q)))
-            mi.append((name, jpg(a, q - 4, w // 2, h // 2)))
+            if K == 1:  # (0.91.9: the 4K pack is the PC's alone)
+                mi.append((name, jpg(a, q - 4, w // 2, h // 2)))
         else:
             pc.append((name, png_rgba(a)))
-            mi.append((name, png_rgba(a, w // 2, h // 2)))
+            if K == 1:
+                mi.append((name, png_rgba(a, w // 2, h // 2)))
         if prev:
             im = Image.fromarray(to_u8(a[..., :3] if a.ndim == 3 else a))
             im.thumbnail((256, 256))
@@ -1126,7 +1142,8 @@ def main(data, out, prev=None):
     pc.append(("index.txt", idx))
     mi.append(("index.txt", idx))
     write_pack(os.path.join(out, "hatred-pc.dat"), pc)
-    write_pack(os.path.join(out, "hatred-miyoo.dat"), mi)
+    if K == 1:
+        write_pack(os.path.join(out, "hatred-miyoo.dat"), mi)
 
 
 # ---------------------------------------------------------------- the review sheet: the skies in their hexes, the planets engraved
