@@ -146,6 +146,7 @@ Cmd shifted(const Cmd& in, int dx, int dy) {
         case Op::Circle:
         case Op::Ring:
         case Op::Art:
+        case Op::Light:
             k.f[0] += fx, k.f[1] += fy;
             break;
         case Op::Masked:
@@ -256,6 +257,7 @@ void replayRange(Canvas& c, const DrawList& l, size_t from, size_t to, int dx, i
             case Op::RoundFrame: c.pxFrameRoundRect(k.i[0], k.i[1], k.i[2], k.i[3], k.i[4], k.i[5], k.color, k.alpha); break;
             case Op::Line: c.pxLine(k.f[0], k.f[1], k.f[2], k.f[3], k.color, k.f[4], k.alpha); break;
             case Op::Circle: c.pxCircle(k.f[0], k.f[1], k.f[2], k.color, k.alpha); break;
+            case Op::Light: c.pxLight(k.f[0], k.f[1], k.f[2], k.color, k.i[0], k.i[1], k.i[2]); break;  // (0.91.8)
             case Op::Ring: c.pxRing(k.f[0], k.f[1], k.f[2], k.f[3], k.color, k.alpha); break;
             case Op::Polygon: {
                 xs.resize(size_t(k.i[1]));

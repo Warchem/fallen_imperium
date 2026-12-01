@@ -1,3 +1,4 @@
+#include "ui/motion.h"
 #include "ui/retro.h"
 #include "ui/voidfall.h"
 #include "ui/space_battle.h"
@@ -118,6 +119,33 @@ float hashF(uint32_t h, int k) {  // 0..1 from a hash, k-th draw
 }  // namespace
 
 struct SpaceBattle::Impl {
+    bool lightsOn = std::getenv("TI4_NOLIGHTS") == nullptr;  // (0.91.8: TI4_NOLIGHTS=1 - test only - leaves them out)
+    // (0.91.8, Step 4 part 2) a small screen shake on big hits (a ship blowing up, a war sun's beam, a slug from orbit): the
+    // whole fight jolts a few units and settles in ~0.45 s; none with Motion: Reduced. From the time alone, so a frame drawn
+    // twice (or recorded for the graphics card) shakes the same.
+    float shakeAmp = 0.f;
+    uint32_t shakeAt = 0;
+    float shakeNow(uint32_t now) const {
+        if (shakeAmp <= 0.f || int32_t(now - shakeAt) < 0) return 0.f;
+        const float t = float(now - shakeAt) / 450.f;
+        return t >= 1.f ? 0.f : shakeAmp * (1.f - t) * (1.f - t);
+    }
+    void shake(float amp, uint32_t now) {
+        if (motion::reduced()) return;
+        if (amp > shakeNow(now)) shakeAmp = amp, shakeAt = now;
+    }
+    void shakeOffset(uint32_t now, int& dx, int& dy) const {
+        dx = dy = 0;
+        const float a = shakeNow(now);
+        if (a < 0.5f) return;
+        const uint32_t step = (now - shakeAt) / 33u;  // (a new jolt every frame or two)
+        uint32_t h = (step + 1u) * 2654435761u ^ shakeAt * 2246822519u;
+        h ^= h >> 15;
+        h *= 2246822519u;
+        h ^= h >> 13;
+        dx = int(std::lround((float(h & 1023u) / 511.5f - 1.f) * a));
+        dy = int(std::lround((float((h >> 10) & 1023u) / 511.5f - 1.f) * a * 0.8f));
+    }
     struct Ship {
         int side = 0;
         UnitType t = UnitType::Fighter;
@@ -606,6 +634,7 @@ struct SpaceBattle::Impl {
         b.born = now;
         b.life = life;
         booms.push_back(b);
+        if (kind == Big) shake(std::min(6.f, 1.5f + r * 26.f), now);  // (0.91.8)
         if (kind == Big) audio::play(audio::Sfx::Explosion, std::min(1.2f, 0.6f + r * 3.f), x * 0.7f);  // a ship goes
     }
 
@@ -1068,6 +1097,7 @@ struct SpaceBattle::Impl {
                 if (s.chargeAt && int32_t(now - s.chargeAt) >= 600) {
                     const int tg = pickTarget(s.side, s.x, s.y, 0, false);
                     beam(Rainbow, int(&s - &ships[0]), tg, 650, 0, now);
+                    shake(3.f, now);  // (0.91.8: the war sun fires)
                     s.chargeAt = 0;
                     s.nextFire = now + 3000 + uint32_t(rng.i(900));
                 }
@@ -1137,6 +1167,7 @@ struct SpaceBattle::Impl {
             if (int32_t(now - s.arrive) >= 0) {
                 if (s.kind == Tracer) puff(s.x1, s.y1, now);
                 else if (s.kind == Gauss) {  // the slug strikes: a blinding flash, fire and a spray of sparks
+                    shake(2.5f, now);  // (0.91.8)
                     boom(Flash, s.x1, s.y1, 0.07f, 260, now);
                     boom(Fire, s.x1, s.y1, 0.045f, 520, now);
                     sparks(s.x1, s.y1, 14, 0.7f, now, rgb(200, 235, 255));
@@ -1873,6 +1904,80 @@ struct SpaceBattle::Impl {
             }
     }
 
+    // (0.91.8, Step 4 part 2: glow and light) What fires or burns lights up the ships and the space round it: each shot in
+    // flight, each beam (along it, brightest where it lands), each explosion while it burns, the shock rings, a war sun
+    // charging. The strongest 24 are laid on (Canvas::light - lights for the graphics card), before the tileset's pass, so
+    // Retrowave's chunky pixels and the painted grade take them in as they do everything else.
+    void drawLights(Canvas& c, uint32_t now) {
+        if (!lightsOn) return;
+        struct L {
+            float x, y, r;
+            uint32_t col;
+            int st;
+        };
+        std::vector<L> v;
+        auto add = [&](float x, float y, float r, uint32_t col, float st) {
+            if (st > 0.02f && r > 0.5f) v.push_back(L{x, y, r, col, int(std::min(255.f, st * 255.f))});
+        };
+        for (const Shot& s : shots) {
+            if (int32_t(now - s.born) < 0) continue;
+            const float k = std::min(1.f, float(int32_t(now - s.born)) / float(std::max<uint32_t>(1, s.arrive - s.born)));
+            const float x = X(s.x0 + (s.x1 - s.x0) * k), y = Y(s.y0 + (s.y1 - s.y0) * k);
+            switch (s.kind) {
+                case Laser: add(x, y, 0.09f * R, s.col, 0.45f); break;
+                case Rail: add(x, y, 0.12f * R, rgb(200, 230, 255), 0.5f); break;
+                case Missile:
+                case Torpedo:
+                case Rocket: add(x, y, 0.08f * R, rgb(255, 170, 80), 0.45f); break;
+                case Bolt: add(x, y, 0.11f * R, s.col, 0.55f); break;
+                case RedBolt: add(x, y, 0.09f * R, s.col, 0.45f); break;
+                case Gauss: add(x, y, 0.2f * R, rgb(150, 200, 255), 0.75f); break;
+                default: break;
+            }
+        }
+        for (const Beam& b : beams) {
+            const float age = float(int32_t(now - b.born)) / float(std::max<uint32_t>(1, b.life));
+            if (age < 0.f || age > 1.f) continue;
+            const float a = age < 0.15f ? age / 0.15f : 1.f - std::max(0.f, age - 0.6f) / 0.4f;
+            const uint32_t col = b.kind == Rainbow ? hue(float(now % 800) / 800.f) : b.col;
+            const float x0 = X(b.x0), y0 = Y(b.y0), x1 = X(b.x1), y1 = Y(b.y1);
+            for (int i = 1; i <= 3; ++i) {  // along it
+                const float t = float(i) / 4.f;
+                add(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, 0.14f * R, col, 0.35f * a);
+            }
+            add(x1, y1, (b.kind == Rainbow ? 0.32f : 0.22f) * R, b.kind == Rainbow ? rgb(255, 255, 255) : lighter(col, 0.4f), 0.9f * a);
+            add(x0, y0, 0.12f * R, lighter(col, 0.3f), 0.5f * a);
+        }
+        for (const Boom& b : booms) {
+            if (int32_t(now - b.born) < 0) continue;
+            const float k = float(int32_t(now - b.born)) / float(std::max<uint32_t>(1, b.life));
+            if (k >= 1.f) continue;
+            const float fade = (1.f - k) * (1.f - k);
+            const float flick = 0.85f + 0.15f * std::sin(float(now) * 0.05f + float(b.born % 97u));
+            switch (b.kind) {
+                case Fire: add(X(b.x), Y(b.y), b.r * R * 5.5f, rgb(255, 150, 60), 0.8f * fade * flick); break;
+                case Big: add(X(b.x), Y(b.y), b.r * R * 8.f, rgb(255, 200, 130), 1.f * fade * flick); break;
+                case Flash: add(X(b.x), Y(b.y), b.r * R * 6.f, rgb(255, 255, 255), 0.9f * fade); break;
+                case Muzzle: add(X(b.x), Y(b.y), b.r * R * 4.f, rgb(255, 210, 140), 0.6f * fade); break;
+                default: break;
+            }
+        }
+        for (const Ring& r : rings) {
+            if (int32_t(now - r.born) < 0) continue;
+            const float k = float(int32_t(now - r.born)) / float(std::max<uint32_t>(1, r.life));
+            if (k < 1.f) add(X(r.x), Y(r.y), r.maxR * R * (0.4f + 0.6f * std::sqrt(k)), lighter(r.col, 0.5f), 0.55f * (1.f - k));
+        }
+        for (const Ship& s : ships)
+            if (s.chargeAt && s.state == 0) {
+                const float k = std::min(1.f, float(int32_t(now - s.chargeAt)) / 600.f);
+                add(X(s.x), Y(s.y), s.len * R * (0.8f + 0.8f * k), rgb(255, 230, 170), 0.7f * k);
+            }
+        if (v.empty()) return;
+        std::sort(v.begin(), v.end(), [](const L& a, const L& b) { return float(a.st) * a.r > float(b.st) * b.r; });
+        if (v.size() > 24) v.resize(24);
+        const int glowOverDark = retro::on() ? 6 : 30;  // (Retrowave: its palette turns a faint glow over the dark into blotches)
+        for (const L& l : v) c.light(l.x, l.y, l.r, l.col, l.st, 256, glowOverDark);
+    }
     void drawBoom(Canvas& c, const Boom& b, uint32_t now) {
         if (int32_t(now - b.born) < 0) return;
         const float k = float(int32_t(now - b.born)) / float(std::max<uint32_t>(1, b.life));
@@ -2274,6 +2379,12 @@ bool SpaceBattle::recordable() const { return !m_ || !(m_->fracNo && retro::hd()
 void SpaceBattle::draw(Canvas& c, const Game& g, Rect area, uint32_t now, const std::string& confirm) {
     if (!active_) return;
     Impl& m = *m_;
+    {  // (0.91.8) the shake moves the whole fight
+        int dx, dy;
+        m.shakeOffset(now, dx, dy);
+        area.x += dx;
+        area.y += dy;
+    }
     m.area = area;
     m.R = std::min(float(area.w) / 2.f, float(area.h) / kSqrt3) - 4.f;
     m.cx = float(area.x) + float(area.w) / 2.f;
@@ -2320,6 +2431,7 @@ void SpaceBattle::draw(Canvas& c, const Game& g, Rect area, uint32_t now, const 
         if (p.kind != Chunk) m.drawPart(c, p, now);
     for (const Impl::Boom& b : m.booms) m.drawBoom(c, b, now);
     for (const Impl::Ring& r : m.rings) m.drawRing(c, r, now);
+    m.drawLights(c, now);  // (0.91.8)
     // Retrowave (0.26.0): the fight in chunky pixels - drawn small, enlarged; the health bars stay sharp
     if (retro::on()) battlefx::effectChunky(c, hexBox, std::max(2, int(m.R / 70.f)));
     // Voidfall (0.33.1): the painted look - violet shadows, warm lights, the print lines; the bars stay clean

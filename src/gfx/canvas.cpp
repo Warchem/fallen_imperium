@@ -501,6 +501,43 @@ void Canvas::pxRing(float cx, float cy, float r, float thick, uint32_t c, int a)
     }
 }
 
+void Canvas::pxLight(float cx, float cy, float r, uint32_t c, int strength, int lift, int add) {
+    if (r <= 0.5f || strength <= 0) return;
+    if (rec_) {
+        dl::Cmd& k = record(int(dl::Op::Light));
+        k.f[0] = cx, k.f[1] = cy, k.f[2] = r, k.color = c & 0xFFFFFFu, k.i[0] = strength, k.i[1] = lift, k.i[2] = add;
+        return;
+    }
+    const int y0 = std::max(cy0_, int(std::floor(cy - r))), y1 = std::min(cy1_ - 1, int(std::ceil(cy + r)));
+    const int x0 = std::max(cx0_, int(std::floor(cx - r))), x1 = std::min(cx1_ - 1, int(std::ceil(cx + r)));
+    if (x1 < x0 || y1 < y0) return;
+    const float inv = 1.f / (r * r), st = float(std::min(255, strength)) / 255.f;
+    const float lr = float((c >> 16) & 255u) / 255.f, lg = float((c >> 8) & 255u) / 255.f, lb = float(c & 255u) / 255.f;
+    const float kl = float(lift) / 256.f, ka = float(add);
+    for (int y = y0; y <= y1; ++y) {
+        const float dy = float(y) + 0.5f - cy, dy2 = dy * dy;
+        if (dy2 >= r * r) continue;
+        uint32_t* line = px_.data() + size_t(y) * size_t(pw_);
+        for (int x = x0; x <= x1; ++x) {
+            const float dx = float(x) + 0.5f - cx;
+            const float t = 1.f - (dx * dx + dy2) * inv;
+            if (t <= 0.f) continue;
+            const float f = t * t * st;
+            const uint32_t p = line[x];
+            const float pr = float((p >> 16) & 255u), pg = float((p >> 8) & 255u), pb = float(p & 255u);
+            const int nr = std::min(255, int(pr + (pr * kl + ka) * lr * f + 0.5f));
+            const int ng = std::min(255, int(pg + (pg * kl + ka) * lg * f + 0.5f));
+            const int nb = std::min(255, int(pb + (pb * kl + ka) * lb * f + 0.5f));
+            line[x] = (p & 0xFF000000u) | uint32_t(nr) << 16 | uint32_t(ng) << 8 | uint32_t(nb);
+        }
+    }
+}
+
+void Canvas::light(float cx, float cy, float r, uint32_t c, int strength, int lift, int add) {
+    if (one_) pxLight(cx + float(ox_), cy, r, c, strength, lift, add);
+    else pxLight(fX(cx), cy * s_, r * s_, c, strength, lift, add);
+}
+
 void Canvas::ring(float cx, float cy, float r, float thick, uint32_t c, int a) {
     if (one_) pxRing(cx + float(ox_), cy, r, thick, c, a);
     else pxRing(fX(cx), cy * s_, r * s_, thick * s_, c, a);

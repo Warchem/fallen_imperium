@@ -4,7 +4,7 @@ An unofficial fan-made digital version of **Twilight Imperium 4th Edition** for 
 (Linux), played against computer opponents (3 to 8 players, or hot-seat with friends). It began on the Miyoo Mini
 Plus handheld, whose last version is 0.91.6.
 
-**Current version: 0.91.7 (Pre-Beta).** Downloads are on the [Releases](../../releases) page.
+**Current version: 0.91.8 (Pre-Beta).** Downloads are on the [Releases](../../releases) page.
 
 > Unofficial fan project. Twilight Imperium is a trademark of Fantasy Flight Games; this project is not
 > affiliated with or endorsed by Fantasy Flight Games or Asmodee. It is free and not for sale.
@@ -44,6 +44,9 @@ Plus handheld, whose last version is 0.91.6.
 The full list, version by version, is in `GUIDE.txt` (in the download, and `package/README.txt` here). Games
 started with an older version keep their own rules, so old saves replay exactly as before.
 
+- **0.91.8 - glow and light, smoother zooming, screen shake.** Lasers, beams and explosions light up the ships and troops
+  around them; wormholes and supernovas glow on the map; zooming and the map's camera glide instead of jumping; big hits
+  shake the battle a little. Options > Game > Motion: Reduced turns the shake and the gliding off.
 - **0.91.7 - fleets that fly across the map.** Moving ships fly along the route they really took (Waypoint Mode's,
   or the one the rules picked - through gravity rifts and wormholes), with engine trails, and land in the system they
   went to; under the fog of war they show only where you can see. The Miyoo build is retired from the main line

@@ -67,6 +67,9 @@ enum class Op : uint8_t {
     LayerEnd,    // mode: the effect (LayerFx); i[4] 1: cut to the hex f[0..2] (centre x y, corner radius R, real pixels -
                  // mode 1 layers); the effect's own numbers in the rest (see LayerFx); tex: its table (chunky / grade);
                  // cpu: the effect on a canvas
+    // (0.91.8, Step 4 part 2) a light: f: cx cy r (real pixels); color; i[0] strength (0..255), i[1] lift (x / 256 of each
+    // channel added - lit things brighten), i[2] add (a glow over the dark) - Canvas::pxLight
+    Light,
 };
 
 // (0.91.5) what a LayerEnd does to its layer

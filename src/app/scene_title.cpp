@@ -32,6 +32,7 @@
 #include "ui/hits.h"
 #include "ui/icons.h"
 #include "ui/map_view.h"
+#include "ui/motion.h"
 #include "ui/retro.h"
 #include "ui/ground_units.h"
 #include "ui/theme.h"
@@ -213,6 +214,7 @@ public:
             // 0.32.0: 2 = Voidfall; 0.57.2 (owner): Retrowave is the default
             retro::setTileset(app.settings().getInt("tileset", retro::kRetrowave));
             gunits::setFactionUnits(app.settings().getInt("ground_units", 1) != 0);  // 0.44.0
+            motion::setReduced(app.settings().getInt("motion", 0) != 0);           // 0.91.8
             items_.clear();
         }
         decideIntro(app, now);
@@ -413,6 +415,7 @@ private:
             tilesetRead_ = true;
             retro::setTileset(app.settings().getInt("tileset", retro::kRetrowave));
             gunits::setFactionUnits(app.settings().getInt("ground_units", 1) != 0);
+            motion::setReduced(app.settings().getInt("motion", 0) != 0);  // 0.91.8
             items_.clear();
         }
         static bool seen = false;
@@ -882,6 +885,9 @@ private:
             profile::save();
         } else if (id == "endturn") {  // 0.91.0: the end-of-turn step
             st.setInt("end_turn_step", st.getInt("end_turn_step", 1) != 0 ? 0 : 1);
+        } else if (id == "motion") {  // 0.91.8 (Step 4 part 2): screen shake and gliding cameras, or none
+            st.setInt("motion", st.getInt("motion", 0) != 0 ? 0 : 1);
+            motion::setReduced(st.getInt("motion", 0) != 0);
         } else if (id == "edge") {  // 0.72.0 (owner: "Keep the edge scrolling off but available in the main menu options")
             st.setInt("edge_scroll", st.getInt("edge_scroll", 0) != 0 ? 0 : 1);
         }
@@ -943,6 +949,10 @@ private:
         } else if (id == "layout") {  // keys
             for (int k = 0; k < 3; ++k) c.frameRect(int(cx) - 10 + k * 7, int(cy) - 7, 6, 6, col, 1);
             c.frameRect(int(cx) - 7, int(cy) + 1, 14, 6, col, 1);
+        } else if (id == "motion") {  // (0.91.8) a little ship with speed lines behind it
+            const float xs[3] = {cx + 8.f, cx - 2.f, cx - 2.f}, ys[3] = {cy, cy - 5.f, cy + 5.f};
+            c.fillPolygon(xs, ys, 3, col);
+            for (int k = 0; k < 3; ++k) c.line(cx - 10.f, cy - 4.f + float(k) * 4.f, cx - 4.f, cy - 4.f + float(k) * 4.f, col, 1.2f, 200);
         } else if (id == "habits") {  // an eye
             c.line(cx - 10.f, cy, cx, cy - 6.f, col, 1.4f);
             c.line(cx, cy - 6.f, cx + 10.f, cy, col, 1.4f);
@@ -1089,6 +1099,12 @@ private:
                                  et ? "On: your turn ends when you choose End turn - first you can still negotiate, or take back your "
                                       "last step (B). (Games started before 0.91.0 end turns as they did.)"
                                     : "Off: your turn ends as soon as your action is done, as before 0.91.0."));
+            const bool red = st.getInt("motion", 0) != 0;  // 0.91.8 (Step 4 part 2): for players who prefer less movement
+            t.rows.push_back(row("motion", "Motion", red ? "Reduced" : "Full",
+                                 red ? "Reduced: no screen shake in battles; the map's camera and zoom jump where they go instead of "
+                                       "gliding; lights hold steady. Fleets still fly to show where ships went."
+                                     : "Full: big hits shake the battle a little, the map's camera and zoom glide, wormholes and "
+                                       "supernovas glow and pulse."));
             const bool on = habits::enabled(st);  // 0.54.0 (owner): the bots adapt to how you play
             const int games = habits::load(st).games;
             t.rows.push_back(row("habits", "Bots learn your habits", on ? "On" : "Off",

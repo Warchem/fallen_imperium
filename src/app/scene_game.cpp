@@ -1023,7 +1023,7 @@ private:
         if (in.pressed(Btn::Down)) moved |= map_.moveCursor(g, 2);
         if (in.pressed(Btn::Left)) moved |= map_.moveCursor(g, 3);
         if (moved) lastCursorMove_ = now;
-        if (int z = in.zoom()) map_.setZoom(map_.zoom() + z);  // L1 / R1, mouse wheel
+        if (int z = in.zoom()) map_.setZoom(map_.zoom() + z, true);  // L1 / R1, mouse wheel (0.91.8: gliding)
     }
 
     // The camera and the mouse on the map (0.27.0, owner: Hearts of Iron / Total War style):

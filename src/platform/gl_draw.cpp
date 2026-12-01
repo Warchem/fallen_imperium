@@ -37,6 +37,7 @@ constexpr GLenum kUInt8888Rev = 0x8367, kTriangles = 0x0004, kUnsignedInt = 0x14
 constexpr GLenum kVertexShader = 0x8B31, kFragmentShader = 0x8B30, kCompileStatus = 0x8B81, kLinkStatus = 0x8B82;
 constexpr GLenum kInfoLogLength = 0x8B84, kUnpackAlignment = 0x0CF5, kUnpackRowLength = 0x0CF2, kTexture0 = 0x84C0;
 constexpr GLenum kNoError = 0, kBlend = 0x0BE2, kOne = 1, kOneMinusSrcAlpha = 0x0303, kArrayBuffer = 0x8892;
+constexpr GLenum kDstColor = 0x0306;  // (0.91.8: the lights' first pass)
 constexpr GLenum kElementArrayBuffer = 0x8893, kStreamDraw = 0x88E0, kStaticDraw = 0x88E4, kMaxTextureSize = 0x0D33;
 constexpr GLenum kScissorTest = 0x0C11;
 // (0.91.5) layers
@@ -113,7 +114,7 @@ constexpr int kAttrs = 8;
 // mode numbers (the fragment shader's)
 enum Mode : int {
     kSolid = 0, kGradient = 1, kCircle = 2, kRing = 3, kLine = 4, kRound = 5, kRoundFrame = 6,
-    kBlit = 7, kTint = 8, kShade = 9, kArt = 11, kMasked = 12, kIsland = 13, kScaled = 14, kStretch = 15,
+    kBlit = 7, kTint = 8, kShade = 9, kArt = 11, kMasked = 12, kIsland = 13, kScaled = 14, kStretch = 15, kLight = 16,
 };
 
 const char* kVertex = R"(#version 330 core
@@ -279,6 +280,14 @@ void main() {
         if (p2.w < 255.5) r = vec3((ivec3(r * 255.0 + 0.5) * int(p2.w)) >> 8) / 255.0;  // (the reveal's turn: darker as it turns away)
         o = vec4(r, 1.0) * a;
         return;
+    } else if (mode == 16) {  // (0.91.8) a light: p0 = cx cy r strength, p1 = lift add pass - Canvas::pxLight in two passes:
+        // pass 0 blended dst x (1 + src) (each channel x its light x lift), pass 1 added (the glow over the dark)
+        vec2 d = (floor(p) + 0.5) - p0.xy;
+        float t = 1.0 - dot(d, d) / (p0.z * p0.z);
+        if (t <= 0.0) discard;
+        float f = t * t * p0.w;
+        o = vec4(c * f * (p1.z < 0.5 ? p1.x : p1.y), 0.0);
+        return;
     } else if (mode == 15) {  // (0.91.5) a picture stretched to p0.zw (the nearest pixel), its colours x p2.x / 256
         ivec2 d = ivec2(floor(p - p0.xy));
         ivec2 sz = ivec2(p1.zw), dw = max(ivec2(1), ivec2(p0.zw));
@@ -426,6 +435,7 @@ struct Slot {
 
 struct Batch {  // (0.91.5: a step - pieces, or a layer's start or end)
     GLuint t0 = 0, t1 = 0;
+    int blend = 0;             // (0.91.8) pieces: 0 over, 1 dst x (1 + src) (a light's first pass), 2 added (its second)
     int first = 0, count = 0;  // indices
     int kind = 0;              // 0 pieces, 1 a layer starts, 2 a layer ends
     int layer = 0;             // 1/2: the layer's mode (1 a picture of its own, 0 in place)
@@ -750,8 +760,18 @@ struct MapRenderer::Impl {
             bindPieces(pv);
             b0 = b1 = ~0u;
         };
+        int blendNow = 0;
+        auto setBlend = [&](int want) {
+            if (want == blendNow) return;
+            if (want == 1) gl.BlendFunc(kDstColor, kOne);
+            else if (want == 2) gl.BlendFunc(kOne, kOne);
+            else gl.BlendFunc(kOne, kOneMinusSrcAlpha);
+            blendNow = want;
+        };
         for (const Batch& b : batches) {
+            if (b.kind != 0) setBlend(0);  // (layer steps set their own; pieces after them start from "over")
             if (b.kind == 0) {
+                setBlend(b.blend);
                 if (b.t0 != b0) {
                     gl.ActiveTexture(kTexture0);
                     gl.BindTexture(kTexture2D, b.t0);
@@ -1131,11 +1151,13 @@ bool MapRenderer::draw(const dl::DrawList& l, int dw, int dh, int x, int y, int 
     m.pieces = 0;
     std::vector<int> tri;
     std::vector<size_t> openLayers;  // (0.91.5) the steps where the open layers start
-    auto batchFor = [&](GLuint t0, GLuint t1) {
-        if (m.batches.empty() || m.batches.back().kind != 0 || m.batches.back().t0 != t0 || m.batches.back().t1 != t1) {
+    auto batchFor = [&](GLuint t0, GLuint t1, int blend = 0) {
+        if (m.batches.empty() || m.batches.back().kind != 0 || m.batches.back().t0 != t0 || m.batches.back().t1 != t1 ||
+            m.batches.back().blend != blend) {
             Batch b;
             b.t0 = t0;
             b.t1 = t1;
+            b.blend = blend;
             b.first = int(m.verts.size() / 4 * 6);
             m.batches.push_back(b);
         }
@@ -1248,6 +1270,19 @@ bool MapRenderer::draw(const dl::DrawList& l, int dw, int dh, int x, int y, int 
                     m.verts.push_back(w);
                 }
                 m.batches.back().count += 6;
+                break;
+            }
+            case dl::Op::Light: {  // (0.91.8) two passes over its square
+                v.mode = kLight;
+                colourOf(k.color, 1.f, v.col);
+                v.p0[0] = k.f[0], v.p0[1] = k.f[1], v.p0[2] = k.f[2], v.p0[3] = float(std::min(255, k.i[0])) / 255.f;
+                v.p1[0] = float(k.i[1]) / 256.f, v.p1[1] = float(k.i[2]) / 255.f;
+                const float r = k.f[2] + 1.f;
+                for (int pass = 0; pass < 2; ++pass) {
+                    v.p1[2] = float(pass);
+                    batchFor(0, 0, pass + 1);
+                    box(k.f[0] - r, k.f[1] - r, k.f[0] + r, k.f[1] + r);
+                }
                 break;
             }
             case dl::Op::Circle:

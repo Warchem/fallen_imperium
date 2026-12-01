@@ -2,6 +2,7 @@
 // tokens, the cursor and highlighted (selectable) systems.
 #pragma once
 #include <cstdint>
+#include <cstdlib>
 #include <vector>
 
 #include <array>
@@ -29,7 +30,7 @@ public:
     void setDrawArea(Rect r) { area_ = r; }
     Rect viewport() const { return view_; }
     Rect drawArea() const { return area_.w > 0 ? area_ : view_; }
-    void setZoom(int z);
+    void setZoom(int z, bool glide = false);  // (0.91.8 glide: the player's zoom - eased by tick(), unless Motion: Reduced)
     int zoom() const { return zoom_; }
     // (0.63.0) the New Game previews: the whole map at the tile size that fits `area` (between zoom levels; the camera
     // centres it there)
@@ -139,6 +140,8 @@ public:
     // ghosts, a faint line where sight ends (ui/map_fog.cpp). draw() is then given the view's hidden() game; nullptr = off.
     void setFog(const fog::View* f) { fog_ = f; }
 
+    // (0.91.8) the map's lights (wormholes, supernovas, the nexus, the fleets' engines); on by default (TI4_NOLIGHTS=1: off - tests)
+    void setLights(bool on) { mapLights_ = on; }
     // Faction borders (Stellaris-like territory outlines); on by default.
     void setBorders(bool on) { borders_ = on; }
     bool borders() const { return borders_; }
@@ -176,6 +179,11 @@ public:
 
 private:
     void camera(const ti::Game& g, float size, float& ox, float& oy) const;
+    void cameraTarget(const ti::Game& g, float size, float& ox, float& oy) const;  // (0.91.8: where camera() glides to)
+    void tickZoom(const ti::Game& g, uint32_t dt);
+    // (0.91.8) the camera on screen (tick() eases it toward cameraTarget): the map point at the view's centre, in tile sizes
+    float dispFx_ = 0.f, dispFy_ = 0.f;
+    bool camValid_ = false, snapCam_ = false;
     void drawSystem(Canvas& c, const ti::Game& g, int sys, float cx, float cy, float size) const;
     void drawUnits(Canvas& c, const ti::Game& g, int sys, float cx, float cy, float size) const;
 
@@ -222,6 +230,7 @@ private:
     int caledFrom_ = -1, caledTo_ = -1;
     void drawCaled(Canvas& c, const ti::Game& g, float ox, float oy, float size, uint32_t now) const;
     bool borders_ = true;
+    bool mapLights_ = std::getenv("TI4_NOLIGHTS") == nullptr;
     bool infoTiles_ = false;
     int viewer_ = -1;
     mutable std::vector<InfoCells> info_;

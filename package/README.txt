@@ -1,7 +1,27 @@
 FALLEN IMPERIUM - for Windows and the Steam Deck
 (an unofficial fan project of Twilight Imperium)
 Not affiliated with or endorsed by Asmodee or Fantasy Flight Games.
-Version 0.91.7 - Pre-Beta
+Version 0.91.8 - Pre-Beta
+
+NEW IN 0.91.8 - glow and light, smoother zooming, screen shake (Step 4, part 2)
+  - Light in the battles: lasers, beams, missiles, explosions and a war sun
+    charging light up the ships, troops and ground around them - the warm
+    glow of a blast on the ship next to it, a laser's tint on the soldiers it
+    passes. In every tileset (Retrowave's chunky pixels and the painted looks
+    take the light in too).
+  - Light on the map: wormholes glow onto their tiles in their own colour, a
+    supernova's light spills onto its neighbours, an open wormhole nexus
+    glows violet, and flying fleets carry their engine light with them.
+  - Smoother zooming: zooming in and out with the shoulder buttons / keys
+    glides to the new size instead of jumping, and the map's camera glides
+    to the system the game shows (or where your cursor goes) instead of
+    snapping there. Your own dragging and the mouse wheel still move it at
+    once.
+  - A small screen shake on big hits: a ship blowing up, a war sun's beam, a
+    slug from orbit jolt the battle for a moment.
+  - Options > Game > Motion: Full / Reduced, for players who prefer less
+    movement - Reduced turns off the shake, the camera and the zoom jump
+    where they go, and the lights hold steady. The fleets still fly.
 
 NEW IN 0.91.7 - fleets that fly across the map (Step 4, part 1)
   - When ships move, they fly there along their route instead of an arrow

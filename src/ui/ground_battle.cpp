@@ -1,8 +1,10 @@
+#include "ui/motion.h"
 #include "ui/retro.h"
 #include "ui/voidfall.h"
 #include "ui/ground_battle.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cctype>
 #include <cmath>
 #include <cstring>
@@ -63,6 +65,33 @@ float easeOut(float k) {
 }  // namespace
 
 struct GroundBattle::Impl {
+    bool lightsOn = std::getenv("TI4_NOLIGHTS") == nullptr;  // (0.91.8: TI4_NOLIGHTS=1 - test only - leaves them out)
+    // (0.91.8, Step 4 part 2) a small screen shake on big hits (a ship blowing up, a war sun's beam, a slug from orbit): the
+    // whole fight jolts a few units and settles in ~0.45 s; none with Motion: Reduced. From the time alone, so a frame drawn
+    // twice (or recorded for the graphics card) shakes the same.
+    float shakeAmp = 0.f;
+    uint32_t shakeAt = 0;
+    float shakeNow(uint32_t now) const {
+        if (shakeAmp <= 0.f || int32_t(now - shakeAt) < 0) return 0.f;
+        const float t = float(now - shakeAt) / 450.f;
+        return t >= 1.f ? 0.f : shakeAmp * (1.f - t) * (1.f - t);
+    }
+    void shake(float amp, uint32_t now) {
+        if (motion::reduced()) return;
+        if (amp > shakeNow(now)) shakeAmp = amp, shakeAt = now;
+    }
+    void shakeOffset(uint32_t now, int& dx, int& dy) const {
+        dx = dy = 0;
+        const float a = shakeNow(now);
+        if (a < 0.5f) return;
+        const uint32_t step = (now - shakeAt) / 33u;  // (a new jolt every frame or two)
+        uint32_t h = (step + 1u) * 2654435761u ^ shakeAt * 2246822519u;
+        h ^= h >> 15;
+        h *= 2246822519u;
+        h ^= h >> 13;
+        dx = int(std::lround((float(h & 1023u) / 511.5f - 1.f) * a));
+        dy = int(std::lround((float((h >> 10) & 1023u) / 511.5f - 1.f) * a * 0.8f));
+    }
     struct Man {
         float ox = 0, oy = 0;  // place in the squad (radii)
         float jx = 0, jy = 0;  // where he has moved to now
@@ -846,6 +875,7 @@ struct GroundBattle::Impl {
         b.born = now;
         b.life = life;
         booms.push_back(b);
+        if (kind == Big || kind == Nova) shake(std::min(6.f, 1.5f + r * 26.f), now);  // (0.91.8)
         if (kind == Big) audio::play(audio::Sfx::BigExplosion, std::min(1.2f, 0.5f + r * 5.f), x * 0.7f);  // a mech, a PDS, a dock
     }
 
@@ -2408,6 +2438,68 @@ struct GroundBattle::Impl {
         }
     }
 
+    // (0.91.8, Step 4 part 2: glow and light) What fires or burns lights the ground and the troops round it: shots in flight
+    // (lasers, plasma, flame streams, beams), explosions, the slugs from orbit, the land's own fires. The strongest 24 (as the
+    // space battle's), before the tileset's pass.
+    void drawLights(Canvas& c, uint32_t now) {
+        if (!lightsOn) return;
+        struct L {
+            float x, y, r;
+            uint32_t col;
+            int st;
+        };
+        std::vector<L> v;
+        auto add = [&](float x, float y, float r, uint32_t col, float st) {
+            if (st > 0.02f && r > 0.5f) v.push_back(L{x, y, r, col, int(std::min(255.f, st * 255.f))});
+        };
+        for (const Shot& s : shots) {
+            if (int32_t(now - s.born) < 0) continue;
+            const float k = std::min(1.f, float(int32_t(now - s.born)) / float(std::max<uint32_t>(1, s.arrive - s.born)));
+            const float x = X(s.x0 + (s.x1 - s.x0) * k), y = Y(s.y0 + (s.y1 - s.y0) * k);
+            switch (s.kind) {
+                case Laser: add(x, y, 0.07f * R, s.col, 0.5f); break;
+                case Plasma:
+                case Ball:
+                case Bolt: add(x, y, 0.1f * R, s.col, 0.6f); break;
+                case Star: add(x, y, 0.14f * R, s.style == 1 ? rgb(170, 120, 255) : rgb(255, 230, 170), 0.7f); break;
+                case Rocket: add(x, y, 0.07f * R, rgb(255, 170, 80), 0.5f); break;
+                case Beam: add(X(s.x1), Y(s.y1), 0.14f * R, s.col, 0.7f * (1.f - k * 0.5f)); break;
+                case Stream:
+                    if (s.style == 0 || s.style == 1) add(x, y, 0.12f * R, s.style == 0 ? rgb(255, 150, 60) : rgb(120, 255, 120), 0.55f);
+                    break;
+                default: break;
+            }
+        }
+        for (const Boom& b : booms) {
+            if (int32_t(now - b.born) < 0) continue;
+            const float k = float(int32_t(now - b.born)) / float(std::max<uint32_t>(1, b.life));
+            if (k >= 1.f) continue;
+            const float fade = (1.f - k) * (1.f - k);
+            const float flick = 0.85f + 0.15f * std::sin(float(now) * 0.05f + float(b.born % 97u));
+            switch (b.kind) {
+                case Fire: add(X(b.x), Y(b.y), b.r * R * 5.f, rgb(255, 150, 60), 0.75f * fade * flick); break;
+                case Big: add(X(b.x), Y(b.y), b.r * R * 7.f, rgb(255, 200, 130), 1.f * fade * flick); break;
+                case Flash: add(X(b.x), Y(b.y), b.r * R * 5.f, rgb(255, 255, 255), 0.8f * fade); break;
+                case Muzzle: add(X(b.x), Y(b.y), b.r * R * 4.f, rgb(255, 210, 140), 0.55f * fade); break;
+                case Nova: add(X(b.x), Y(b.y), b.r * R * 6.f, b.col ? lighter(b.col, 0.3f) : rgb(255, 240, 200), 0.9f * fade); break;
+                default: break;
+            }
+        }
+        for (const Strike& st : strikes) {
+            const int32_t t = int32_t(now - st.at);
+            if (t < 0 || t > 900) continue;
+            const float k = t < 260 ? float(t) / 260.f : 1.f - float(t - 260) / 640.f;
+            add(X(st.x), Y(st.y), 0.22f * R, rgb(170, 220, 255), 0.9f * k);
+        }
+        for (const Feature& f : feats)
+            if (f.kind == 0)  // the land's fires flicker
+                add(X(f.x), Y(f.y), 0.1f * R, rgb(255, 140, 50), 0.32f + 0.1f * std::sin(float(now) * 0.013f + f.x * 40.f));
+        if (v.empty()) return;
+        std::sort(v.begin(), v.end(), [](const L& a, const L& b) { return float(a.st) * a.r > float(b.st) * b.r; });
+        if (v.size() > 24) v.resize(24);
+        const int glowOverDark = retro::on() ? 6 : 30;  // (Retrowave: its palette turns a faint glow over the dark into blotches)
+        for (const L& l : v) c.light(l.x, l.y, l.r, l.col, l.st, 256, glowOverDark);
+    }
     void drawBoom(Canvas& c, const Boom& b, uint32_t now) {
         if (int32_t(now - b.born) < 0) return;
         const float k = float(int32_t(now - b.born)) / float(std::max<uint32_t>(1, b.life));
@@ -2790,6 +2882,12 @@ void GroundBattle::end(int winner, const std::string& text, uint32_t now) {
 void GroundBattle::draw(Canvas& c, const Game& g, Rect area, uint32_t now, const std::string& confirm) {
     if (!active_) return;
     Impl& m = *m_;
+    {  // (0.91.8) the shake moves the whole fight
+        int dx, dy;
+        m.shakeOffset(now, dx, dy);
+        area.x += dx;
+        area.y += dy;
+    }
     m.area = area;
     m.R = std::min(float(area.w) / 2.f, float(area.h) / kSqrt3) - 4.f;
     m.cx = float(area.x) + float(area.w) / 2.f;
@@ -2865,6 +2963,7 @@ void GroundBattle::draw(Canvas& c, const Game& g, Rect area, uint32_t now, const
         c.line(tx + (1.f - std::max(0.f, k - 0.3f)) * m.R * 0.25f, top + (ty - top) * std::max(0.f, k - 0.3f), hx, hy, rgb(245, 250, 255), 1.5f, fade);
         if (t < 260) c.fillCircle(hx, hy, 3.f, rgb(255, 255, 255), 255);
     }
+    m.drawLights(c, now);  // (0.91.8)
     m.weather(c, now);
     m.specialWeather(c, now);  // 0.44.0
     if (retro::hd()) {  // Voidfall (0.33.1): the void's tendrils reach over the field; the painted look

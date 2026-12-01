@@ -1,6 +1,7 @@
 #include "ui/superweapon_ui.h"
 #include "ui/pharadn_ui.h"
 #include "ui/map_view.h"
+#include "ui/motion.h"
 
 #include "ui/cards.h"
 
@@ -97,12 +98,17 @@ bool selectable(const Game& g, int s) { return !g.systems[s].isHyperlane(); }
 }  // namespace
 
 static float levelSize(int z) { return retro::on() ? kRetroSizes[z] : kSizes[z]; }
-void MapView::setZoom(int z) {
+void MapView::setZoom(int z, bool glide) {
+    const int was = zoom_;
     zoom_ = std::max(0, std::min(kZoomLevels - 1, z));
-    if (size_ > 0.f) {  // a smooth zoom is going on: glide to the level (around the view's centre)
+    // (0.91.8, Step 4 part 2: smoother zooming) a level asked for by the player glides there too (tick() eases it), as a
+    // smooth zoom already going on does - around the view's centre
+    if (glide && size_ <= 0.f && zoom_ != was && !motion::reduced()) size_ = sizeTarget_ = levelSize(was);
+    if (size_ > 0.f) {
         sizeTarget_ = levelSize(zoom_);
         anchorX_ = float(view_.x) + float(view_.w) / 2.f;
         anchorY_ = float(view_.y) + float(view_.h) / 2.f;
+        if (motion::reduced()) size_ = sizeTarget_;
     }
 }
 float MapView::tileSize() const { return size_ > 0.f ? size_ : levelSize(zoom_); }
@@ -111,6 +117,7 @@ void MapView::setCamera(float fx, float fy, float size) {
     focusX_ = fx;
     focusY_ = fy;
     size_ = sizeTarget_ = size;
+    snapCam_ = true;
     int best = 0;
     for (int z = 1; z < kZoomLevels; ++z)
         if (std::fabs(levelSize(z) - size) < std::fabs(levelSize(best) - size)) best = z;
@@ -167,6 +174,7 @@ void MapView::pan(const Game& g, float dx, float dy) {
     focusX_ -= dx / size;
     focusY_ -= dy / size;
     clampFocus(g);
+    snapCam_ = true;  // (0.91.8: the player's own drag - no glide)
 }
 
 void MapView::fitTo(const Game& g, Rect area) {
@@ -190,6 +198,7 @@ void MapView::fitTo(const Game& g, Rect area) {
     const float s = std::min((float(area.w) - 14.f) / (maxx - minx), (float(area.h) - 14.f) / (maxy - miny));
     free_ = false;
     size_ = sizeTarget_ = std::max(6.f, s);
+    snapCam_ = true;
     cursor_ = -1;  // (a preview has no cursor)
     setViewport(area);
     setDrawArea(area);
@@ -206,11 +215,34 @@ void MapView::zoomBy(const Game& g, float notches, float ax, float ay) {
     sizeTarget_ = std::max(lo, std::min(hi, sizeTarget_ * k));
     anchorX_ = ax;
     anchorY_ = ay;
+    snapCam_ = true;
 }
 
 void MapView::tick(const Game& g, uint32_t now) {
     const uint32_t dt = lastTick_ ? std::min<uint32_t>(100u, now - lastTick_) : 16u;
     lastTick_ = now;
+    tickZoom(g, dt);
+    // (0.91.8, Step 4 part 2) the camera glides to where it should be (the cursor followed, a system shown); the player's own
+    // drags and wheel zooms move it at once (snapCam_), and so does everything with Motion: Reduced
+    const float size = tileSize();
+    if (size <= 0.f) return;
+    float tox, toy;
+    cameraTarget(g, size, tox, toy);
+    const float tfx = (float(view_.x) + float(view_.w) / 2.f - tox) / size, tfy = (float(view_.y) + float(view_.h) / 2.f - toy) / size;
+    if (!camValid_ || snapCam_ || motion::reduced()) {
+        dispFx_ = tfx, dispFy_ = tfy;
+        camValid_ = true;
+        snapCam_ = false;
+        return;
+    }
+    const float k = std::min(1.f, float(dt) / 110.f);
+    dispFx_ += (tfx - dispFx_) * k;
+    dispFy_ += (tfy - dispFy_) * k;
+    if (std::fabs(tfx - dispFx_) * size < 0.3f && std::fabs(tfy - dispFy_) * size < 0.3f) dispFx_ = tfx, dispFy_ = tfy;
+}
+
+void MapView::tickZoom(const Game& g, uint32_t dt) {
+    if (size_ > 0.f && motion::reduced()) size_ = sizeTarget_;
     if (size_ <= 0.f || std::fabs(sizeTarget_ - size_) < 0.01f) {
         if (size_ > 0.f) size_ = sizeTarget_;
         return;
@@ -224,6 +256,7 @@ void MapView::tick(const Game& g, uint32_t now) {
         focusX_ += (anchorX_ - vcx) * (1.f / s0 - 1.f / s1);
         focusY_ += (anchorY_ - vcy) * (1.f / s0 - 1.f / s1);
         clampFocus(g);
+        snapCam_ = true;
     }
     size_ = s1;
     // the zoom level nearest the size: the detail shown follows it
@@ -433,6 +466,12 @@ retro::Tile retroTile(const Game* g, int sys, int def) {
     return t;
 }
 }  // namespace
+
+static const uint8_t kWormholeBits[5] = {kAlpha, kBeta, kGamma, kDelta, kEpsilon};
+static uint32_t wormholeColour(uint8_t bit) {
+    return bit == kAlpha ? rgb(240, 150, 60) : bit == kBeta ? rgb(90, 200, 110) : bit == kGamma ? rgb(230, 90, 200)
+         : bit == kDelta ? rgb(200, 120, 230) : rgb(235, 60, 70);
+}
 
 bool MapView::highlighted(int sys) const {
     return std::find(highlights_.begin(), highlights_.end(), sys) != highlights_.end();
@@ -752,7 +791,18 @@ bool MapView::moveCursor(const Game& g, int dir) {
     return false;
 }
 
+// (0.91.8, Step 4 part 2) the camera on screen: where cameraTarget() wants it, or - once tick() has run - the point it glides
+// toward that (dispFx_ / dispFy_: the map point at the view's centre, in tile sizes)
 void MapView::camera(const Game& g, float size, float& ox, float& oy) const {
+    if (!camValid_) {
+        cameraTarget(g, size, ox, oy);
+        return;
+    }
+    ox = float(view_.x) + float(view_.w) / 2.f - dispFx_ * size;
+    oy = float(view_.y) + float(view_.h) / 2.f - dispFy_ * size;
+}
+
+void MapView::cameraTarget(const Game& g, float size, float& ox, float& oy) const {
     if (free_) {  // the free camera (0.27.0)
         ox = float(view_.x) + float(view_.w) / 2.f - focusX_ * size;
         oy = float(view_.y) + float(view_.h) / 2.f - focusY_ * size;
@@ -968,6 +1018,36 @@ void MapView::draw(Canvas& c, const Game& g, uint32_t now) const {
         else drawSystem(c, g, int(i), x, y, size);
     }
     if (fog_ && !g.draft.active) drawFogEdges(c, g, ox, oy, size, now);
+    // (0.91.8, Step 4 part 2: glow and light) wormholes glow onto their tiles in their colour, a supernova's light spills onto its
+    // neighbours, an open wormhole nexus glows violet; slow pulses (steady with Motion: Reduced); not under the fog
+    if (mapLights_ && !g.draft.active) {
+        const bool steady = motion::reduced();
+        for (size_t i = 0; i < g.systems.size(); ++i) {
+            const SystemState& sy = g.systems[i];
+            if (sy.isHyperlane() || (fog_ && !fog_->sees(int(i)))) continue;
+            float x, y;
+            hexToPixel(sy.pos, size, x, y);
+            x += ox;
+            y += oy;
+            if (x + size * 2.f < area.x || x - size * 2.f > area.x + area.w || y + size * 2.f < area.y || y - size * 2.f > area.y + area.h) continue;
+            const float ph = float(now % 100000u) / 1000.f + float(i) * 0.9f;
+            auto pulse = [&](float base, float amp, float rate) { return steady ? base : base + amp * std::sin(ph * rate); };
+            if (sy.d().anomalies & kSupernova)
+                c.light(x, y, size * 1.75f, rgb(255, 150, 70), int(pulse(88.f, 14.f, 0.9f)), 256, 34);
+            if (int(i) == g.nexus && sy.nexusActive) c.light(x, y, size * 1.3f, rgb(190, 110, 255), int(pulse(60.f, 15.f, 0.7f)), 256, 30);
+            const uint8_t w = wormholesOf(g, int(i));
+            if (!w) continue;
+            int nw = 0, k = 0;
+            for (uint8_t bit : kWormholeBits)
+                if (w & bit) ++nw;
+            for (uint8_t bit : kWormholeBits) {
+                if (!(w & bit)) continue;
+                float wx, wy, r;
+                wormholeSpot(!sy.planets.empty(), nw, k++, size, wx, wy, r);
+                c.light(x + wx, y + wy, size * 0.9f, wormholeColour(bit), int(pulse(80.f, 20.f, 1.3f)), 256, 30);
+            }
+        }
+    }
     if (g.modules & kModBlueReverie)  // (0.84.0) Availyn: "This system is a nebula." - a violet haze drifting over the tile
         for (size_t s = 0; s < g.systems.size(); ++s) {
             if (g.systems[s].offBoard || (g.systems[s].d().anomalies & kNebula) || !availynNebula(g, int(s))) continue;
@@ -1659,11 +1739,6 @@ static int printedSkips(const PlanetDef& pd) {
     return m;
 }
 
-static const uint8_t kWormholeBits[5] = {kAlpha, kBeta, kGamma, kDelta, kEpsilon};
-static uint32_t wormholeColour(uint8_t bit) {
-    return bit == kAlpha ? rgb(240, 150, 60) : bit == kBeta ? rgb(90, 200, 110) : bit == kGamma ? rgb(230, 90, 200)
-         : bit == kDelta ? rgb(200, 120, 230) : rgb(235, 60, 70);
-}
 static const char* wormholeSymbol(uint8_t bit) {
     return bit == kAlpha ? "\xCE\xB1" : bit == kBeta ? "\xCE\xB2" : bit == kGamma ? "\xCE\xB3" : bit == kDelta ? "\xCE\xB4" : "\xCE\xB5";
 }
@@ -2446,6 +2521,8 @@ void MapView::drawFleets(Canvas& c, const Game& g, float ox, float oy, float siz
         if (bx0 > bx1) continue;
         pcolours::Finish fin(c, Rect{int(bx0 - L), int(by0 - L), int(bx1 - bx0 + 2.f * L) + 2, int(by1 - by0 + 2.f * L) + 2}, f.colour,
                              uint32_t(f.path.front()) * 31u + uint32_t(f.path.back()));
+        if (mapLights_ && placed[0].alpha > 0.05f && trailOn > 0.f)  // (0.91.8) the column's engines light the map under them
+            c.light(placed[0].x, placed[0].y, L * 2.2f, glow, int(90.f * trailOn * placed[0].alpha), 256, 36);
         for (const Ship& sh : placed) {  // a faint light halo behind each, so dark colours show on the dark map
             if (sh.alpha <= 0.02f) continue;
             const float lenS = sh.t == UnitType::Fighter ? L * 0.62f : sh.t == UnitType::Destroyer ? L * 0.8f : L;

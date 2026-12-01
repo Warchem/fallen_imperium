@@ -116,6 +116,11 @@ public:
     void fillPolygon(const float* xs, const float* ys, int n, uint32_t c, int a = 255);
     void fillCircle(float cx, float cy, float r, uint32_t c, int a = 255);   // anti-aliased
     void ring(float cx, float cy, float r, float thick, uint32_t c, int a = 255);  // anti-aliased
+    // (0.91.8, Step 4 part 2: glow and light) A light at (cx, cy) reaching r: what is drawn there brightens toward its colour,
+    // falling off smoothly with distance ((1 - d^2 / r^2)^2 x strength / 255) - each channel gains (itself x lift / 256 + add)
+    // x the light's channel / 255 (lit things brighten more than the dark around them; add: a faint glow over the dark).
+    // The transparency stays. On the graphics card: two passes (draw lists' Op::Light).
+    void light(float cx, float cy, float r, uint32_t c, int strength, int lift = 256, int add = 40);
     void verticalGradient(int x, int y, int w, int h, uint32_t top, uint32_t bottom);
     // Draws a premultiplied image with its top-left at (x, y). `a` fades it.
     // The image is in real pixels (made at this canvas's scale).
@@ -177,4 +182,6 @@ private:
     void pxPolygon(const float* xs, const float* ys, int n, uint32_t c, int a);
     void pxCircle(float cx, float cy, float r, uint32_t c, int a);
     void pxRing(float cx, float cy, float r, float thick, uint32_t c, int a);
+public:
+    void pxLight(float cx, float cy, float r, uint32_t c, int strength, int lift, int add);  // (0.91.8, real pixels)
 };
