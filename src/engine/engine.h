@@ -95,7 +95,7 @@ struct Setup {
     // Rule fixes (0.33.0) that change what happened in older games, so they only apply to games started
     // with them: 1 = Lucky Shot destroys the ship that was picked (it misread odd-numbered systems).
     // Saves without the line load as 0.
-    int fixes = 57;  // 1 Lucky Shot target (0.33.0), 2 the 0.43.0 fixes, 3 the Fracture's planets at its ends (0.43.2),
+    int fixes = 58;  // 1 Lucky Shot target (0.33.0), 2 the 0.43.0 fixes, 3 the Fracture's planets at its ends (0.43.2),
                     // 4 a token gained in a tactical action no longer gives another action (0.43.3),
                     // 5 the 0.43.4 fixes (entropic scars at the start of the status phase, ...),
                     // 6 the Veldyr start with all 4 Branch Offices (0.44.1: Tax Haven was missing),
@@ -412,6 +412,11 @@ struct Setup {
                     // 57 (0.91.9, owner's tester 2026-12-01: "+1 movement not being applied to the twilight fall's War Sun"): the
                     //    printed-0 war sun (zeroMoveShip) also moves with a gravity rift's +1 (moving out of one) and Crucible's
                     //    extra +1 - shipReachCore / shipReachViaCore no longer stop it before the route is worked out
+                    // 58 (0.91.10, owner 2026-12-01 22:33: "I lost my strategy token and 4 resources when trying to produce from
+                    //    calamitas") the Twilight's Fall strategy cards: Calamitas' secondary as the card reads now (the token, then
+                    //    the home PRODUCTION free or 4 resources for the splice); a splice with too few cards gives back what was paid
+                    //    (resources / influence too); Magus' extra ability asked only when 3 + 3 fit together, paid as one payment;
+                    //    Aeterna: not scoring draws the paradigm
     // 0.54.0: the human players' habits from their earlier games (the bots adapt to them); saved as "habits" when known
     HabitProfile habits;
     // The Council Keleres (0.21.0): per seat, the faction whose home system a

@@ -1160,6 +1160,17 @@ private:
     bool factionAction2(int p, Ab ab);
     // batch 3 (rules_factions3.cpp)
     int strategicPlayer_ = -1;        // player resolving the current strategic action (Acquiescence)
+    // (0.91.10, rules 58) what pay() spent while payLogOn_ (planets exhausted, trade goods) - Twilight's Fall splices give the costs
+    // back to a player who gets no card ("players who are unable to choose a card have their command tokens and other costs
+    // refunded"); per player: what their secondary (or Magus' extra ability) cost
+    bool payLogOn_ = false;
+    std::vector<int> payLogPlanets_;
+    int payLogTg_ = 0;
+    struct TfPaid {
+        std::vector<int> planets;
+        int tg = 0;
+    };
+    TfPaid tfPaid_[8];
     bool mathis_ = false;             // (fixes 26, the Winnu review) Mathis Mathinus' secondaries: not a strategic action
     int jaeToken_ = -1;               // (fixes 26) Jae Mir Kan paid this secondary with this player's token from the board
     bool alastor_[kSides] = {};  // The Alastor: Nekro's ground forces in space fight in this space combat

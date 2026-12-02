@@ -1529,8 +1529,9 @@ StrategyFace tfStrategy(int i) {
             break;
         case 5:
             f.primary = {"Initiate a unit upgrade splice.", "Resolve the **PRODUCTION** abilities of your units in 1 system."};
-            f.secondary = {"Spend 1 token from your strategy pool and 4 resources to either participate in the unit upgrade splice or use "
-                           "the Production abilities of the units in your home system."};
+            // (0.91.10) the card's current words (rules 58): the 4 resources pay for the splice only
+            f.secondary = {"Spend 1 token from your strategy pool. Then, you may either use the **PRODUCTION** abilities of the units in "
+                           "your home system or spend 4 resources to participate in the unit upgrade splice."};
             f.mark[0] = int(Kind::UnitUpgrade);
             break;
         case 6:

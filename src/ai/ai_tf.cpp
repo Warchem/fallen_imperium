@@ -389,7 +389,13 @@ bool aiTfAnswer(const Game& g, const Decision& d, Answer& out) {
                     break;
                 }
                 case 4: yes = me.strategy >= 2 && commodityValue(g, me) - me.commodities >= 2; break;
-                case 5: yes = me.strategy >= 1 && spendable(g, p, false) >= (paid ? 4 : 6) && (g.round <= 6 || paid); break;  // Calamitas
+                case 5:  // Calamitas
+                    yes = me.strategy >= 1 && spendable(g, p, false) >= (paid ? 4 : 6) && (g.round <= 6 || paid);
+                    // (rules 58) the home PRODUCTION costs only the token: worth it with a second token and resources to build with
+                    if (!yes && g.fixes >= 58 && me.strategy >= 2 && me.homeSystem >= 0 && productionCapacity(g, p, me.homeSystem) >= 2 &&
+                        spendable(g, p, false) >= 4)
+                        yes = true;
+                    break;
                 case 6: yes = me.strategy >= 1 && (spendable(g, p, false) >= 5 || spendable(g, p, true) >= 5); break;  // Magus
                 case 7: yes = me.strategy >= 2 || (me.strategy >= 1 && me.secrets.size() < 2); break;
                 default: break;
@@ -486,7 +492,13 @@ bool aiTfAnswer(const Game& g, const Decision& d, Answer& out) {
                     out = one(best([&](int s) { return s < 0 ? 0.5f : float(productionCapacity(g, p, s)) + (g.systems[size_t(s)].home == p ? 0.5f : 0.f); }));
                     return true;
                 case kTfAskMagusExtra: out = one(spendable(g, p, false) >= 6 && spendable(g, p, true) >= 6 ? 1 : 0); return true;
-                case kTfAskCalamitas2: out = one(g.round <= 5 ? 0 : 1); return true;
+                case kTfAskCalamitas2: {
+                    // (rules 58) the splice costs 4 resources, the home PRODUCTION is paid as usual: the splice early while 4 are spare
+                    int want = g.round <= 5 ? 0 : 1;
+                    if (g.fixes >= 58 && want == 0 && spendable(g, p, false) < 6) want = 1;
+                    out = one(has(d, want) ? want : want == 0 ? 1 : 0);
+                    return true;
+                }
                 case kTfAskMagus2: out = one(has(d, 1) && spendable(g, p, true) >= spendable(g, p, false) ? 1 : has(d, 0) ? 0 : 1); return true;
                 case kTfAskAeterna2: out = one(has(d, 0) && me.secrets.size() < 2 ? 0 : has(d, 1) ? 1 : 0); return true;
                 case kTfAskBless: out = one(me.tradeGoods < 3 ? 2 : me.tactic + me.fleet + me.strategy < 8 ? 0 : 1); return true;

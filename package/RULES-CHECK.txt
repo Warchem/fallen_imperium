@@ -1,5 +1,24 @@
-RULES-CHECK - version 0.91.9 (one new question: W1; T1 from 0.90.02 still open)
+RULES-CHECK - version 0.91.10 (new questions X1-X2; W1 from 0.91.9 and T1 from 0.90.02 still open)
 ===========================================================================================================================
+
+0.91.10 - rules level 58 for new games (your report: "In TF I lost my strategy token and 4 resources when trying to produce
+   from calamitas. My turn simply ended."). Saved games keep what they did.
+X1 (a question): Calamitas' secondary. Your printed card (and the rulebook's card overview on page 11) says "Spend 1 token from
+   your strategy pool and 4 resources to either participate in the unit upgrade splice or use the Production abilities of the
+   units in your home system" - so producing at home cost the token AND 4 resources, and then the units cost resources on top.
+   That is what happened to you: in round 1 you have about 4 resources, they went on the cost, and the production screen had
+   nothing left to build with. The card's CURRENT wording (AsyncTI4's data and the TI4 Reference site, which shows the old text
+   struck through) is: "Spend 1 token from your strategy pool. Then, you may either use the PRODUCTION abilities of the units
+   in your home system or spend 4 resources to participate in the unit upgrade splice." - the 4 resources pay for the splice
+   only. 0.91.10 plays the current wording (and the card picture shows it). Keep it, or go back to the printed one?
+X2 (a question): Aeterna. "Immediately score 1 public objective if you fulfill its requirements; otherwise, draw 1 paradigm."
+   The game lets you decline the score (for example, not paying a spend objective). Before, declining gave nothing; now it
+   draws the paradigm ("otherwise"). Keep it so, or should scoring be compulsory when you can?
+   Also fixed (rules 58, from the card / rulebook words, no question): a splice short of cards gives back everything paid to join
+   (the rulebook: "players who are unable to choose a card have their command tokens and other costs refunded"); Magus' extra
+   ability is asked only when 3 resources and 3 influence can come from different planets, and is paid in one go; Civitas'
+   secondary is offered only when a planet can take a structure.
+   Checked and working as printed: Lux, Noctis, Tyrannus, Amicus (and the primaries of Civitas, Calamitas and Magus).
 
 0.91.9 - rules level 57 for new games (your tester's report: "+1 movement not being applied to the twilight fall's War
    Sun"). Saved games keep what they did.

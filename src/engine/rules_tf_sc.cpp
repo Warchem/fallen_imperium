@@ -1,5 +1,8 @@
 // Twilight's Fall (0.89.0): the eight strategy cards (Lux .. Aeterna), the benediction phase and the edicts.
-// The cards' words: kTfStrategy (gen_data.py; Calamitas' secondary as printed on the owner's card).
+// The cards' words: kTfStrategy (gen_data.py). Calamitas' secondary: 0.89.0 - 0.91.9 the words printed on the owner's card (a token and
+// 4 resources for the splice OR the home PRODUCTION); rules 58 (0.91.10) the card's current words (AsyncTI4, TI4 Reference): "Spend 1
+// token from your strategy pool. Then, you may either use the PRODUCTION abilities of the units in your home system or spend 4
+// resources to participate in the unit upgrade splice."
 #include <algorithm>
 #include <cstring>
 
@@ -26,14 +29,28 @@ void Rules::tfStrategicAction(int p, int card) {
     strategicPlayer_ = p;
     std::vector<int> joined{p};
     const bool splice = card == 1 || card == 5 || card == 6;
+    const bool r58 = G.fixes >= 58;
+    for (TfPaid& t : tfPaid_) t = TfPaid{};
+    TfPaid extraPaid;
     int magusExtra = 0;
     if (card == 6) {  // Magus: "You may spend 3 resources and 3 influence to add 1 additional ability to the pool"
         Player& pl = G.players[size_t(p)];
         (void)pl;
-        if (spendable(G, p, false) >= 3 && spendable(G, p, true) >= 3 &&
-            tfYes(p, Ab::TfChoice, kTfAskMagusExtra, "Magus: spend 3 resources and 3 influence for 1 more ability in the splice?",
-                  "After each player has chosen, it passes back to you and you take an additional ability.")) {
-            if (pay(p, 3, false, "Magus", true) && pay(p, 3, true, "Magus", true)) magusExtra = 1;
+        // (rules 58) the same planet can't pay both halves: asked only when both fit together (canPayBoth), and paid as ONE payment
+        // (resources, then the influence part) - before, backing out of the influence half kept the 3 resources spent for nothing
+        const bool afford = r58 ? canPayBoth(G, p, 3, 3) : spendable(G, p, false) >= 3 && spendable(G, p, true) >= 3;
+        if (afford && tfYes(p, Ab::TfChoice, kTfAskMagusExtra, "Magus: spend 3 resources and 3 influence for 1 more ability in the splice?",
+                            "After each player has chosen, it passes back to you and you take an additional ability.")) {
+            if (r58) {
+                payLogPlanets_.clear();
+                payLogTg_ = 0;
+                payLogOn_ = true;
+                const bool ok = pay(p, 3, false, "Magus", true, 3);
+                payLogOn_ = false;
+                if (ok) magusExtra = 1, extraPaid.planets = payLogPlanets_, extraPaid.tg = payLogTg_;
+            } else if (pay(p, 3, false, "Magus", true) && pay(p, 3, true, "Magus", true)) {
+                magusExtra = 1;
+            }
         }
     }
     if (!splice) tfPrimary(p, card);
@@ -47,12 +64,23 @@ void Rules::tfStrategicAction(int p, int card) {
         // (secondary participants who chose Calamitas' home PRODUCTION instead are not in `joined`)
         if (magusExtra) order.push_back(p);
         const std::vector<bool> got = tfSplice(d, p, order, 0, strategyName(card));
-        for (size_t i = 0; i < order.size(); ++i)
-            if (!got[i] && order[i] != p) {  // not enough cards: the costs come back (the strategy token)
-                Player& q = G.players[size_t(order[i])];
-                q.strategy = int8_t(q.strategy + 1);
-                say(order[i], pn(order[i]) + " gets no card from the splice: the command token comes back.");
+        for (size_t i = 0; i < order.size(); ++i) {
+            const bool extra = r58 && magusExtra && i + 1 == order.size();  // (the initiator's additional ability)
+            if (got[i] || (order[i] == p && !extra)) continue;
+            // "If there are not enough cards to fully resolve a splice, players who are unable to choose a card have their command
+            // tokens and other costs refunded, if any were spent." (before rules 58: only the token)
+            const int q = order[i];
+            if (!extra) G.players[size_t(q)].strategy = int8_t(G.players[size_t(q)].strategy + 1);
+            const TfPaid& paid = extra ? extraPaid : tfPaid_[size_t(q) & 7];
+            if (r58 && (!paid.planets.empty() || paid.tg > 0)) {
+                for (int x : paid.planets) G.planets[size_t(x)].exhausted = false;
+                G.players[size_t(q)].tradeGoods = int8_t(G.players[size_t(q)].tradeGoods + paid.tg);
             }
+            if (extra) say(q, pn(q) + " gets no additional ability from the splice: the 3 resources and 3 influence come back.");
+            else if (r58 && (!paid.planets.empty() || paid.tg > 0))
+                say(q, pn(q) + " gets no card from the splice: the command token and what they paid come back.");
+            else say(q, pn(q) + " gets no card from the splice: the command token comes back.");
+        }
         tfPrimary(p, card);  // the card's other clause (Noctis: ready planets; Calamitas: production)
     }
     strategicPlayer_ = prev;
@@ -94,8 +122,23 @@ bool Rules::tfSecondary(int q, int card, int initiator) {
             break;
         case 3: {
             bool any = false;
-            for (int x : controlledPlanets(G, q))
-                if (unitsPlaceable(G, q, UnitType::PDS) > 0 || unitsPlaceable(G, q, UnitType::SpaceDock) > 0) any = true;
+            if (G.fixes >= 58) {
+                // (rules 58) a planet that can take one: before, only the reinforcements were counted - with every planet full (a
+                // space dock and 2 PDS each) the token was spent for nothing
+                const bool dock = unitsPlaceable(G, q, UnitType::SpaceDock) > 0, pds = unitsPlaceable(G, q, UnitType::PDS) > 0;
+                const bool floating = unitDef(G, q, UnitType::SpaceDock).spaceOnly, gauss = unitDef(G, q, UnitType::PDS).spaceOnly;
+                for (int x : controlledPlanets(G, q)) {
+                    if (isDMZ(G, x)) continue;
+                    const Force& f = G.planets[size_t(x)].units[size_t(q)];
+                    if (dock && (floating || f.count(UnitType::SpaceDock) == 0)) any = true;
+                    if (pds && (gauss || f.count(UnitType::PDS) < 2 || lawInPlay(G, "defense_act"))) any = true;
+                }
+            } else {
+                for (int x : controlledPlanets(G, q)) {
+                    (void)x;
+                    if (unitsPlaceable(G, q, UnitType::PDS) > 0 || unitsPlaceable(G, q, UnitType::SpaceDock) > 0) any = true;
+                }
+            }
             if (!any) return false;
             break;
         }
@@ -104,7 +147,13 @@ bool Rules::tfSecondary(int q, int card, int initiator) {
             if ((G.extras & 8) && ((tradeChosen_ >> q) & 1)) return false;
             break;
         case 5:
-            if (spendable(G, q, false) < 4) return false;
+            if (G.fixes >= 58) {  // (rules 58: the home PRODUCTION is free - only the splice costs 4 resources)
+                const bool canProd = pl.homeSystem >= 0 && productionCapacity(G, q, pl.homeSystem) > 0;
+                const bool canSplice = spendable(G, q, false) >= 4 && !G.tf.upDeck.empty();
+                if (!canProd && !canSplice) return false;
+            } else if (spendable(G, q, false) < 4) {
+                return false;
+            }
             break;
         case 6:
             if (G.tf.abDeck.empty() || (spendable(G, q, false) < 3 && spendable(G, q, true) < 3)) return false;
@@ -117,7 +166,33 @@ bool Rules::tfSecondary(int q, int card, int initiator) {
     if (!tfYes(q, Ab::TfJoin, card, std::string("Use the secondary ability of ") + strategyName(card) + "?", strategySecondary(card)))
         return false;
     int kind = 0;  // Calamitas: 0 the splice, 1 home production; Magus: 0 resources, 1 influence
-    if (card == 5) {
+    const bool logPay = G.fixes >= 58;  // (rules 58: what a splice costs comes back if no card is left for them)
+    if (logPay) {
+        payLogPlanets_.clear();
+        payLogTg_ = 0;
+        payLogOn_ = true;
+    }
+    struct PayLogOff {
+        bool& on;
+        ~PayLogOff() { on = false; }
+    } payLogOff{payLogOn_};
+    if (card == 5 && G.fixes >= 58) {
+        // "Spend 1 token from your strategy pool. Then, you may either use the PRODUCTION abilities of the units in your home system
+        // or spend 4 resources to participate in the unit upgrade splice." (0.91.10, the owner: "I lost my strategy token and 4
+        // resources when trying to produce from calamitas" - the printed words charged the 4 resources for the PRODUCTION too)
+        std::vector<Option> o;
+        const int cap = pl.homeSystem >= 0 ? productionCapacity(G, q, pl.homeSystem) : 0;
+        if (cap > 0)
+            o.push_back({1, "Use the PRODUCTION abilities in your home system",
+                         "Up to " + std::to_string(cap) + " units, paid as usual (you have " + std::to_string(spendable(G, q, false)) +
+                             " resources)."});
+        if (spendable(G, q, false) >= 4 && !G.tf.upDeck.empty())
+            o.push_back({0, "Spend 4 resources to join the unit upgrade splice", ""});
+        kind = o.size() == 1 ? o[0].id
+                             : tfAsk(q, Ab::TfChoice, kTfAskCalamitas2,
+                                     "Calamitas: use the PRODUCTION abilities in your home system, or spend 4 resources to join the splice?", o);
+        if (kind == 0 && !pay(q, 4, false, "Calamitas", true)) return false;
+    } else if (card == 5) {
         kind = tfAsk(q, Ab::TfChoice, kTfAskCalamitas2, "Calamitas: spend 1 token and 4 resources to...",
                      {{0, "Participate in the unit upgrade splice", ""}, {1, "Use the PRODUCTION abilities in your home system", ""}});
         if (!pay(q, 4, false, "Calamitas", true)) return false;
@@ -128,6 +203,11 @@ bool Rules::tfSecondary(int q, int card, int initiator) {
         if (spendable(G, q, true) >= 3) o.push_back({1, "Spend 3 influence", ""});
         kind = o.size() == 1 ? o[0].id : tfAsk(q, Ab::TfChoice, kTfAskMagus2, "Magus: pay with...", o);
         if (!pay(q, 3, kind == 1, "Magus", true)) return false;
+    }
+    if (logPay) {
+        payLogOn_ = false;
+        tfPaid_[size_t(q) & 7].planets = payLogPlanets_;
+        tfPaid_[size_t(q) & 7].tg = payLogTg_;
     }
     // (0.91.6, fixes 56, owner: "The scepter relic didn't trigger when I spent a strategy token") the Scepter of Emelpar: a token
     // from the reinforcements instead, as with the base game's secondaries (rules_strategy.cpp)
@@ -197,11 +277,20 @@ void Rules::tfAeterna(int p, bool primary) {
         std::vector<Option> opts;
         for (int o : can)
             opts.push_back({o, std::string(kObjectives[o].name) + " (" + std::to_string(kObjectives[o].points) + " VP)", objectiveSummary(o)});
-        opts.push_back({-1, "Don't score now", ""});
+        // (rules 58) "...if you fulfill its requirements; otherwise, draw 1 paradigm" - not scoring (declined, or a cost not paid)
+        // draws the paradigm; before, it gave nothing
+        const bool r58 = G.fixes >= 58;
+        opts.push_back({-1, r58 ? "Don't score - draw 1 paradigm instead" : "Don't score now", ""});
+        bool scored = false;
         for (int again = 0; again < 8; ++again) {
             const int o = pick(p, Tag::ImperialScore, "Aeterna: score a public objective now?", opts);
-            if (o < 0 || scoreObjective(p, o)) break;
+            if (o < 0) break;
+            if (scoreObjective(p, o)) {
+                scored = true;
+                break;
+            }
         }
+        if (r58 && !scored && !G.tf.parDeck.empty()) tfGain(p, TfDeck::Paradigm, tfDraw(TfDeck::Paradigm), "Aeterna");
     } else {
         tfGain(p, TfDeck::Paradigm, tfDraw(TfDeck::Paradigm), "Aeterna");
     }

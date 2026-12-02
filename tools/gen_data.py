@@ -1004,10 +1004,11 @@ emit(f"const TfActionText kTfActionTexts[{len(tf_texts)}] = {{")
 for key, w, t in tf_texts:
     emit(f"  {{{cstr(key)}, {cstr(w)}, {cstr(t)}}},")
 emit("};")
-# the strategy cards as printed (the owner's pictures, 2026-11-26 17:26) - Calamitas' secondary is the printed wording
+# the strategy cards (the owner's pictures, 2026-11-26 17:26). Calamitas' secondary: the printed words until 0.91.9; 0.91.10 (rules
+# 58) the card's current words, as AsyncTI4 and TI4 Reference have them - the 4 resources pay for the splice only
 tf_sc = load_tf("data/strategy_cards/twilights_fall.json")
-CALAMITAS2 = ("Spend 1 token from your strategy pool and 4 resources to either participate in the unit upgrade splice or use the "
-              "Production abilities of the units in your home system.")
+CALAMITAS2 = ("Spend 1 token from your strategy pool. Then, you may either use the PRODUCTION abilities of the units in your home "
+              "system or spend 4 resources to participate in the unit upgrade splice.")
 emit(f"const TfStrategyDef kTfStrategy[{len(tf_sc)}] = {{")
 for sc in tf_sc:
     pr = sc["primaryTexts"] + [""] * (3 - len(sc["primaryTexts"]))

@@ -14,6 +14,7 @@
 #include "ai/ai.h"
 #include "engine/engine.h"
 #include "engine/query.h"
+#include "engine/rules.h"
 #include "engine/tf.h"
 
 namespace {
@@ -29,6 +30,9 @@ struct TfCase {
     std::function<void(const Game&, const Decision&)> watch;          // every question after the action
     std::function<bool(const Game&)> until;  // (0.89.89) set: the case runs on until this is true (not just to the actor's turn end)
     int tries = 12;
+    int scCard = -1;  // (0.91.10) the actor picks this strategy card (the others leave it) - act = 10 + scCard plays it
+    int scRound = 1;  // (in this round)
+    std::function<void(Game&)> atAct;  // (0.91.10) changes made when the actor acts (after the strategy phase)
 };
 struct TfResult {
     bool setUp = false, acted = false, finished = false;
@@ -59,8 +63,28 @@ TfResult tfRun1(const TfCase& c, uint32_t seed) {
             for (Player& pq : gm.players) pq.actionCards.clear();
             r.setUp = c.setup(gm);
             if (!r.setUp) break;
-        } else if (set && !r.acted && g.phase == Phase::Action && d.player == c.actor && d.tag == Tag::ActionChoice) {
+        }
+        if (set && !r.acted && c.scCard >= 0 && g.round == c.scRound && g.phase == Phase::Strategy && d.tag == Tag::StrategyPick) {
+            if (d.player == c.actor) {
+                for (const Option& o : d.options)
+                    if (o.id == c.scCard) a = Answer{}, a.picks = {c.scCard};
+            } else if (!a.picks.empty() && a.picks[0] == c.scCard) {
+                for (const Option& o : d.options)
+                    if (o.id != c.scCard) {
+                        a = Answer{};
+                        a.picks = {o.id};
+                        break;
+                    }
+            }
+        } else if (set && !r.acted && g.phase == Phase::Action && d.player == c.actor && d.tag == Tag::ActionChoice &&
+                   (c.scCard < 0 || g.round == c.scRound)) {
+            if (c.scCard >= 0) {
+                bool has = false;
+                for (const Option& o : d.options) has = has || o.id == c.act;
+                if (!has) break;  // (the card isn't the actor's: r.acted stays false)
+            }
             r.acted = true;
+            if (c.atAct) c.atAct(e.g());
             r.atAct = e.game();
             a = Answer{};
             a.picks = {c.act};
@@ -1141,6 +1165,140 @@ int tfDebugCheck(const std::string&) {
                std::string("movement ") + (moveAsked ? "asked" : "skipped") + ", " + std::to_string(there) + " war sun in the active system, " +
                    std::to_string(stayed) + " in the rift" + (rolled ? ", rolled for the rift" : "") +
                    (r.refused.empty() ? "" : ", REFUSED: " + r.refused[0]));
+    }
+
+    // ---- 28. (0.91.10, rules 58 - the owner: "I lost my strategy token and 4 resources when trying to produce from calamitas ...
+    // Can you check all the strategy cards") seat f plays a strategy card in round 1; seat o (to f's left: asked first) answers.
+    {
+        struct ScRun {
+            bool payCal = false, prodHome = false, magusOnePay = false, magusTwoPays = false, refused = false, joined = false;
+            int oTok = 0, oUp = 0, fAb = 0, fPar = 0, fVp = 0;
+            std::vector<int> oPaid;  // planets o exhausted paying for Calamitas
+            TfResult r;
+        };
+        // join: o's answer to "use the secondary?"; kind: o's Calamitas / Magus choice (-1 the bots')
+        auto scRun = [&](int card, int fixes, int join, int kind, std::function<void(Game&)> at, std::function<bool(const Game&, const Decision&, Answer&)> more) {
+            ScRun out;
+            TfCase c;
+            c.name = "strategy cards";
+            c.fixes = fixes;
+            c.actor = f;
+            c.seed = 9100;
+            c.scCard = card;
+            c.act = 10 + card;
+            c.setup = [&](Game&) { return true; };
+            c.atAct = [&](Game& g) {
+                g.players[size_t(o)].strategy = 2;
+                if (at) at(g);
+            };
+            c.drive = [&](const Game& g, const Decision& d, Answer& a) {
+                if (more && more(g, d, a)) return true;
+                if (d.player == o && d.tag == Tag::Faction && d.ability == int(Ab::TfJoin) && join >= 0) {
+                    out.joined = join == 1;
+                    return a = Answer{}, a.picks = {join}, true;
+                }
+                if (d.player == o && d.tag == Tag::Faction && d.ability == int(Ab::TfChoice) && kind >= 0)
+                    for (const Option& op : d.options)
+                        if (op.id == kind) return a = Answer{}, a.picks = {kind}, true;
+                return false;
+            };
+            c.watch = [&](const Game& g, const Decision& d) {
+                if (d.player == o && d.kind == DecisionKind::Pay && d.prompt.find("Calamitas") != std::string::npos) out.payCal = true;
+                if (d.player == o && d.kind == DecisionKind::Produce && d.system == g.players[size_t(o)].homeSystem) out.prodHome = true;
+                if (d.player == f && d.kind == DecisionKind::Pay && d.prompt.find("Magus") != std::string::npos) {
+                    if (d.amount == 3 && d.amount2 == 3) out.magusOnePay = true;
+                    if (d.amount2 == 0 && d.maxPick == 1) out.magusTwoPays = true;  // (an optional influence payment of its own: before 58)
+                }
+            };
+            out.r = tfRun(c, 1);
+            const Game& s0 = out.r.atAct;
+            const Game& s1 = out.r.end;
+            out.oTok = s1.players[size_t(o)].strategy - 2;
+            out.oUp = s1.players[size_t(o)].tf.up.count() - s0.players[size_t(o)].tf.up.count();
+            out.fAb = s1.players[size_t(f)].tf.ab.count() - s0.players[size_t(f)].tf.ab.count();
+            out.fPar = s1.players[size_t(f)].tf.par.count() - s0.players[size_t(f)].tf.par.count();
+            out.fVp = s1.players[size_t(f)].vp - s0.players[size_t(f)].vp;
+            out.refused = !out.r.refused.empty();
+            return out;
+        };
+        auto line = [&](const ScRun& x) {
+            return std::string(x.r.acted ? "" : "NOT PLAYED, ") + "token " + std::to_string(x.oTok) + (x.payCal ? ", paid 4 resources" : "") +
+                   (x.prodHome ? ", produced at home" : "") + ", " + std::to_string(x.oUp) + " upgrade(s)" +
+                   (x.refused ? ", REFUSED: " + x.r.refused[0] : "");
+        };
+        {  // 28a: the home PRODUCTION costs the token only
+            ScRun x = scRun(5, 58, 1, 1, nullptr, nullptr);
+            report("28a Calamitas secondary: home PRODUCTION for the token alone (rules 58)",
+                   x.r.acted && !x.refused && x.oTok == -1 && !x.payCal && x.prodHome, line(x));
+        }
+        {  // 28b: the splice costs 4 resources and gives a card
+            ScRun x = scRun(5, 58, 1, 0, nullptr, nullptr);
+            report("28b Calamitas secondary: the splice costs 4 resources (rules 58)",
+                   x.r.acted && !x.refused && x.oTok == -1 && x.payCal && !x.prodHome && x.oUp == 1, line(x));
+        }
+        {  // 28c: rules 57 games keep the printed words
+            ScRun x = scRun(5, 57, 1, 1, nullptr, nullptr);
+            report("28c Calamitas secondary: rules 57 - the printed words (4 resources for the PRODUCTION too)",
+                   x.r.acted && !x.refused && x.oTok == -1 && x.payCal && x.prodHome, line(x));
+        }
+        {  // 28d: a splice with too few cards gives the token AND the resources back
+            std::vector<int> paid;
+            ScRun x = scRun(5, 58, 1, 0,
+                            [&](Game& g) {
+                                g.tf.upDeck.resize(1);  // one card: the initiator takes it
+                                g.players[size_t(f)].tf.techs = 3;
+                                g.players[size_t(o)].tf.techs = 3;  // (no faction technology to take instead)
+                            },
+                            nullptr);
+            int readyAgain = 0;
+            for (size_t pl = 0; pl < x.r.end.planets.size(); ++pl)
+                if (x.r.end.planets[pl].owner == o && !x.r.end.planets[pl].exhausted && x.r.atAct.planets[pl].owner == o) ++readyAgain;
+            int readyBefore = 0;
+            for (size_t pl = 0; pl < x.r.atAct.planets.size(); ++pl)
+                if (x.r.atAct.planets[pl].owner == o && !x.r.atAct.planets[pl].exhausted) ++readyBefore;
+            bool said = false;
+            for (const std::string& l : x.r.log) said = said || l.find("what they paid come back") != std::string::npos;
+            report("28d Calamitas: too few cards in the splice - the token and the 4 resources come back (rules 58)",
+                   x.r.acted && !x.refused && x.oTok == 0 && x.payCal && x.oUp == 0 && said && readyAgain == readyBefore,
+                   line(x) + ", " + std::to_string(readyAgain) + " of " + std::to_string(readyBefore) + " planets ready again" +
+                       (said ? ", said so" : ""));
+        }
+        {  // 28e: Magus' extra ability - one payment of 3 resources + 3 influence
+            ScRun x = scRun(6, 58, 0, -1, [&](Game& g) { g.players[size_t(f)].tradeGoods = 8; },
+                            [&](const Game&, const Decision& d, Answer& a) {
+                                if (d.player == f && d.tag == Tag::Faction && d.ability == int(Ab::TfChoice) && d.value == kTfAskMagusExtra)
+                                    return a = Answer{}, a.picks = {1}, true;
+                                return false;
+                            });
+            report("28e Magus: the extra ability is paid in one payment (3 + 3) and taken (rules 58)",
+                   x.r.acted && !x.refused && x.magusOnePay && !x.magusTwoPays && x.fAb == 2,
+                   std::string(x.magusOnePay ? "one payment" : "") + (x.magusTwoPays ? " two payments" : "") + ", " + std::to_string(x.fAb) +
+                       " abilities" + (x.refused ? ", REFUSED: " + x.r.refused[0] : ""));
+        }
+        for (int fx : {58, 57}) {  // 28f/g: Aeterna - declining to score draws the paradigm (58); nothing before
+            const int tr = findObjective("trade_routes");
+            ScRun x = scRun(7, fx, 0, -1,
+                            [&](Game& g) {
+                                g.publicObjectives.push_back(int16_t(tr));
+                                g.players[size_t(f)].tradeGoods = 6;
+                            },
+                            [&](const Game&, const Decision& d, Answer& a) {
+                                if (d.player == f && d.tag == Tag::ImperialScore) return a = Answer{}, a.picks = {-1}, true;
+                                return false;
+                            });
+            const bool ok = x.r.acted && !x.refused && x.fVp == 0 && (fx == 58 ? x.fPar == 1 : x.fPar == 0);
+            report(fx == 58 ? "28f Aeterna: not scoring draws the paradigm (rules 58)" : "28g ... rules 57: nothing (as before)", ok,
+                   std::to_string(x.fPar) + " paradigm(s), " + std::to_string(x.fVp) + " VP" + (x.refused ? ", REFUSED: " + x.r.refused[0] : ""));
+        }
+        {  // 28h: every card played with o joining - no answer refused, the strategy token spent (Lux: none)
+            std::string bad1;
+            for (int card = 0; card < 8; ++card) {
+                ScRun x = scRun(card, 58, 1, -1, nullptr, nullptr);
+                const bool fine = x.r.acted && !x.refused && (card == 0 ? x.oTok == 0 : x.oTok <= 0);
+                if (!fine) bad1 += std::string(" ") + strategyName(card) + "(" + line(x) + ")";
+            }
+            report("28h all eight strategy cards played, the next player joining: no refused answers", bad1.empty(), bad1.empty() ? "ok" : bad1);
+        }
     }
 
     std::printf("tfdebug: %d cases, %d wrong\n", done, bad);

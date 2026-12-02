@@ -1108,6 +1108,10 @@ bool Rules::payCore(int p, int amount, bool influence, const std::string& why, b
     }
     for (int x : a.picks) G.planets[x].exhausted = true;
     pl.tradeGoods = int8_t(pl.tradeGoods - a.number);
+    if (payLogOn_) {  // (0.91.10) a cost that may come back (Twilight's Fall splices)
+        payLogPlanets_.insert(payLogPlanets_.end(), a.picks.begin(), a.picks.end());
+        payLogTg_ += a.number;
+    }
     planetsExhausted(p, a.picks);  // Arcane Citadel (Uncharted Space)
     if (extraInfluence > 0) return pay(p, extraInfluence, true, why + " - the influence part", false);
     return true;

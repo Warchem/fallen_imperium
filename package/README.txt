@@ -1,7 +1,28 @@
 FALLEN IMPERIUM - for Windows and the Steam Deck
 (an unofficial fan project of Twilight Imperium)
 Not affiliated with or endorsed by Asmodee or Fantasy Flight Games.
-Version 0.91.9 - Pre-Beta
+Version 0.91.10 - Pre-Beta
+
+NEW IN 0.91.10 - the Twilight's Fall strategy cards, checked one by one
+  - Calamitas: its secondary now follows the card's current wording: "Spend
+    1 token from your strategy pool. Then, you may either use the PRODUCTION
+    abilities of the units in your home system or spend 4 resources to
+    participate in the unit upgrade splice." Producing at home costs the
+    token only (the units are paid for as usual) - before, it also took 4
+    resources first, which often left nothing to build with. The card picture
+    shows the new words.
+  - A splice that runs out of cards now gives back everything a player paid
+    to join it (the strategy token AND the resources or influence), as the
+    rulebook says - before, only the token came back.
+  - Magus: the extra ability (3 resources and 3 influence) is offered only
+    when you can pay both from different planets, and is paid in one go -
+    before, backing out halfway lost the 3 resources.
+  - Aeterna: if you don't score a public objective (you choose not to, or
+    don't pay its cost), you now draw the paradigm instead of getting nothing.
+  - Civitas: its secondary is offered only when one of your planets can take
+    another structure - before, a full board could cost the token for nothing.
+  - Lux, Noctis, Tyrannus and Amicus checked: they work as printed.
+  - New games only. Saved games keep their old rules.
 
 NEW IN 0.91.9 - sharper art for 4K screens (Step 4, part 4) and a Twilight's Fall fix
   - The painted tilesets (Voidfall, Cosmic Hatred, Artificial) are painted at
