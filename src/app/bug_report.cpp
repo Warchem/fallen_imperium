@@ -27,15 +27,16 @@ std::string make(const char* suffix, bool gameLog) {
     if (t) std::snprintf(name, sizeof name, "bug-report-%04d%02d%02d-%02d%02d%02d%s", t->tm_year + 1900, t->tm_mon + 1, t->tm_mday,
                          t->tm_hour, t->tm_min, t->tm_sec, suffix);
     else std::snprintf(name, sizeof name, "bug-report%s", suffix);
+    const std::string dir = paths::local(name);  // (next to the game; macOS: in the player's folder)
 #ifdef _WIN32
-    _mkdir(name);
+    _mkdir(dir.c_str());
 #else
-    mkdir(name, 0755);
+    mkdir(dir.c_str(), 0755);
 #endif
     int copied = 0;
     // (0.85.1: the save, settings and profile live in the player's folder - core/paths)
-    const std::pair<std::string, const char*> files[] = {{"ti4.log", "ti4.log"},
-                                                         {"ti4.prev.log", "ti4.prev.log"},
+    const std::pair<std::string, const char*> files[] = {{paths::local("ti4.log"), "ti4.log"},
+                                                         {paths::local("ti4.prev.log"), "ti4.prev.log"},
                                                          {GameSession::savePath(), "savegame.ti4"},
                                                          {GameSession::twilightPath(), "twilights-fall.ti4"},  // (0.89.91: its own slot)
                                                          {paths::user("settings.cfg"), "settings.cfg"},
@@ -45,7 +46,7 @@ std::string make(const char* suffix, bool gameLog) {
         const char* f = fp.second;
         std::FILE* in = std::fopen(fp.first.c_str(), "rb");
         if (!in) continue;
-        std::FILE* out = std::fopen((std::string(name) + "/" + f).c_str(), "wb");
+        std::FILE* out = std::fopen((dir + "/" + f).c_str(), "wb");
         if (out) {
             char buf[16384];
             size_t n;
@@ -60,7 +61,7 @@ std::string make(const char* suffix, bool gameLog) {
         GameSession gs;
         std::string err;
         if (GameSession::saveExists() && gs.loadSaved(&err)) {
-            if (std::FILE* out = std::fopen((std::string(name) + "/game_log.txt").c_str(), "wb")) {
+            if (std::FILE* out = std::fopen((dir + "/game_log.txt").c_str(), "wb")) {
                 for (const std::string& line : gs.game().log) {
                     std::fwrite(line.data(), 1, line.size(), out);
                     std::fputc('\n', out);
@@ -70,12 +71,12 @@ std::string make(const char* suffix, bool gameLog) {
             }
         }
     }
-    LOG("bug report: %d files copied into %s", copied, name);
-    return copied ? std::string(name) : std::string();
+    LOG("bug report: %d files copied into %s", copied, dir.c_str());
+    return copied ? dir : std::string();
 }
 
 bool afterCrash() {
-    std::FILE* f = std::fopen("ti4.prev.log", "rb");
+    std::FILE* f = std::fopen(paths::local("ti4.prev.log").c_str(), "rb");
     if (!f) return false;
     bool crashed = false;
     char line[1100];

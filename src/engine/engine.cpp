@@ -14,6 +14,11 @@
 #include <windows.h>
 #endif
 
+#ifdef __APPLE__
+// (macOS marks the ucontext functions deprecated; they still work on Apple Silicon and Intel, and the engine's coroutine needs them)
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+#endif
+
 namespace ti {
 
 namespace {

@@ -360,7 +360,7 @@ void continueAnotherNight(int& bad) {
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
     ana.join(net::kDefaultPort + 81, host.pin(), "Ana", dir, 51);
-    for (int k = 0; k < 2000 && !host.allSeated(); ++k) {
+    for (int k = 0; k < 2000 && !(host.allSeated() && ana.link->seat() >= 0); ++k) {  // (macOS: her answer comes a moment later)
         host.poll(nowMs());
         ana.step(false);
         ben.step(false);
