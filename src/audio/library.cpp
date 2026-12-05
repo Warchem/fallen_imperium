@@ -3,6 +3,8 @@
 // their titles and artists from the files' tags (ID3v2, else ID3v1, else the file name: "Artist - Title.mp3").
 #include "audio/library.h"
 
+#include "core/paths.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
@@ -26,7 +28,7 @@ namespace {
 // the folder (TI4_MYMUSIC: another one - the tests, which run in the source tree)
 std::string folderName() {
     const char* e = std::getenv("TI4_MYMUSIC");
-    return e && *e ? std::string(e) : std::string("My Music");
+    return e && *e ? std::string(e) : paths::local("My Music");  // (macOS: in the player's folder)
 }
 
 #ifdef _WIN32
@@ -246,6 +248,9 @@ bool showFolder(const std::string& path) {  // (shell32 loaded when asked: the g
     if (!run) return false;
     return reinterpret_cast<intptr_t>(run(nullptr, L"open", wide(path).c_str(), nullptr, nullptr, SW_SHOWNORMAL)) > 32;
 }
+#elif defined(__APPLE__)
+bool canShowFolder() { return true; }
+bool showFolder(const std::string& path) { return paths::openPath(path); }  // (the Finder)
 #else
 bool canShowFolder() { return false; }
 bool showFolder(const std::string&) { return false; }

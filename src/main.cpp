@@ -17,8 +17,13 @@
 #else
 #include <unistd.h>
 #endif
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 #include <execinfo.h>
+#endif
+#ifdef __APPLE__
+#include <climits>
+#include <mach-o/dyld.h>
+#include <sys/stat.h>
 #endif
 
 #include <csignal>
@@ -46,7 +51,7 @@ void onSignal(int) { g_stop = 1; }
 // 0.30.0: a crash leaves a line in ti4.log saying what the game was doing (the bug report keeps it)
 void onCrash(int sig) {
     LOG("CRASH: signal %d while: %s", sig, logx::lastCrumb());
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
     {  // 0.43.3: the stack - where in the program it happened (the build's .map file turns the addresses into names)
         void* frames[48];
         const int n = backtrace(frames, 48);
@@ -131,7 +136,25 @@ int main(int argc, char** argv) {
 #ifdef _WIN32
     windowsStartup(argc);
 #endif
-#ifdef TI4_SDL2
+#if defined(TI4_SDL2) && defined(__APPLE__)
+    {  // macOS: the game's files (icons.dat, the art, the music) are in the app's Resources folder - or next to the program, or
+       // (build/macos/ti4 run in the source tree) in assets/ under the folder it was started from. The player's own files
+       // go into ~/Library/Application Support/Fallen Imperium (core/paths).
+        char raw[PATH_MAX * 2];
+        uint32_t size = sizeof raw;
+        char exe[PATH_MAX];
+        if (_NSGetExecutablePath(raw, &size) == 0 && realpath(raw, exe)) {
+            if (char* slash = std::strrchr(exe, '/')) *slash = 0;
+            struct stat st;
+            const std::string res = std::string(exe) + "/../Resources";
+            if (stat((res + "/icons.dat").c_str(), &st) == 0) {
+                if (chdir(res.c_str()) != 0) {}
+            } else if (stat((std::string(exe) + "/icons.dat").c_str(), &st) == 0) {
+                if (chdir(exe) != 0) {}
+            }
+        }
+    }
+#elif defined(TI4_SDL2)
     {  // Linux / Steam Deck: settings, save, log and icons.dat live next to the program
         char exe[1024];
         ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
@@ -267,7 +290,12 @@ int main(int argc, char** argv) {
         }
     }
 
-    logx::open(backend == "headless" ? (outDir + "/ti4.log").c_str() : "ti4.log");
+#ifdef __APPLE__
+    // (macOS: the log is in the player's folder - the app is read-only - so that folder is found first; its own lines go to
+    // the terminal only)
+    if (backend != "headless") paths::init();
+#endif
+    logx::open(backend == "headless" ? (outDir + "/ti4.log").c_str() : paths::local("ti4.log").c_str());
     LOG("Twilight Imperium homebrew %s (%s), built %s %s", TI4_VERSION, TI4_STAGE, __DATE__, __TIME__);
     char cwd[256] = "?";
     if (getcwd(cwd, sizeof cwd)) LOG("working folder: %s", cwd);
@@ -275,7 +303,10 @@ int main(int argc, char** argv) {
     std::signal(SIGTERM, onSignal);
     std::signal(SIGINT, onSignal);
     for (int sig : {SIGSEGV, SIGABRT, SIGFPE, SIGILL}) std::signal(sig, onCrash);
-#if defined(__linux__)
+#ifdef __APPLE__
+    std::signal(SIGBUS, onCrash);  // (macOS reports some bad memory accesses as SIGBUS)
+#endif
+#if defined(__linux__) || defined(__APPLE__)
     {  // (loads the stack unwinder now rather than in the middle of a crash)
         void* warm[2];
         backtrace(warm, 2);
@@ -285,7 +316,11 @@ int main(int argc, char** argv) {
     g_prevFilter = SetUnhandledExceptionFilter(winCrashFilter);  // 0.43.3: the stack of a crash into ti4.log
 #endif
     // 0.85.1 (owner: progress lost with every update): the profile, settings and autosave in a folder every version finds
+#ifdef __APPLE__
+    if (backend != "headless") LOG("paths: your profile, settings, saved game, log and music live in %s", paths::shownDir().c_str());
+#else
     if (backend != "headless") paths::init();
+#endif
     GameSession::savePath() = backend == "headless" ? outDir + "/savegame.ti4" : paths::user("savegame.ti4");
     GameSession::moveOldTwilightSave();  // (0.89.91) Twilight's Fall has its own save now
     // 0.43.3 (owner): after a crash the next start makes a bug report by itself (the title screen says where)
