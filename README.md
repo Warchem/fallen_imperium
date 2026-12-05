@@ -1,8 +1,8 @@
 # Fallen Imperium
 
-An unofficial fan-made digital version of **Twilight Imperium 4th Edition** for Windows and the Steam Deck
-(Linux), played against computer opponents (3 to 8 players, or hot-seat with friends). It began on the Miyoo Mini
-Plus handheld, whose last version is 0.91.11.
+An unofficial fan-made digital version of **Twilight Imperium 4th Edition** for Windows, the Steam Deck
+(Linux) and macOS, played against computer opponents (3 to 8 players, or hot-seat with friends). It began on
+the Miyoo Mini Plus handheld, whose last version is 0.91.11.
 
 **Current version: 0.91.11 (Pre-Beta).** Downloads are on the [Releases](../../releases) page.
 
@@ -122,6 +122,8 @@ printed text.
 
 ## Playing
 - **Windows:** unzip `TI4-Windows-<version>.zip` and run `TwilightImperium.exe`.
+- **macOS (Apple Silicon):** unzip `TI4-macOS-<version>.zip` and open `Fallen Imperium.app` (it is ad-hoc signed, not
+  notarized: the first time, allow it in System Settings > Privacy & Security). See `README.txt` inside the download.
 - **Steam Deck / Linux:** unpack `TI4-SteamDeck-<version>.tar.gz` and run `TwilightImperium.sh` (on the Deck you
   can add it to Steam as a non-Steam game). See `README.txt` inside the download.
 - **Miyoo Mini Plus (OnionOS):** unzip `TI4-Miyoo-0.91.11.zip` onto the SD card (it goes into
@@ -143,6 +145,27 @@ make test            # automated screen tests and simulated games (screenshots i
 make windows-toolchain && make windows-package   # dist/TI4-Windows-<version>.zip
 make linux-package                                 # dist/TI4-SteamDeck-<version>.tar.gz
 ```
+
+### macOS (Apple Silicon)
+A native arm64 build of the Steam Deck's SDL2 version, made with Apple Clang (Xcode or the Command Line Tools). SDL2 is
+opened at runtime, so the build itself needs nothing else; running it needs Homebrew's SDL2 (`brew install sdl2`; the
+`sdl2-compat` keg works too).
+
+```sh
+make macos           # build/macos/ti4 - run it from the source folder (it finds assets/)
+make macos-test      # the same tests as `make test`, with the macOS binary (the last step needs Pillow)
+make macos-package   # dist/TI4-macOS-<version>.zip: Fallen Imperium.app with its own SDL2, ad-hoc signed
+```
+
+- The player's files (profile, settings, saves, `ti4.log`, bug reports, `My Music`) live in
+  `~/Library/Application Support/Fallen Imperium` (`TI4_USERDIR` overrides it; a `portable.txt` next to the game keeps
+  them in the game's folder). The app itself stays read-only.
+- `MACOS_MIN` (default 13.0) sets the oldest macOS for the program; the app's `LSMinimumSystemVersion` is taken from
+  the bundled SDL2, as Homebrew builds it for the macOS it runs on (macOS 26 here). An SDL2 built for older systems
+  (`SDL2_DYLIB=/path/to/libSDL2-2.0.0.dylib`) makes an app for older Macs.
+- `MACOS_ARCH=x86_64` builds for Intel Macs (untested); the package then needs an x86-64 SDL2.
+- Not done: Developer ID signing and notarization (needs an Apple developer account), a universal binary, music in
+  the package unless `make music` was run (as on the other platforms).
 
 The Miyoo Mini Plus build (0.91.11, the last one): `git checkout a3c5602 && make toolchain && make package`.
 

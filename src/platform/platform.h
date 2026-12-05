@@ -96,7 +96,9 @@ std::unique_ptr<Platform> makeFbdevPlatform();
 std::unique_ptr<Platform> makeSdlPlatform();
 std::unique_ptr<Platform> makeHeadlessPlatform(const std::string& scriptPath, const std::string& outDir);
 std::unique_ptr<Platform> makeWin32Platform();  // Windows builds only (nullptr elsewhere)
-std::unique_ptr<Platform> makeSdl2Platform();   // Linux desktop / Steam Deck build only (TI4_SDL2)
+std::unique_ptr<Platform> makeSdl2Platform();   // Linux desktop / Steam Deck / macOS build only (TI4_SDL2)
+// (TI4_SDL2) the SDL2 library, opened once for the screen and the sound (nullptr if there is none); `which`: its name
+void* openSdl2Library(const char** which = nullptr);
 
 // Shared helpers
 struct timespec;
