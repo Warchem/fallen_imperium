@@ -1,7 +1,8 @@
 // SDL2 backend for the Linux desktop / Steam Deck build (owner, 2026-10-24:
-// a one-off build to play on his Steam Deck). Only compiled with TI4_SDL2.
-// SDL2 is opened at runtime (libSDL2-2.0.so.0 - SteamOS has it), so the
-// program has no build-time dependency on it.
+// a one-off build to play on his Steam Deck) and the macOS build. Only compiled
+// with TI4_SDL2. SDL2 is opened at runtime (libSDL2-2.0.so.0 - SteamOS has it;
+// on macOS libSDL2-2.0.0.dylib from the app's Frameworks folder or Homebrew), so
+// the program has no build-time dependency on it.
 //
 // The picture (0.27.0): Picture = Sharp draws at the screen's resolution (4:3,
 // shown pixel for pixel - 1067x800 on the Deck); Original draws 640x480 and
@@ -35,6 +36,7 @@
 #include "app/app.h"
 #include "core/keymap.h"
 #include "core/log.h"
+#include "core/paths.h"
 #include "core/settings.h"
 #include "platform/gl_present.h"
 #include "platform/platform.h"
@@ -159,17 +161,39 @@ Btn mapPad(int b) {
     }
 }
 
+}  // namespace
+
+void* openSdl2Library(const char** which) {
+    static void* lib = nullptr;
+    static const char* name = nullptr;
+    if (!lib) {
+#ifdef __APPLE__
+        // the app's own copy first, then Homebrew's (Apple Silicon, then Intel), then the system's search
+        static const char* libs[] = {"@executable_path/../Frameworks/libSDL2-2.0.0.dylib", "@executable_path/libSDL2-2.0.0.dylib",
+                                     "/opt/homebrew/lib/libSDL2-2.0.0.dylib", "/usr/local/lib/libSDL2-2.0.0.dylib",
+                                     "libSDL2-2.0.0.dylib", "SDL2.framework/SDL2"};
+#else
+        static const char* libs[] = {"libSDL2-2.0.so.0", "./lib/libSDL2-2.0.so.0", "libSDL2.so"};
+#endif
+        for (const char* l : libs)
+            if ((lib = dlopen(l, RTLD_NOW | RTLD_LOCAL)) != nullptr) {
+                name = l;
+                break;
+            }
+    }
+    if (which) *which = name;
+    return lib;
+}
+
+namespace {
+
 class Sdl2Platform : public Platform {
 public:
     const char* name() const override { return "sdl2"; }
 
     bool init() override {
-        static const char* libs[] = {"libSDL2-2.0.so.0", "./lib/libSDL2-2.0.so.0", "libSDL2.so"};
-        for (const char* l : libs)
-            if ((lib_ = dlopen(l, RTLD_NOW | RTLD_LOCAL)) != nullptr) {
-                LOG("sdl2: loaded %s", l);
-                break;
-            }
+        const char* which = nullptr;
+        if ((lib_ = openSdl2Library(&which)) != nullptr) LOG("sdl2: loaded %s", which);
         if (!lib_) {
             LOG("sdl2: can't load SDL2 (%s)", dlerror());
             return false;
@@ -256,7 +280,12 @@ public:
         if (dh > 0 && dw * 3 > dh * 4) winW_ = std::min(dw - 40, winH_ * dw / dh);
         std::string title = std::string("Fallen Imperium ") + TI4_VERSION;
         // (full screen: the window is made screen-sized too, for desktops without a window manager)
-        const Uint32 flags = SDL_WINDOW_RESIZABLE | (full ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+        Uint32 flags = SDL_WINDOW_RESIZABLE | (full ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+#ifdef __APPLE__
+        // (macOS) the Retina screen's real pixels for the sharp picture - else the window is drawn at half the size and
+        // enlarged; toGame() maps the mouse from window points to those pixels
+        flags |= SDL_WINDOW_ALLOW_HIGHDPI;
+#endif
         // (0.91.3, the plan after 0.90.0 Step 3) OpenGL 3.3 first: the picture is scaled on the graphics card; TI4_RENDERER=sdl (or
         // the settings line renderer=sdl, read at the next start) keeps SDL's renderer
         const char* pick = std::getenv("TI4_RENDERER");
@@ -291,7 +320,11 @@ public:
         SDL_version v{};
         api_.GetVersion(&v);
         preciseWheel_ = v.major > 2 || (v.major == 2 && (v.minor > 0 || v.patch >= 18));
+#ifdef __APPLE__
+        deck_ = std::getenv("SteamDeck") != nullptr;  // (a Mac's 1280x800 screen is a laptop's, not a handheld's)
+#else
         deck_ = std::getenv("SteamDeck") != nullptr || (dw == 1280 && dh == 800);
+#endif
         for (int i = 0; i < api_.NumJoysticks(); ++i) openPad(i);
     }
 
@@ -301,7 +334,7 @@ public:
         if (pick && !std::strcmp(pick, "sdl")) return false;
         if (pick && !std::strcmp(pick, "gl")) return true;
         // (the settings file isn't read yet at this point: the line "renderer=sdl" is looked for in it directly)
-        if (FILE* f = std::fopen("settings.cfg", "r")) {
+        if (FILE* f = std::fopen(paths::user("settings.cfg").c_str(), "r")) {
             char line[256];
             bool sdl = false;
             while (std::fgets(line, sizeof line, f))
@@ -429,7 +462,13 @@ public:
                     if (e.key.repeat) break;  // the game repeats by itself
                     const SDL_Keycode k = e.key.keysym.sym;
                     const bool down = e.type == SDL_KEYDOWN;
-                    if (down && (k == SDLK_F11 || (k == SDLK_RETURN && (e.key.keysym.mod & KMOD_ALT)))) {
+                    bool fsKey = k == SDLK_F11 || (k == SDLK_RETURN && (e.key.keysym.mod & KMOD_ALT));
+#ifdef __APPLE__
+                    // (macOS: F11 shows the desktop - Cmd+Ctrl+F, the system's own full-screen keys, and Cmd+Enter too)
+                    fsKey = fsKey || (k == SDLK_f && (e.key.keysym.mod & KMOD_GUI) && (e.key.keysym.mod & KMOD_CTRL)) ||
+                            (k == SDLK_RETURN && (e.key.keysym.mod & KMOD_GUI));
+#endif
+                    if (down && fsKey) {
                         fullscreenKey();
                         break;
                     }
@@ -629,12 +668,17 @@ public:
     std::string describe() const override {
         char buf[768];
         std::snprintf(buf, sizeof buf,
-                      "Backend: SDL2 (Linux / Steam Deck)%s\n"
+                      "Backend: SDL2 (%s)%s\n"
                       "Picture: %s\n"
                       "Map: %s\n"
                       "Pad: A B X Y, L1/R1, L2/R2, View START, Menu MENU, stick click SELECT\n"
                       "Keys: WASD camera, arrows, Space A, Backspace B, Esc menu, Tab map, Q/E, Z/C, Enter START, R SELECT\n"
                       "Pads found: %d",
+#ifdef __APPLE__
+                      "macOS",
+#else
+                      "Linux / Steam Deck",
+#endif
                       fullscreen() ? " - full screen" : "", ctx_ ? glp_.info().c_str() : "SDL renderer",
                       mapOnCard() ? ("graphics card - " + glp_.mapStats()).c_str() : "processor", pads_);
         return buf;

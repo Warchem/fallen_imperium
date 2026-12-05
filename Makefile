@@ -4,6 +4,9 @@
 #   make windows     build the Windows version       -> build/win/TwilightImperium.exe
 #   make windows-package  the Windows zip            -> dist/TI4-Windows-<version>.zip
 #   make windows-toolchain  download llvm-mingw for the Windows build (~90 MB)
+#   make macos       build the native macOS version (Apple Silicon, Apple Clang) -> build/macos/ti4
+#   make macos-package    the macOS app (Fallen Imperium.app) -> dist/TI4-macOS-<version>.zip
+#   make macos-test  the tests below, run with the macOS binary
 #   make test        run the scripted screen tests   -> build/test/*.png
 #   make font        regenerate the embedded fonts (needs Python + Pillow)
 #   make icons       repack assets/icons/**.png into assets/icons.dat (Python + Pillow)
@@ -38,7 +41,7 @@ WIN_SRCS   := $(filter-out src/platform/fbdev.cpp src/platform/sdl12.cpp src/sim
 WIN_OBJS   := $(WIN_SRCS:src/%.cpp=build/win/obj/%.o) build/win/obj/uitest_stub.o
 VERSION_NUM := $(shell echo $(VERSION) | tr '.' ',' ),0
 
-.PHONY: art monuments cards portraits lines all host windows windows-package windows-toolchain test font icons retro voidfall hatred artificial music linux linux-package clean
+.PHONY: art monuments cards portraits lines all host windows windows-package windows-toolchain test macos macos-package macos-test font icons retro voidfall hatred artificial music linux linux-package clean
 
 all: host
 
@@ -79,6 +82,68 @@ linux-package: build/linux/ti4
 	cp build/linux/ti4.map dist/TI4-SteamDeck-$(VERSION).map
 	@echo "Built dist/TI4-SteamDeck-$(VERSION).tar.gz"
 
+# ---- macOS build (Apple Silicon, Apple Clang) ---------------------------------
+# The Linux / Steam Deck SDL2 backend (TI4_SDL2) built natively for macOS. SDL2 is opened at runtime, so building needs no
+# SDL2 at all (its headers are in third_party). Running needs libSDL2-2.0.0.dylib: Homebrew's (brew install sdl2) for
+# build/macos/ti4; the app made by macos-package carries its own copy in Contents/Frameworks. The player's files (profile,
+# settings, saves, the log, bug reports, My Music) go into ~/Library/Application Support/Fallen Imperium (core/paths).
+# (_XOPEN_SOURCE for every file: the engine's coroutine uses <ucontext.h>, which macOS only offers with it - and ucontext_t
+# changes size with it, so all the files must agree. _DARWIN_C_SOURCE keeps the rest of the system headers whole.)
+MACOS_ARCH ?= arm64
+MACOS_MIN  ?= 13.0
+MACOS_CXX  ?= xcrun clang++
+MACOS_FLAGS := -arch $(MACOS_ARCH) -mmacosx-version-min=$(MACOS_MIN)
+MACOS_SRCS := $(filter-out src/platform/win32.cpp src/platform/fbdev.cpp src/platform/sdl12.cpp src/platform/glibc_compat.cpp,$(SRCS))
+MACOS_OBJS := $(MACOS_SRCS:src/%.cpp=build/macos/obj/%.o)
+# The SDL2 put into the app. Homebrew's "sdl2" formula became sdl2-compat (SDL2 on top of SDL3, two libraries) in 2025;
+# the classic one-library SDL2 is preferred when its keg is still there. Either works: sdl2-compat's SDL3 is bundled too.
+BREW       := $(shell brew --prefix 2>/dev/null)
+SDL2_DYLIB ?= $(firstword $(wildcard $(BREW)/Cellar/sdl2/*/lib/libSDL2-2.0.0.dylib) $(BREW)/lib/libSDL2-2.0.0.dylib)
+SDL3_DYLIB ?= $(BREW)/lib/libSDL3.0.dylib
+MACPKG     := build/macospkg
+MACAPP     := $(MACPKG)/Fallen Imperium.app
+macos: build/macos/ti4
+build/macos/ti4: $(MACOS_OBJS)
+	$(MACOS_CXX) $(MACOS_FLAGS) $(MACOS_OBJS) -o $@ -Wl,-dead_strip -Wl,-map,build/macos/ti4.map
+build/macos/obj/%.o: src/%.cpp
+	@mkdir -p $(dir $@)
+	$(MACOS_CXX) $(MACOS_FLAGS) $(COMMON) -DTI4_SDL2 -D_XOPEN_SOURCE=700 -D_DARWIN_C_SOURCE -Ithird_party/SDL2 -c $< -o $@
+macos-test: build/macos/ti4
+	$(MAKE) test TEST_BIN=build/macos/ti4
+macos-package: build/macos/ti4
+	@test -f "$(SDL2_DYLIB)" || { echo "no libSDL2-2.0.0.dylib: brew install sdl2 (or make macos-package SDL2_DYLIB=/path/to/it)"; exit 1; }
+	rm -rf "$(MACPKG)"
+	mkdir -p "$(MACAPP)/Contents/MacOS" "$(MACAPP)/Contents/Resources" "$(MACAPP)/Contents/Frameworks" dist
+	cp build/macos/ti4 "$(MACAPP)/Contents/MacOS/ti4" && strip -x "$(MACAPP)/Contents/MacOS/ti4"
+	@# SDL2 inside the app (with sdl2-compat its SDL3 too - it is opened at runtime, from beside it)
+	cp -L "$(SDL2_DYLIB)" "$(MACAPP)/Contents/Frameworks/libSDL2-2.0.0.dylib"
+	@if strings "$(SDL2_DYLIB)" | grep -q 'libSDL3\.0\.dylib'; then echo "sdl2-compat: bundling $(SDL3_DYLIB) too"; \
+	  cp -L "$(SDL3_DYLIB)" "$(MACAPP)/Contents/Frameworks/libSDL3.0.dylib" || exit 1; fi
+	chmod u+w "$(MACAPP)"/Contents/Frameworks/*.dylib
+	for l in "$(MACAPP)"/Contents/Frameworks/*.dylib; do install_name_tool -id "@rpath/$$(basename "$$l")" "$$l" || exit 1; done
+	cp assets/icons.dat assets/retro.dat assets/retro-pc.dat assets/voidfall-pc.dat assets/hatred-pc.dat assets/artificial-pc.dat "$(MACAPP)/Contents/Resources/"
+	@$(call COPY_MUSIC,pc,$(MACAPP)/Contents/Resources)
+	mkdir -p "$(MACAPP)/Contents/Resources/art" && cp assets/art/eve_of_the_fall-pc.jpg assets/art/fated_expedition-pc.jpg assets/art/trade_wars-pc.jpg assets/art/twilights_fall-pc.jpg assets/art/action_back-pc.png assets/art/portraits-pc.png assets/art/codec_space-pc.jpg assets/art/codec_alert-pc.jpg assets/art/superweapon_fortress.png assets/art/superweapon_spheres.png "$(MACAPP)/Contents/Resources/art/"
+	mkdir -p "$(MACAPP)/Contents/Resources/monuments" && cp assets/monuments/*.png "$(MACAPP)/Contents/Resources/monuments/"
+	mkdir -p "$(MACAPP)/Contents/Resources/cards" && cp assets/cards/*.png "$(MACAPP)/Contents/Resources/cards/"
+	cp "package/My Music/Put your MP3 files here.txt" "$(MACAPP)/Contents/Resources/"
+	sh package/macos/make-icns.sh package/windows/ti4.ico "$(MACAPP)/Contents/Resources/ti4.icns"
+	@# the oldest macOS the app runs on: the bundled SDL2's (Homebrew builds for the macOS it runs on), else MACOS_MIN
+	@minos=$$(otool -l "$(MACAPP)/Contents/Frameworks/libSDL2-2.0.0.dylib" | awk '$$1=="minos" {print $$2; exit}'); \
+	  [ -n "$$minos" ] || minos=$(MACOS_MIN); \
+	  sed -e 's/@VERSION@/$(VERSION)/g' -e "s/@MINOS@/$$minos/g" package/macos/Info.plist > "$(MACAPP)/Contents/Info.plist"; \
+	  echo "the app runs on macOS $$minos or newer (the bundled SDL2's minimum)"
+	printf 'APPL????' > "$(MACAPP)/Contents/PkgInfo"
+	@# an ad-hoc signature (Apple Silicon runs nothing unsigned): the libraries first, then the app around them
+	codesign --force --sign - "$(MACAPP)"/Contents/Frameworks/*.dylib
+	codesign --force --sign - "$(MACAPP)"
+	codesign --verify --strict --deep "$(MACAPP)"
+	cp package/macos/README-macOS.txt "$(MACPKG)/README.txt" && cp package/README.txt "$(MACPKG)/GUIDE.txt"
+	rm -f dist/TI4-macOS-$(VERSION).zip
+	cd "$(MACPKG)" && ditto -c -k --keepParent "Fallen Imperium.app" ../../dist/TI4-macOS-$(VERSION).zip && zip -q ../../dist/TI4-macOS-$(VERSION).zip README.txt GUIDE.txt
+	cp build/macos/ti4.map dist/TI4-macOS-$(VERSION).map
+	@echo "Built dist/TI4-macOS-$(VERSION).zip ($(MACAPP))"
+
 # ---- Windows build (cross-compiled with llvm-mingw) ---------------------------
 # One .exe with everything linked in: it only needs Windows 10 or 11.
 windows: build/win/TwilightImperium.exe
@@ -114,64 +179,65 @@ windows-toolchain:
 	sh tools/get-windows-toolchain.sh
 
 # ---- Tests --------------------------------------------------------------------
-test: build/host/ti4
+TEST_BIN ?= build/host/ti4
+test: $(TEST_BIN)
 	@rm -rf build/test && mkdir -p build/test
-	@./build/host/ti4 --selftest
+	@./$(TEST_BIN) --selftest
 	@for s in tests/*.txt; do \
 	  n=$$(basename $$s .txt); mkdir -p build/test/$$n; \
-	  ./build/host/ti4 --headless $$s build/test/$$n > build/test/$$n/stdout.txt 2>&1 \
+	  ./$(TEST_BIN) --headless $$s build/test/$$n > build/test/$$n/stdout.txt 2>&1 \
 	    || { echo "FAILED: $$s"; tail -5 build/test/$$n/stdout.txt; exit 1; }; \
 	  echo "ok   $$s"; \
 	done
-	@mkdir -p build/test/ui && ./build/host/ti4 --uitest build/test/ui > build/test/ui/stdout.txt 2>&1 \
+	@mkdir -p build/test/ui && ./$(TEST_BIN) --uitest build/test/ui > build/test/ui/stdout.txt 2>&1 \
 	  || { echo "FAILED: ui screens"; tail -5 build/test/ui/stdout.txt; exit 1; }; echo "ok   decision screens"
-	@mkdir -p build/test/audio && ./build/host/ti4 --audiotest build/test/audio > build/test/audio/stdout.txt 2>&1 \
+	@mkdir -p build/test/audio && ./$(TEST_BIN) --audiotest build/test/audio > build/test/audio/stdout.txt 2>&1 \
 	  || { echo "FAILED: sounds"; tail -5 build/test/audio/stdout.txt; exit 1; }; echo "ok   sounds"
-	@mkdir -p build/test/hd && TI4_SCALE=2.25 ./build/host/ti4 --headless tests/01_tour.txt build/test/hd > build/test/hd/stdout.txt 2>&1 \
+	@mkdir -p build/test/hd && TI4_SCALE=2.25 ./$(TEST_BIN) --headless tests/01_tour.txt build/test/hd > build/test/hd/stdout.txt 2>&1 \
 	  || { echo "FAILED: sharp picture"; tail -5 build/test/hd/stdout.txt; exit 1; }; echo "ok   sharp picture (1440x1080)"
-	@mkdir -p build/test/music && TI4_MYMUSIC=tests/music ./build/host/ti4 --headless tests/music/music_player.txt build/test/music > build/test/music/stdout.txt 2>&1 \
+	@mkdir -p build/test/music && TI4_MYMUSIC=tests/music ./$(TEST_BIN) --headless tests/music/music_player.txt build/test/music > build/test/music/stdout.txt 2>&1 \
 	  && grep -q "^music_mode=1" build/test/music/settings.cfg && grep -q "^music_shuffle=1" build/test/music/settings.cfg \
 	  && grep -q "^music_off=." build/test/music/settings.cfg && grep -q "My Music - 4 songs" build/test/music/ti4.log \
 	  || { echo "FAILED: music player"; tail -5 build/test/music/stdout.txt; exit 1; }; echo "ok   music player (Options: your own MP3s)"
-	@mkdir -p build/test/wide && TI4_SCREENW=854 ./build/host/ti4 --headless tests/wide/screen_buttons.txt build/test/wide > build/test/wide/stdout.txt 2>&1 \
+	@mkdir -p build/test/wide && TI4_SCREENW=854 ./$(TEST_BIN) --headless tests/wide/screen_buttons.txt build/test/wide > build/test/wide/stdout.txt 2>&1 \
 	  || { echo "FAILED: screen buttons"; tail -5 build/test/wide/stdout.txt; exit 1; }; echo "ok   screen buttons in the top banner (16:9)"
-	@mkdir -p build/test/intro && TI4_TITLEINTRO=1 ./build/host/ti4 --headless tests/intro/opening.txt build/test/intro > build/test/intro/stdout.txt 2>&1 \
-	  && mkdir -p build/test/intro_skip && TI4_TITLEINTRO=1 ./build/host/ti4 --headless tests/intro/opening_skip.txt build/test/intro_skip > build/test/intro_skip/stdout.txt 2>&1 \
-	  && TI4_UITEST_ONLY=titlebg ./build/host/ti4 --uitest build/test/intro > build/test/intro/uitest.txt 2>&1 \
+	@mkdir -p build/test/intro && TI4_TITLEINTRO=1 ./$(TEST_BIN) --headless tests/intro/opening.txt build/test/intro > build/test/intro/stdout.txt 2>&1 \
+	  && mkdir -p build/test/intro_skip && TI4_TITLEINTRO=1 ./$(TEST_BIN) --headless tests/intro/opening_skip.txt build/test/intro_skip > build/test/intro_skip/stdout.txt 2>&1 \
+	  && TI4_UITEST_ONLY=titlebg ./$(TEST_BIN) --uitest build/test/intro > build/test/intro/uitest.txt 2>&1 \
 	  && mkdir -p build/test/intro_void && echo "tileset=2" > build/test/intro_void/settings.cfg \
-	  && TI4_TITLEINTRO=1 ./build/host/ti4 --headless tests/intro/opening_voidfall.txt build/test/intro_void > build/test/intro_void/stdout.txt 2>&1 \
-	  && TI4_UITEST_ONLY=titlewar ./build/host/ti4 --uitest build/test/intro_void > build/test/intro_void/uitest.txt 2>&1 \
-	  && TI4_UITEST_ONLY=titlewar_assets ./build/host/ti4 --uitest build/test/intro_void >> build/test/intro_void/uitest.txt 2>&1 \
+	  && TI4_TITLEINTRO=1 ./$(TEST_BIN) --headless tests/intro/opening_voidfall.txt build/test/intro_void > build/test/intro_void/stdout.txt 2>&1 \
+	  && TI4_UITEST_ONLY=titlewar ./$(TEST_BIN) --uitest build/test/intro_void > build/test/intro_void/uitest.txt 2>&1 \
+	  && TI4_UITEST_ONLY=titlewar_assets ./$(TEST_BIN) --uitest build/test/intro_void >> build/test/intro_void/uitest.txt 2>&1 \
 	  || { echo "FAILED: title opening"; tail -5 build/test/intro/stdout.txt; exit 1; }; echo "ok   title opening (Lazaxian name, pan, Retrowave planet, Voidfall battlefield)"
-	@mkdir -p build/test/waypoints && TI4_UITEST_ONLY=waypoints ./build/host/ti4 --uitest build/test/waypoints > build/test/waypoints/stdout.txt 2>&1 \
+	@mkdir -p build/test/waypoints && TI4_UITEST_ONLY=waypoints ./$(TEST_BIN) --uitest build/test/waypoints > build/test/waypoints/stdout.txt 2>&1 \
 	  || { echo "FAILED: waypoints"; tail -5 build/test/waypoints/stdout.txt; exit 1; }; echo "ok   waypoints (routes, Waypoint Mode screens)"
-	@mkdir -p build/test/codec && TI4_UITEST_ONLY=codec ./build/host/ti4 --uitest build/test/codec > build/test/codec/stdout.txt 2>&1 \
+	@mkdir -p build/test/codec && TI4_UITEST_ONLY=codec ./$(TEST_BIN) --uitest build/test/codec > build/test/codec/stdout.txt 2>&1 \
 	  || { echo "FAILED: codec"; tail -5 build/test/codec/stdout.txt; exit 1; }; echo "ok   codec (every faction's portrait and voice)"
-	@mkdir -p build/test/fog && TI4_UITEST_ONLY=fog ./build/host/ti4 --uitest build/test/fog > build/test/fog/stdout.txt 2>&1 \
+	@mkdir -p build/test/fog && TI4_UITEST_ONLY=fog ./$(TEST_BIN) --uitest build/test/fog > build/test/fog/stdout.txt 2>&1 \
 	  || { echo "FAILED: fog of war"; grep -E "FAILED|fog:" build/test/fog/stdout.txt | tail -8; exit 1; }; echo "ok   fog of war (the same game with and without it; nothing leaks; the screens)"
-	@mkdir -p build/test/artcards && TI4_UITEST_ONLY=artcards ./build/host/ti4 --uitest build/test/artcards > build/test/artcards/stdout.txt 2>&1 \
+	@mkdir -p build/test/artcards && TI4_UITEST_ONLY=artcards ./$(TEST_BIN) --uitest build/test/artcards > build/test/artcards/stdout.txt 2>&1 \
 	  || { echo "FAILED: Mobius's cards"; tail -3 build/test/artcards/stdout.txt; exit 1; }; echo "ok   Mobius's cards (every objective and relic has its picture; every text fits)"
-	@mkdir -p build/test/landcheck && TI4_UITEST_ONLY=landcheck ./build/host/ti4 --uitest build/test/landcheck > build/test/landcheck/stdout.txt 2>&1 \
+	@mkdir -p build/test/landcheck && TI4_UITEST_ONLY=landcheck ./$(TEST_BIN) --uitest build/test/landcheck > build/test/landcheck/stdout.txt 2>&1 \
 	  || { echo "FAILED: ground forces in the activated system"; grep "landcheck" build/test/landcheck/stdout.txt | tail -5; exit 1; }; echo "ok   ground forces in the activated system (land from space; picked up by a ship moving in)"
-	@mkdir -p build/test/tripcheck && TI4_UITEST_ONLY=tripcheck ./build/host/ti4 --uitest build/test/tripcheck > build/test/tripcheck/stdout.txt 2>&1 \
+	@mkdir -p build/test/tripcheck && TI4_UITEST_ONLY=tripcheck ./$(TEST_BIN) --uitest build/test/tripcheck > build/test/tripcheck/stdout.txt 2>&1 \
 	  && grep -q "tripcheck: 8 cases, 0 wrong" build/test/tripcheck/stdout.txt \
 	  || { echo "FAILED: out of the active system and back"; grep "tripcheck" build/test/tripcheck/stdout.txt | tail -8; exit 1; }; echo "ok   out of the active system and back (rule 58.4e: the move screen, Waypoints, the computer, capacity)"
-	@mkdir -p build/test/endturn && TI4_UITEST_ONLY=endturn ./build/host/ti4 --uitest build/test/endturn > build/test/endturn/stdout.txt 2>&1 \
+	@mkdir -p build/test/endturn && TI4_UITEST_ONLY=endturn ./$(TEST_BIN) --uitest build/test/endturn > build/test/endturn/stdout.txt 2>&1 \
 	  && grep -q "endturn: 3 cases, 0 wrong" build/test/endturn/stdout.txt \
 	  || { echo "FAILED: the end-of-turn step"; grep "endturn" build/test/endturn/stdout.txt | tail -5; exit 1; }; echo "ok   the end-of-turn step (end turn, negotiate first, undo; off in Options)"
-	@mkdir -p build/test/flights && TI4_UITEST_ONLY=flights ./build/host/ti4 --uitest build/test/flights > build/test/flights/stdout.txt 2>&1 \
+	@mkdir -p build/test/flights && TI4_UITEST_ONLY=flights ./$(TEST_BIN) --uitest build/test/flights > build/test/flights/stdout.txt 2>&1 \
 	  && grep -q "not a way; kinds found: 4" build/test/flights/stdout.txt && grep -q " 0 not a way" build/test/flights/stdout.txt \
 	  || { echo "FAILED: fleets that fly"; grep "flights" build/test/flights/stdout.txt | tail -8; exit 1; }; echo "ok   fleets that fly (routes, wormhole jumps, several fleets, a retreat, the fog; every tileset)"
-	@mkdir -p build/test/uisize && TI4_UISIZE=normal TI4_SCALE=2.25 TI4_SCREENW=854 TI4_UITEST_ONLY=choice ./build/host/ti4 --uitest build/test/uisize > build/test/uisize/stdout.txt 2>&1 \
+	@mkdir -p build/test/uisize && TI4_UISIZE=normal TI4_SCALE=2.25 TI4_SCREENW=854 TI4_UITEST_ONLY=choice ./$(TEST_BIN) --uitest build/test/uisize > build/test/uisize/stdout.txt 2>&1 \
 	  && grep -q "interface size 2 - the game screen 1068x600" build/test/uisize/stdout.txt \
 	  || { echo "FAILED: interface size"; tail -5 build/test/uisize/stdout.txt; exit 1; }; echo "ok   interface size (Normal at 1080p: the game screen, cards beside the questions, the menus over it)"
-	@mkdir -p build/test/drawlist && TI4_UITEST_ONLY=drawlist ./build/host/ti4 --uitest build/test/drawlist > build/test/drawlist/stdout.txt 2>&1 \
+	@mkdir -p build/test/drawlist && TI4_UITEST_ONLY=drawlist ./$(TEST_BIN) --uitest build/test/drawlist > build/test/drawlist/stdout.txt 2>&1 \
 	  && grep -q "drawlist: 180 pictures (.*), 0 differ" build/test/drawlist/stdout.txt \
 	  || { echo "FAILED: the map recorded for the graphics card"; grep "drawlist" build/test/drawlist/stdout.txt | tail -6; exit 1; }; echo "ok   the map and the battles recorded for the graphics card (drawn back: the same pixels, every tileset and zoom)"
-	@mkdir -p build/test/layered && TI4_UITEST_ONLY=layered ./build/host/ti4 --uitest build/test/layered > build/test/layered/stdout.txt 2>&1 \
+	@mkdir -p build/test/layered && TI4_UITEST_ONLY=layered ./$(TEST_BIN) --uitest build/test/layered > build/test/layered/stdout.txt 2>&1 \
 	  || { echo "FAILED: the map under the interface"; grep "layered" build/test/layered/stdout.txt | tail -6; exit 1; }; echo "ok   the map under the interface, and the whole game screen recorded for the card (= drawn the old way)"
-	@TI4_SIMWAYPOINTS=1 ./build/host/ti4 --simulate 8 6 77 2>/dev/null | grep -E "waypoints|simulated"
-	@./build/host/ti4 --simulate 30 0 1 2>/dev/null | tail -1
+	@TI4_SIMWAYPOINTS=1 ./$(TEST_BIN) --simulate 8 6 77 2>/dev/null | grep -E "waypoints|simulated"
+	@./$(TEST_BIN) --simulate 30 0 1 2>/dev/null | tail -1
 	@python3 tools/ppm2png.py build/test
 
 font:
@@ -237,4 +303,4 @@ artificial: build/host/ti4
 clean:
 	rm -rf build dist
 
--include $(HOST_OBJS:.o=.d) $(WIN_OBJS:.o=.d) $(LINUX_OBJS:.o=.d)
+-include $(HOST_OBJS:.o=.d) $(WIN_OBJS:.o=.d) $(LINUX_OBJS:.o=.d) $(MACOS_OBJS:.o=.d)
