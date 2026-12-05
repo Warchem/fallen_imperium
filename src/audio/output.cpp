@@ -17,6 +17,8 @@
 #elif defined(TI4_SDL2)
 #include <dlfcn.h>
 #include <SDL2/SDL.h>
+
+#include "platform/platform.h"
 #else
 #include <cerrno>
 #include <fcntl.h>
@@ -94,13 +96,12 @@ private:
 };
 
 #elif defined(TI4_SDL2)
-// ------------------------------------------------------------- Steam Deck
+// ------------------------------------------------------ Steam Deck / macOS
 class SdlOut : public Output {
 public:
     const char* name() const override { return "SDL2 audio"; }
     bool open(int& rate) override {
-        lib_ = dlopen("libSDL2-2.0.so.0", RTLD_NOW | RTLD_LOCAL);
-        if (!lib_) lib_ = dlopen("./lib/libSDL2-2.0.so.0", RTLD_NOW | RTLD_LOCAL);
+        lib_ = openSdl2Library();  // (the one the screen uses)
         if (!lib_) return false;
         auto sym = [&](const char* n) { return dlsym(lib_, n); };
         initSub_ = reinterpret_cast<int (*)(Uint32)>(sym("SDL_InitSubSystem"));
