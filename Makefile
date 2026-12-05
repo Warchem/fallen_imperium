@@ -159,6 +159,15 @@ test: build/host/ti4
 	@mkdir -p build/test/endturn && TI4_UITEST_ONLY=endturn ./build/host/ti4 --uitest build/test/endturn > build/test/endturn/stdout.txt 2>&1 \
 	  && grep -q "endturn: 3 cases, 0 wrong" build/test/endturn/stdout.txt \
 	  || { echo "FAILED: the end-of-turn step"; grep "endturn" build/test/endturn/stdout.txt | tail -5; exit 1; }; echo "ok   the end-of-turn step (end turn, negotiate first, undo; off in Options)"
+	@mkdir -p build/test/endturnscene && TI4_UITEST_ONLY=endturnscene ./build/host/ti4 --uitest build/test/endturnscene > build/test/endturnscene/stdout.txt 2>&1 \
+	  && grep -q "endturnscene: 4 cases, 0 wrong" build/test/endturnscene/stdout.txt \
+	  || { echo "FAILED: the end-of-turn question on the game screen"; grep "endturnscene" build/test/endturnscene/stdout.txt | tail -5; exit 1; }; echo "ok   the end-of-turn question on the game screen (Career and Casual games: it stays until answered; never shown when off)"
+	@mkdir -p build/test/issues0911 && for t in warcheck dhwcheck scepcheck loancheck; do TI4_UITEST_ONLY=$$t ./build/host/ti4 --uitest build/test/issues0911 >> build/test/issues0911/stdout.txt 2>&1 || { echo "FAILED: $$t"; grep "$$t" build/test/issues0911/stdout.txt | tail -5; exit 1; }; done \
+	  && grep -q "warcheck: 4 cases, 0 wrong" build/test/issues0911/stdout.txt && grep -q "dhwcheck: 3 cases, 0 wrong" build/test/issues0911/stdout.txt \
+	  && grep -q "scepcheck: 4 cases, 0 wrong" build/test/issues0911/stdout.txt && grep -q "loancheck: 2 cases, 0 wrong" build/test/issues0911/stdout.txt \
+	  && TI4_UITEST_ONLY=leakpips ./build/host/ti4 --uitest build/test/issues0911 >> build/test/issues0911/stdout.txt 2>&1 \
+	  && TI4_UITEST_ONLY=legendplay ./build/host/ti4 --uitest build/test/issues0911 >> build/test/issues0911/stdout.txt 2>&1 \
+	  || { echo "FAILED: the 0.91.11 issues"; grep -E "check|leakpips|legendplay" build/test/issues0911/stdout.txt | tail -8; exit 1; }; echo "ok   the 0.91.11 issues (Warfare on the screens, Destroy Heretical Works, the Scepter of Emelpar, loans, scoring dots, legendary cards)"
 	@mkdir -p build/test/flights && TI4_UITEST_ONLY=flights ./build/host/ti4 --uitest build/test/flights > build/test/flights/stdout.txt 2>&1 \
 	  && grep -q "not a way; kinds found: 4" build/test/flights/stdout.txt && grep -q " 0 not a way" build/test/flights/stdout.txt \
 	  || { echo "FAILED: fleets that fly"; grep "flights" build/test/flights/stdout.txt | tail -8; exit 1; }; echo "ok   fleets that fly (routes, wormhole jumps, several fleets, a retreat, the fog; every tileset)"

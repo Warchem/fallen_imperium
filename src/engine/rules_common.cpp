@@ -519,6 +519,13 @@ std::string checkMovePlan(const Game& g, int p, int active, const std::vector<in
         if (fromActive && !shipMoving)
             return "Ground forces on a planet here can only be picked up by a ship moving into this system - the ships already "
                    "here don't move (rule 95.1). Ground forces in space here can land after the move.";
+        // (0.91.11, GitHub #4 "the capacity is showing correctly in the movement window, but the move is still not allowed") ships do
+        // move in, but they hold too little for what is picked up on this system's planets: the screen's capacity line also counts
+        // the ships already here - say which ships carry
+        if (fromActive)
+            return "Not enough capacity: only the ships moving in carry what they pick up on this system's planets (rule 95.1) - they "
+                   "hold " + std::to_string(capacity + mechOnly) + ". The ships already here don't move" +
+                   (r1 ? " (a ship with move 2 or more can fly out and back: use Waypoints)." : ".");
         return "Not enough capacity to carry those fighters and ground forces.";
     }
     if (mechOnly > 0 && carried - (aerie ? 0 : arriving.count(UnitType::Mech)) > capacity)

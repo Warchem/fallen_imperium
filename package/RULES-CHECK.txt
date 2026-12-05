@@ -1,5 +1,38 @@
-RULES-CHECK - version 0.91.10 (new questions X1-X2; W1 from 0.91.9 and T1 from 0.90.02 still open)
+RULES-CHECK - version 0.91.11 (new questions Y1-Y3; X1-X2 from 0.91.10, W1 from 0.91.9 and T1 from 0.90.02 still open)
 ===========================================================================================================================
+
+0.91.11 - rules level 59 for new games (the GitHub issues #7 #9 #10 #11 #12, your end-of-turn report and your tester's three
+   bugs). Saved games keep what they did.
+Y1 (a question): the Scepter of Emelpar with an EMPTY strategy pool. The relic: "When you would spend a token from your strategy
+   pool, you may exhaust this card to spend a token from your reinforcements instead." Your tester expects it to work with no
+   token in the strategy pool (the Uydai's Starlit Path: 5 path tokens + the secondary's token). The words can be read both ways
+   (with no token there you never "would spend" one); I found no official ruling. 0.91.11 lets it pay: a secondary (every
+   strategy card, Twilight's Fall's too, and the Starlit Path's 5-token option) is offered when the scepter is ready and you have
+   a token in your reinforcements; the scepter is then used without asking. Keep it, or only when the pool has a token?
+Y2 (a question): paying back a loan (an X-1 on credit, or "pay back a loan" in a deal) with commodities. Your tester had 3
+   commodities and 0 trade goods and the game said he couldn't pay. Commodities given to another player become trade goods
+   for them (LRR 94), so 0.91.11 accepts them: commodities first, then trade goods, and the lender gets trade goods. Keep it,
+   or should he keep his commodities and pay with trade goods first?
+Y3 (a question): GitHub #7 (Warfare "sometimes does not remove the command token"). The game was a Career game as the Saar:
+   leagues with Thunder's Edge on (the Caco Invitationals deals the Saar; also Ultimate, Grand, SCPT, Ashfall, Arsenal, Tempest,
+   Pilgrimage and Reverie)
+   play Thunder's Edge's REVISED Warfare - "Perform a tactical action in any system without placing a command token, even if the
+   system already has your command token in it ... You may redistribute your command tokens before and after this action" - it
+   never takes a token back (the Thunder's Edge rulebook: "Replace the Construction and Warfare strategy cards with the revised
+   versions"). I checked the original Warfare on the game's own screens (keys, the pointer, one or two tokens): it always takes
+   the token back. 0.91.11 only names the card in the question ("Warfare (Thunder's Edge card)"). Is that what happened, or did
+   it happen in a game without Thunder's Edge?
+   Also fixed (from the card words, no question):
+   - Experimental Battlestation (#9): "After the active player moves ships into the active system" - only when ships did move
+     in; the question now says who moved what ("Sol has moved 1 Carrier into ... - the movement is done").
+   - Transit Diodes (#11): not onto a Demilitarized Zone ("units cannot be ... placed on this planet") or a space station.
+   - Destroy Heretical Works (#12) and the other "purge N relic fragments": you choose which (when they differ).
+   - The Objectives screen (#10) and the play areas (legendary planet ability cards) - screens only.
+   - Your end-of-turn report: with Options > Game > "End-of-turn step" OFF, the question used to flash and vanish (your turn
+     ends by itself then) - it is never shown when off now. If you want to negotiate before your turn ends, switch it ON (it is
+     the default) - then it waits for you, in Career and Casual games (checked on the real game screen, both kinds).
+   - Checked, already fine: #4 (a ship must move to carry ground forces - rule 95.1; the message now says so) and #6 (Galactic
+     Crisis Pact's Politics: no token needed).
 
 0.91.10 - rules level 58 for new games (your report: "In TF I lost my strategy token and 4 resources when trying to produce
    from calamitas. My turn simply ended."). Saved games keep what they did.

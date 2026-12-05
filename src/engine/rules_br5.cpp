@@ -218,9 +218,10 @@ void Rules::uydaiTurnEnd(int p) {
     if (pl.pathTokens >= 5) {
         std::vector<Option> o;
         for (int c = 0; c < kStrategyCards; ++c) {
-            if (c == 0 || pl.strategy > 0)
+            if (c == 0 || pl.strategy > 0 || scepterCovers(p))  // (fixes 59: the Scepter of Emelpar pays the token)
                 o.push_back({c, "5 path tokens: " + std::string(strategyName(c)) + " secondary",
-                             std::string(c == 0 ? "" : "Spending a strategy token. ") + strategySecondary(c)});
+                             std::string(c == 0 ? "" : pl.strategy > 0 ? "Spending a strategy token. " : "The Scepter of Emelpar pays the token. ") +
+                                 strategySecondary(c)});
             if (pl.pathTokens >= 8 && c != 0)
                 o.push_back({100 + c, "8 path tokens: " + std::string(strategyName(c)) + " secondary, no token", strategySecondary(c)});
         }

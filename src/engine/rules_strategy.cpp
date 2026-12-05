@@ -103,7 +103,7 @@ void Rules::secondaryAbility(int q, int card) {
     const bool acq = !ener && w >= 0 && w != q && fac(w, "winnu") && holdsNote(G, q, w, kNoteFaction) &&
                      (G.fixes < 26 || (!mathis_ && codexOn(G)));
     // Hesh and Prit (Naaz-Rokha hero): tokens come from the reinforcements; Jae Mir Kan (Mahact agent): the active player's
-    const bool canPay = heshPrit_ ? reinforcementTokens(q) > 0 : (pl.strategy > 0 || jaeMirKan(q, false));
+    const bool canPay = heshPrit_ ? reinforcementTokens(q) > 0 : (pl.strategy > 0 || jaeMirKan(q, false) || scepterCovers(q));
     // Mindsieve (Naalu breakthrough, Thunder's Edge): give the card's owner a promissory note instead of a token
     const bool sieve = !ener && w >= 0 && w != q && breakthroughIs(G, q, "naalu") && !pl.notes.empty();
     if (!canPay && !freeTrade && !acq && !sieve && !ener) return;
@@ -157,7 +157,8 @@ void Rules::secondaryAbility(int q, int card) {
     if (!forcedSecondary_ &&  // (Strategize, Thunder's Edge: already chosen)
         !yesNo(q, Tag::SecondaryUse, std::string("Use the secondary ability of ") + strategyName(card) + "?",
                std::string(strategySecondary(card)) + (freeTrade ? " (Masters of Trade: no command token needed.)" : minister ? " (Your Minister: no command token needed.)"
-                                                                                      : ener ? " (Enervate: no command token needed.)" : "")))
+                                                                                      : ener ? " (Enervate: no command token needed.)"
+                                                       : pl.strategy <= 0 && !heshPrit_ && scepterCovers(q) ? " (Scepter of Emelpar: a token from your reinforcements.)" : "")))
         return;
     bool useAcq = false;
     if (acq && !freeTrade)

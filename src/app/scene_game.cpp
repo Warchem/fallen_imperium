@@ -4610,14 +4610,14 @@ private:
                 if (o.id == q && o.enabled) return true;
             return no("No more offers to " + playerName(g, q) + " this " + (g.phase == Phase::Agenda ? "agenda." : "turn."));
         }
-        if (d.tag == Tag::ActionChoice) {
+        if (d.tag == Tag::ActionChoice || d.tag == Tag::EndTurn) {  // (0.91.11: the end-of-turn step's "Negotiate first" too)
             bool neg = false;
             for (const Option& o : d.options)
                 if (o.id == 650 && o.enabled) neg = true;
             if (neg && canOffer(g, me, q)) return true;
             if (neg) return no("No more offers to " + playerName(g, q) + " this turn.");
         }
-        return no("You can make offers when choosing your action, or before a vote.");
+        return no("You can make offers when choosing your action, before your turn ends, or before a vote.");
     }
     void updateMenuWeb(const Input& in) {
         const Game& g = session_->game();
@@ -4830,6 +4830,11 @@ private:
         }
         return v;
     }
+    // (0.91.11) a secret objective that sits in the public rows: one Classified Document Leaks made public, or a Tnelis contract
+    static bool publicSecret(const Game& g, const ObjSlot& s) {
+        if (s.objective < 0 || s.kind != 3 || s.scoredSecret) return false;
+        return s.special == 2 || std::find(g.publicObjectives.begin(), g.publicObjectives.end(), int16_t(s.objective)) != g.publicObjectives.end();
+    }
     std::vector<ObjSlot> objectiveRow(const Game& g, int row) const {
         std::vector<ObjSlot> v;
         const int h = session_->seat();
@@ -4945,7 +4950,8 @@ private:
                 c.fillRoundRect(cr.x, cr.y, cr.w, cr.h, 6, rgb(16, 18, 30));
                 c.frameRoundRect(cr.x, cr.y, cr.w, cr.h, 6, theme::border, 1);
             } else cards::objectiveBack(c, s.kind, cr);
-            if (s.objective >= 0 && !s.scoredSecret && s.kind != 3) {  // who scored it: a dot each
+            // who scored it: a dot each (0.91.11, GitHub #10: a secret made public - Classified Document Leaks - or a Tnelis contract too)
+            if (s.objective >= 0 && !s.scoredSecret && (s.kind != 3 || publicSecret(g, s))) {
                 int n = 0;
                 for (int q = 0; q < g.numPlayers; ++q) n += hasScored(g, q, s.objective) ? 1 : 0;
                 int dx = cr.x + cr.w / 2 - n * 4 + 4;
@@ -5045,7 +5051,7 @@ private:
                 drawText(c, FONT_XS, tx, y, fitText(FONT_XS, "You meet it too: Plots Within Plots can score it for you.", tw), theme::cyan);
                 y += 15;
             }
-            if (d.kind != 3 || s.scoredSecret) {
+            if (d.kind != 3 || s.scoredSecret || publicSecret(g, s)) {
                 std::string who;
                 for (int q = 0; q < g.numPlayers; ++q)
                     if (hasScored(g, q, s.objective)) who += (who.empty() ? "" : ", ") + playerName(g, q);

@@ -81,8 +81,14 @@ void Rules::tacticalAction(int p) {
             opts.push_back({int(s), sysName(int(s)), ""});
     if (opts.empty()) return;
     if (!zeu && !wtac) opts.push_back({-2, "Back", "Choose a different action."});
-    int sys = pick(p, Tag::Activate, "Activate which system?", opts,
-                   zeu ? "Z'eu: no command token is placed." : wtac ? "Warfare: no command token is placed." : "Costs 1 tactic token.", true);
+    // (0.91.11, GitHub #7: "Warfare sometimes does not remove the command token" - a Thunder's Edge game: its Warfare is a tactical
+    // action, not the original card's "take a token back") the question says which card this is
+    int sys = pick(p, Tag::Activate, wtac ? "Warfare (Thunder's Edge card): activate which system?" : "Activate which system?", opts,
+                   zeu    ? "Z'eu: no command token is placed."
+                   : wtac ? "No command token is placed, even where yours already is - and none is taken back (this game uses Thunder's "
+                            "Edge's Warfare)."
+                          : "Costs 1 tactic token.",
+                   true);
     if (sys == -2) return;
 
     // Warn before a pointless activation (nothing can move in, produce or land).
@@ -108,7 +114,8 @@ void Rules::tacticalAction(int p) {
             if (G.planets[size_t(x)].units[size_t(p)].groundForces() > 0) onPlanets = true;
         int c = pick(p, Tag::ActivateConfirm, "None of your ships can reach " + sysName(sys) + ", and you can't produce there",
                      {{0, "Back", "Choose another system or action."},
-                      {1, "Activate it anyway", "Spends a tactic token. The system stays activated until the status phase."}},
+                      {1, "Activate it anyway", zeu || wtac ? "No command token is placed; the system still counts as activated."
+                                                             : "Spends a tactic token. The system stays activated until the status phase."}},
                      mendosa ? "Only with Captain Mendosa: after the activation, 1 ship can move as fast as the fastest ship on the board."
                      : onPlanets && G.fixes >= 54  // (fixes 54, R1: the ships here may fly out and back - here none can, or nothing to land on)
                          ? "Activating it would do nothing this turn: your ground forces on its planets can only go to another planet here "
@@ -674,11 +681,18 @@ void Rules::movement(int p, int sys) {
     checkNexus(sys);
     // Maximus (Dih-Mohn flagship, 0.43.0 D64): its production comes right after the move, before anything else
     if ((G.modules & kModDiscordant) && !moved.empty() && G.fixes >= 2) ds3AfterMovement(p, sys, moved.count(UnitType::Flagship) > 0);
-    if (hasShips(G, p, sys)) {
+    // (fixes 59, GitHub #9: "Experimental Battlestation ... should happen after ships are actually committed") the moment "after
+    // the active player moves ships into the active system" - only when ships did (ground forces lifted inside it don't count),
+    // and the question says who moved what
+    bool shipsMovedIn = false;
+    for (int t : kShipIdx) shipsMovedIn = shipsMovedIn || moved.n[t] > 0;
+    if (hasShips(G, p, sys) && (G.fixes < 59 || shipsMovedIn)) {
         WinCtx w;
         w.w = Win::AfterMove;
         w.active = p;
         w.sys = sys;
+        if (G.fixes >= 59)
+            w.note = pn(p) + " has moved " + unitList(moved, &G, p) + " into " + sysName(sys) + " - the movement is done.";
         window(w);
     }
     if (absolViaWormhole_) absolMovedThrough(p);  // (0.81.0) Wormhole Reconstruction (Absol): a commodity for its token holders

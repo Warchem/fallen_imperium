@@ -3,6 +3,7 @@
 // planet abilities, and the technologies that explore (Dark Energy Tap,
 // Scanlink Drone Network) or use specialties (Psychoarchaeology).
 #include <algorithm>
+#include <cctype>
 #include <cstring>
 
 #include "engine/map.h"
@@ -536,6 +537,40 @@ void Rules::purgeFragments(int p, int count, int type, const std::string& why) {
     Player& pl = G.players[p];
     if (G.fixes < 8 && (G.modules & kModDiscordant) && breakthroughsOn(G) && count > 0) dsbtPurged(p);  // Erasure Corps (0.43.0; fixes 8: purged())
     const int wanted = count;
+    // (fixes 59, GitHub #12: "Destroy Heretical Works ... chooses two relics at random rather than allowing the player to choose")
+    // a person chooses which fragments go when there is a choice (fragments of different kinds that could go); listed in the
+    // order the game would take them (the exact type first, unknown fragments last) - the first ones are the old automatic pick
+    if (G.fixes >= 59 && pl.human && count > 0) {
+        std::vector<size_t> cand;
+        for (int pass = 0; pass < 2; ++pass)
+            for (size_t i = 0; i < pl.fragments.size(); ++i) {
+                if (!isRelicFragment(pl.fragments[i])) continue;  // (a Star Chart)
+                const ExploreType t = kExploreCards[pl.fragments[i]].type;
+                const bool first = type < 0 ? t != ExploreType::Frontier : int(t) == type;
+                const bool fits = type < 0 || int(t) == type || t == ExploreType::Frontier;
+                if (fits && first == (pass == 0)) cand.push_back(i);
+            }
+        bool kinds = false;
+        for (size_t i : cand) kinds = kinds || kExploreCards[pl.fragments[i]].type != kExploreCards[pl.fragments[cand[0]]].type;
+        if (int(cand.size()) > count && kinds) {
+            std::vector<Option> opts;
+            for (size_t i : cand) {
+                const ExploreType t = kExploreCards[pl.fragments[i]].type;
+                std::string name = t == ExploreType::Frontier ? std::string("unknown") : std::string(exploreTypeName(t));
+                if (!name.empty()) name[0] = char(std::toupper((unsigned char)name[0]));
+                opts.push_back({int(i), name + " relic fragment", t == ExploreType::Frontier ? "Counts as any type." : ""});
+            }
+            std::vector<int> picks = pickMany(p, Tag::Generic, why + ": purge which " + std::to_string(count) + " relic fragment" +
+                                                                   (count == 1 ? "?" : "s?"),
+                                              opts, count, count);
+            std::sort(picks.rbegin(), picks.rend());
+            for (int i : picks)
+                if (i >= 0 && i < int(pl.fragments.size())) {
+                    pl.fragments.erase(pl.fragments.begin() + long(i));
+                    --count;
+                }
+        }
+    }
     // exact type first, unknown fragments last
     for (int pass = 0; pass < 2 && count > 0; ++pass)
         for (size_t i = 0; i < pl.fragments.size() && count > 0;) {
@@ -760,8 +795,21 @@ void Rules::crownOfThalnos(int p, int sys, int planet, RollResult& r) {
         if (lost[t]) destroyUnits(p, UnitType(t), lost[t], sys, planet, -1, "Crown of Thalnos");
 }
 
+// (fixes 59, the tester via the owner 2026-12-05: "I have scepter prepared and no tokens but it does not let me use the scepter")
+// "When you would spend a token from your strategy pool, you may exhaust this card to spend a token from your reinforcements
+// instead" - with the strategy pool empty it is the way to pay: the secondaries (the Uydai's Starlit Path too) are offered with
+// it, and it is used without a question
+bool Rules::scepterCovers(int p) const {
+    return G.fixes >= 59 && p >= 0 && p < G.numPlayers && relicReady(p, "emelpar") && reinforcementTokens(p) > 0;
+}
+
 bool Rules::scepter(int p) {
     if (!relicReady(p, "emelpar") || reinforcementTokens(p) <= 0) return false;
+    if (G.fixes >= 59 && G.players[size_t(p)].strategy <= 0) {
+        exhaustRelic(p, "emelpar");
+        say(p, pn(p) + " exhausts the Scepter of Emelpar: a token from the reinforcements instead of the empty strategy pool.");
+        return true;
+    }
     const int prev = curRelic_;
     curRelic_ = findRelic("emelpar");
     bool use = yesNo(p, Tag::RelicChoice, "Exhaust the Scepter of Emelpar?", "Spend a token from your reinforcements instead of your strategy pool.");
