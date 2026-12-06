@@ -11,6 +11,7 @@
 #include "galaxy/hex.h"
 #include "gfx/canvas.h"
 #include "ui/decor_tiles.h"
+#include "ui/motion.h"
 
 namespace fog {
 class View;
@@ -230,7 +231,7 @@ private:
     int caledFrom_ = -1, caledTo_ = -1;
     void drawCaled(Canvas& c, const ti::Game& g, float ox, float oy, float size, uint32_t now) const;
     bool borders_ = true;
-    bool mapLights_ = std::getenv("TI4_NOLIGHTS") == nullptr;
+    bool mapLights_ = motion::lightsOn();
     bool infoTiles_ = false;
     int viewer_ = -1;
     mutable std::vector<InfoCells> info_;

@@ -1,4 +1,3 @@
-#include "ui/motion.h"
 #include "ui/retro.h"
 #include "ui/voidfall.h"
 #include "ui/ground_battle.h"
@@ -21,6 +20,7 @@
 #include "ui/pixel_ships.h"
 #include "ui/theme.h"
 #include "ui/pcolors.h"
+#include "ui/motion.h"
 
 using namespace ti;
 
@@ -65,7 +65,7 @@ float easeOut(float k) {
 }  // namespace
 
 struct GroundBattle::Impl {
-    bool lightsOn = std::getenv("TI4_NOLIGHTS") == nullptr;  // (0.91.8: TI4_NOLIGHTS=1 - test only - leaves them out)
+    bool lightsOn = motion::lightsOn();  // (0.91.8: TI4_NOLIGHTS=1 - test only - leaves them out)
     // (0.91.8, Step 4 part 2) a small screen shake on big hits (a ship blowing up, a war sun's beam, a slug from orbit): the
     // whole fight jolts a few units and settles in ~0.45 s; none with Motion: Reduced. From the time alone, so a frame drawn
     // twice (or recorded for the graphics card) shakes the same.

@@ -1,9 +1,16 @@
-FALLEN IMPERIUM - for Windows and the Steam Deck
+FALLEN IMPERIUM - for Windows, the Steam Deck and the Miyoo Mini Plus
 (an unofficial fan project of Twilight Imperium)
 Not affiliated with or endorsed by Asmodee or Fantasy Flight Games.
 Version 0.91.11 - Pre-Beta
 
 NEW IN 0.91.11 - the GitHub issues and the testers' bugs (every game mode)
+  - Miyoo Mini Plus: a new Miyoo build, with every fix since 0.91.6 (the
+    Twilight's Fall strategy cards, the rift / war sun fix, all of the
+    fixes below). The fleets fly across the map here too; the glow-and-light
+    pass of the PC battles stays off on the handheld (it draws ~15x slower).
+    Copy the "TwilightImperium" folder into "App" on the SD card over the
+    old one (let it replace the files; don't delete the old folder first -
+    your saved game and Career are kept in it).
   - End of your turn: with "End-of-turn step" switched OFF in Options > Game,
     the "End your turn? / Negotiate first" question showed for a moment and
     then vanished. It is now never shown when the step is off (your turn ends
@@ -3889,8 +3896,9 @@ INSTALL
   Windows: unzip the folder anywhere and start TwilightImperium.exe (see
   README.txt next to it). Steam Deck / Linux: unpack the folder and start
   TwilightImperium.sh (README.txt there says how to add it to Steam).
-  (The Miyoo Mini Plus version ended with 0.91.6: copy its
-  "TwilightImperium" folder into the "App" folder on the SD card.)
+  Miyoo Mini Plus (OnionOS): copy the "TwilightImperium" folder into the
+  "App" folder on the SD card, over the old one (your saves are kept in that
+  folder - don't delete it first). Open Apps > Twilight Imperium.
 
 STARTING A GAME
   New game has five rows; A (or a click) on a row opens its window:

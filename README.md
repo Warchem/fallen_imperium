@@ -1,8 +1,8 @@
 # Fallen Imperium
 
-An unofficial fan-made digital version of **Twilight Imperium 4th Edition** for Windows and the Steam Deck
-(Linux), played against computer opponents (3 to 8 players, or hot-seat with friends). It began on the Miyoo Mini
-Plus handheld, whose last version is 0.91.6.
+An unofficial fan-made digital version of **Twilight Imperium 4th Edition** for Windows, the Steam Deck
+(Linux) and the Miyoo Mini Plus handheld it began on, played against computer opponents (3 to 8 players, or
+hot-seat with friends).
 
 **Current version: 0.91.11 (Pre-Beta).** Downloads are on the [Releases](../../releases) page.
 
@@ -44,7 +44,7 @@ Plus handheld, whose last version is 0.91.6.
 The full list, version by version, is in `GUIDE.txt` (in the download, and `package/README.txt` here). Games
 started with an older version keep their own rules, so old saves replay exactly as before.
 
-- **0.91.11 - the GitHub issues and the testers' bugs.** Issues #4, #6, #7, #9, #10, #11 and #12 answered or fixed for every game mode (Thunder's Edge's Warfare named as such, Experimental Battlestation only after ships move in, scoring dots under leaked secrets, Transit Diodes kept off Demilitarized Zones, a choice of relic fragments to purge); the end-of-turn question no longer flashes when the step is off; the Scepter of Emelpar pays a secondary with an empty strategy pool (the Uydai's Starlit Path too); legendary planet cards in the play areas; loans paid back with commodities.
+- **0.91.11 - the GitHub issues and the testers' bugs, and the Miyoo Mini build is back.** Issues #4, #6, #7, #9, #10, #11 and #12 answered or fixed for every game mode (Thunder's Edge's Warfare named as such, Experimental Battlestation only after ships move in, scoring dots under leaked secrets, Transit Diodes kept off Demilitarized Zones, a choice of relic fragments to purge); the end-of-turn question no longer flashes when the step is off; the Scepter of Emelpar pays a secondary with an empty strategy pool (the Uydai's Starlit Path too); legendary planet cards in the play areas; loans paid back with commodities. A new Miyoo Mini Plus build carries every fix since 0.91.6 (the PC's glow-and-light pass stays off on the handheld).
 - **0.91.10 - the Twilight's Fall strategy cards, checked one by one.** Calamitas' secondary follows the card's current wording (producing at home costs only the strategy token; the 4 resources pay for the splice), splices short of cards give back everything paid, Magus' extra ability is paid in one go, Aeterna draws the paradigm when you don't score, and Civitas' secondary is only offered when a planet can take a structure.
 - **0.91.9 - sharper art for 4K screens, and a Twilight's Fall fix.** The painted tilesets (Voidfall, Cosmic Hatred, Artificial) are painted at twice the size, so skies and planets keep their detail at 1440p and 4K (halved copies keep small tiles clean); sharper faction emblems, icons, card back and backdrops. Twilight's Fall: the starting war sun is now "Warsun (TF)" and gets a gravity rift's +1 (and Crucible's), and Crucible stops rolls for printed rifts too.
 - **0.91.8 - glow and light, smoother zooming, screen shake.** Lasers, beams and explosions light up the ships and troops
@@ -124,9 +124,9 @@ printed text.
 - **Windows:** unzip `TI4-Windows-<version>.zip` and run `TwilightImperium.exe`.
 - **Steam Deck / Linux:** unpack `TI4-SteamDeck-<version>.tar.gz` and run `TwilightImperium.sh` (on the Deck you
   can add it to Steam as a non-Steam game). See `README.txt` inside the download.
-- **Miyoo Mini Plus (OnionOS):** unzip `TI4-Miyoo-0.91.6.zip` onto the SD card (it goes into
-  `App/TwilightImperium`) and start it from the Apps list. 0.91.6 (with the Twilight's Fall fixes) is the last Miyoo
-  build, for good: later versions are for Windows and the Steam Deck only. Commit `adf7642` rebuilds it.
+- **Miyoo Mini Plus (OnionOS):** unzip `TI4-Miyoo-<version>.zip` onto the SD card (it goes into
+  `App/TwilightImperium`, over the old folder - your saves are kept in it) and start it from the Apps list. The
+  handheld build came back with 0.91.11, with every fix since 0.91.6.
 - `GUIDE.txt` (in the download, and `package/README.txt` here) explains the controls and lists what is new in
   each version.
 
@@ -144,7 +144,7 @@ make windows-toolchain && make windows-package   # dist/TI4-Windows-<version>.zi
 make linux-package                                 # dist/TI4-SteamDeck-<version>.tar.gz
 ```
 
-The Miyoo Mini Plus build (0.91.6, the last one): `git checkout adf7642 && make toolchain && make package`.
+The Miyoo Mini Plus build: `make toolchain && make package` (dist/TI4-Miyoo-<version>.zip).
 
 `ti4 --simulate N` plays N computer-only games and checks every answer against the rules.
 
