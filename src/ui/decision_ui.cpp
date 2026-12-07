@@ -1394,7 +1394,7 @@ public:
             for (int x : dest) {
                 r.choices.push_back(x >= 0 ? kPlanets[g.planets[x].def].name : "Space");
                 destIds_.push_back(x);
-                infOk_.push_back(mitosisInfantryOk(g, p, d.system, x));  // (fixes 59) Arborec infantry: only beside a Letani
+                infOk_.push_back(mitosisInfantryOk(g, p, d.system, x));  // (fixes 60) Arborec infantry: only beside a Letani
             }
             for (size_t i = 0; i < infOk_.size(); ++i)  // (the first planet that takes every kind of ground force)
                 if (infOk_[i]) {

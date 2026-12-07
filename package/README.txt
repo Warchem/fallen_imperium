@@ -1,7 +1,48 @@
-FALLEN IMPERIUM - for Windows and the Steam Deck
+FALLEN IMPERIUM - for Windows, the Steam Deck and the Miyoo Mini Plus
 (an unofficial fan project of Twilight Imperium)
 Not affiliated with or endorsed by Asmodee or Fantasy Flight Games.
-Version 0.91.10 - Pre-Beta
+Version 0.91.11 - Pre-Beta
+
+NEW IN 0.91.11 - the GitHub issues and the testers' bugs (every game mode)
+  - Miyoo Mini Plus: a new Miyoo build, with every fix since 0.91.6 (the
+    Twilight's Fall strategy cards, the rift / war sun fix, all of the
+    fixes below). The fleets fly across the map here too; the glow-and-light
+    pass of the PC battles stays off on the handheld (it draws ~15x slower).
+    Copy the "TwilightImperium" folder into "App" on the SD card over the
+    old one (let it replace the files; don't delete the old folder first -
+    your saved game and Career are kept in it).
+  - End of your turn: with "End-of-turn step" switched OFF in Options > Game,
+    the "End your turn? / Negotiate first" question showed for a moment and
+    then vanished. It is now never shown when the step is off (your turn ends
+    by itself), and when the step is ON it always waits for your answer.
+    Switch the step ON to negotiate before your turn ends. The Negotiations
+    web in the game menu can also start an offer from that question now.
+  - Warfare (GitHub #7): in games with Thunder's Edge (some Career leagues,
+    e.g. the Caco Invitationals) Warfare is Thunder's Edge's revised card - a
+    tactical action that places no command token - not the original "take a
+    token back". The question now says "Warfare (Thunder's Edge card)" so the
+    two can't be mixed up. The original Warfare was checked on the screens
+    (keys and mouse): it takes the token back every time.
+  - Experimental Battlestation (GitHub #9): offered only after ships have
+    actually moved into the system, and the question says who moved what.
+  - Objectives screen (GitHub #10): a secret objective made public by
+    Classified Document Leaks shows a coloured dot for each player who scored it.
+  - Transit Diodes (GitHub #11): can't put ground forces on a Demilitarized
+    Zone planet (or a space station).
+  - Destroy Heretical Works (GitHub #12) and every other "purge relic
+    fragments": you choose which fragments go when there is a choice.
+  - Scepter of Emelpar: with no token in your strategy pool, the scepter can
+    pay for a strategy card's secondary ability - the Uydai's Starlit Path
+    (5 path tokens) included.
+  - Legendary planets: their ability cards now appear in the play area (the
+    play-area tile on the map, and the faction overview's Play area).
+  - Loans (an X-1 on credit, or "pay back a loan" in a deal): you can pay them
+    back with commodities - they become trade goods for the lender.
+  - GitHub #4 (ground forces on a planet of the activated system): only ships
+    that move carry units (rule 95.1) - the move screen now says so, and how
+    to fly out and back with Waypoints. #6 (Galactic Crisis Pact): checked, it
+    works (Politics' secondary without a token).
+  - New games only for the rule changes; saved games keep their old rules.
 
 NEW IN 0.91.10 - the Twilight's Fall strategy cards, checked one by one
   - Calamitas: its secondary now follows the card's current wording: "Spend
@@ -3855,8 +3896,9 @@ INSTALL
   Windows: unzip the folder anywhere and start TwilightImperium.exe (see
   README.txt next to it). Steam Deck / Linux: unpack the folder and start
   TwilightImperium.sh (README.txt there says how to add it to Steam).
-  (The Miyoo Mini Plus version ended with 0.91.6: copy its
-  "TwilightImperium" folder into the "App" folder on the SD card.)
+  Miyoo Mini Plus (OnionOS): copy the "TwilightImperium" folder into the
+  "App" folder on the SD card, over the old one (your saves are kept in that
+  folder - don't delete it first). Open Apps > Twilight Imperium.
 
 STARTING A GAME
   New game has five rows; A (or a click) on a row opens its window:

@@ -219,12 +219,19 @@ bool GameSession::save() {
 
 void GameSession::deleteSave() { std::remove(path().c_str()); }
 
+// (0.91.11, owner 2026-12-05: "it appears immediately, then disappears") the end-of-turn step switched off in Options: the
+// question is answered "End turn" by itself once the last step has been shown - it is never the person's to answer, so it is
+// never put on the screen (it used to show while the last event was on screen, then go)
+bool GameSession::endTurnByItself() const {
+    return !endTurnStep_ && engine_.waiting() && engine_.decision().tag == ti::Tag::EndTurn && isHumanSeat(engine_.decision().player);
+}
+
 bool GameSession::humanToAnswer() const {
-    return engine_.waiting() && engine_.decision().player == human() && human() >= 0 && queue_.empty() && !holding_;
+    return engine_.waiting() && engine_.decision().player == human() && human() >= 0 && queue_.empty() && !holding_ && !endTurnByItself();
 }
 
 int GameSession::passTo() const {
-    if (!engine_.waiting() || !queue_.empty() || holding_) return -1;
+    if (!engine_.waiting() || !queue_.empty() || holding_ || endTurnByItself()) return -1;
     const int p = engine_.decision().player;
     return isHumanSeat(p) && p != human() ? p : -1;
 }

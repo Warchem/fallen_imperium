@@ -101,6 +101,7 @@ struct WinCtx {
     int value = 0;
     bool space = true;        // space or ground combat
     bool first = false;       // first combat round
+    std::string note;         // (0.91.11) said with the "play a card?" question instead of the moment's general words
 };
 
 struct Played {
@@ -995,6 +996,7 @@ private:
     void statusRelics();
     void mawOfWorlds();
     bool scepter(int p);                    // Scepter of Emelpar: spend from reinforcements instead?
+    bool scepterCovers(int p) const;        // (fixes 59) ... it can pay the strategy-pool token when the pool is empty
     bool prophetsTears(int p, bool needPrereq);
     void purgeFragments(int p, int count, int type, const std::string& why);
 

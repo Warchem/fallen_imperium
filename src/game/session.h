@@ -70,6 +70,7 @@ public:
     bool watching() const { return engine_.setup().autoplay && engine_.setup().human >= 0; }
     // A decision is waiting for the human and everything before it has been shown.
     bool humanToAnswer() const;
+    bool endTurnByItself() const;  // (0.91.11) the end-of-turn step is off: its question is answered by itself, never shown
     bool over() const { return engine_.finished() && queue_.empty(); }
 
     // Presents queued events and lets AI players act. Returns the events whose

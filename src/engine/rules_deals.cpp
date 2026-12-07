@@ -708,22 +708,38 @@ void Rules::loansDue() {
         if (pr.state != kPromiseActive || pr.kind != PromiseKind::Repay || pr.untilRound > G.round) continue;
         Player& b = G.players[pr.by];
         bool pay = false;
-        if (!b.eliminated && b.tradeGoods >= pr.amount) {
+        // (fixes 59, the tester: "game does not let give back owed money with commodities, I had 3 commodities 0 trade goods and
+        // could not fulfill my promise after an x-1 trade") commodities pay too - given to the lender they become trade goods
+        // (LRR 94: commodities traded to another player), used before the debtor's own trade goods
+        const int comm = G.fixes >= 59 ? std::min<int>(b.commodities, pr.amount) : 0;
+        const int tg = pr.amount - comm;
+        if (!b.eliminated && b.tradeGoods >= tg) {
             curFor_ = pr.to;  // whose loan (Decision::targetPlayer)
+            std::string how;
+            if (comm > 0)
+                how = " (with " + std::to_string(comm) + (comm == 1 ? " commodity" : " commodities") +
+                      (tg > 0 ? " and " + std::to_string(tg) + (tg == 1 ? " trade good" : " trade goods") : std::string()) + " - commodities become trade goods for " +
+                      pn(pr.to) + ")";
             pay = yesNo(pr.by, Tag::LoanRepay,
                         "Pay back " + std::to_string(pr.amount) + " trade goods to " + pn(pr.to) + " now?",
-                        "You promised to pay this loan back by the end of round " + std::to_string(pr.untilRound) +
+                        "You promised to pay this loan back by the end of round " + std::to_string(pr.untilRound) + how +
                             ". Refusing breaks the promise.");
             curFor_ = -1;
         }
         if (pay) {
-            b.tradeGoods = int8_t(b.tradeGoods - pr.amount);
+            b.tradeGoods = int8_t(b.tradeGoods - tg);
+            b.commodities = int8_t(b.commodities - comm);
             tgFromPlayer_ = true;
             gainTG(pr.to, pr.amount);
             tgFromPlayer_ = false;
+            if (comm > 0) {
+                G.players[size_t(pr.to)].commTg = int16_t(G.players[size_t(pr.to)].commTg + comm);
+                say(pr.by, pn(pr.by) + " pays back " + pn(pr.to) + "'s loan with " + std::to_string(comm) + (comm == 1 ? " commodity" : " commodities") +
+                               (tg > 0 ? " and " + std::to_string(tg) + (tg == 1 ? " trade good" : " trade goods") : std::string()) + ".");
+            }
             keepPromise(G.promises[i]);
         } else {
-            breakPromise(G.promises[i], b.tradeGoods < pr.amount ? "couldn't pay" : "refused to pay");
+            breakPromise(G.promises[i], b.tradeGoods < tg ? "couldn't pay" : "refused to pay");
             persLoanUnpaid(pr.by, pr.to);
         }
     }

@@ -3524,7 +3524,7 @@ Answer aiProduceCore(const Game& g, const Decision& d) {
     // ground forces go to a planet with our space dock (or space, for floating factories)
     std::vector<int> dest = groundForceDestinations(g, p, sys);
     int gfPlanet = dest.empty() ? -1 : dest[0];
-    for (int x : dest)  // (fixes 59) Mitosis: where Arborec infantry may go - mechs may too
+    for (int x : dest)  // (fixes 60) Mitosis: where Arborec infantry may go - mechs may too
         if (mitosisInfantryOk(g, p, sys, x)) {
             gfPlanet = x;
             break;

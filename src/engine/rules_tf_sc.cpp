@@ -115,7 +115,7 @@ bool Rules::tfSecondary(int q, int card, int initiator) {
         leadership(q, false);
         return false;
     }
-    if (pl.strategy <= 0) return false;
+    if (pl.strategy <= 0 && !scepterCovers(q)) return false;  // (fixes 59: the Scepter of Emelpar pays the token)
     switch (card) {  // only when it could do something
         case 1:
             if (G.tf.genDeck.empty()) return false;

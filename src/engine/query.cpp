@@ -1919,7 +1919,7 @@ std::vector<GfDrop> producedGroundForces(const std::vector<int>& data) {
 }
 
 bool mitosisInfantryOk(const Game& g, int p, int sys, int planet) {
-    if (g.fixes < 59 || !isFaction(g, p, "arborec") || anyPlanetGFFor(g, p)) return true;
+    if (g.fixes < 60 || !isFaction(g, p, "arborec") || anyPlanetGFFor(g, p)) return true;
     auto producer = [&](const Force& f) {
         for (int t = 0; t < kUnitTypes; ++t)
             if (f.n[t] && UnitType(t) != UnitType::SpaceDock && unitDef(g, p, UnitType(t)).production > 0) return true;

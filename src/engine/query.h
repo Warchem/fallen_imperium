@@ -268,7 +268,7 @@ struct GfDrop {
     int planet = -1, inf = 0, mech = 0;
 };
 std::vector<GfDrop> producedGroundForces(const std::vector<int>& data);
-// (fixes 59) Mitosis: may p's new infantry go to this destination (a planet, -1 = space)? Arborec space docks can't produce
+// (fixes 60) Mitosis: may p's new infantry go to this destination (a planet, -1 = space)? Arborec space docks can't produce
 // infantry - only where a unit other than a dock has PRODUCTION (on that planet, or in space: any planet)
 bool mitosisInfantryOk(const Game& g, int p, int sys, int planet);
 bool shouldBeEliminated(const Game& g, int p);

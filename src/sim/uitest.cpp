@@ -1778,6 +1778,7 @@ int flightScreens(const std::string& outDir) {
         s.human = 0;
         s.seed = seed;
         s.draft = 0;
+        s.fixes = 58;  // (0.91.11: the same games as when the test was written - rules 59 changed the bots' choices; the flights are the same code)
         e.start(s);
         ti::Rng rng(seed * 7);
         for (int steps = 0; e.waiting() && steps < 30000 && got.size() < 4; ++steps) {
@@ -5137,6 +5138,9 @@ static double monotonicUs() {
 // 60 frames 80 ms apart = one seamless 4.8 s loop; colours_NN.ppm).
 int leagueDraftScreens(const std::string& outDir);  // sim/league_drafts.cpp
 int leagueRunTest(const std::string& outDir);       // sim/league_test.cpp (0.80.0)
+int endTurnSceneCheck(const std::string& outDir);  // sim/endturn_scene.cpp (0.91.11)
+int leakPipsCheck(const std::string& outDir);      // sim/endturn_scene.cpp (0.91.11)
+int legendPlayCheck(const std::string& outDir);    // sim/endturn_scene.cpp (0.91.11)
 int issueTests(const std::string& outDir);          // sim/issue_tests.cpp (0.80.1: the players' GitHub reports)
 int sheetDraftScreens(const std::string& outDir);   // sim/sheet_drafts.cpp (the faction sheet redesign drafts)
 int fogMockScreens(const std::string& outDir);      // sim/sheet_drafts.cpp (the fog of war mock-up, 0.88.2)
@@ -8547,7 +8551,7 @@ int landCheck(const std::string& outDir) {
         ++done;
     };
     const int f = 1;
-    for (int kase = 1; kase <= 4; ++kase) {
+    for (int kase = 1; kase <= 5; ++kase) {  // (5, 0.91.11 GitHub #4: a destroyer moves in, the infantry on A can't ride it - say why)
         int home = -1, X = -1, A = -1, B = -1;
         bool activated = false, landAsked = false, moveAsked = false;
         std::string landWhy, moveWhy, moveRows, landPrompt, confirmWords;
@@ -8568,6 +8572,7 @@ int landCheck(const std::string& outDir) {
             if (kase >= 3)  // no other ship of theirs anywhere: nothing can move in
                 for (size_t y = 0; y < g.systems.size(); ++y)
                     if (int(y) != X) g.systems[y].space[f] = Force();
+            if (kase == 5) g.systems[size_t(home)].space[f].add(UnitType::Destroyer, 1);
             g.players[f].tactic = std::max<int>(g.players[f].tactic, 2);
             return true;
         };
@@ -8597,8 +8602,9 @@ int landCheck(const std::string& outDir) {
                 a = Answer{};
                 if (kase == 2)  // a carrier from home picks up the infantry on A (from == active, loc = A)
                     a.data = {home, -1, int(UnitType::Carrier), 1, X, A, int(UnitType::Infantry), 1};
-                if (kase == 3) {  // the infantry on A with no ship moving: refused - say why
-                    const std::vector<int> plan = {X, A, int(UnitType::Infantry), 1};
+                if (kase == 3 || kase == 5) {  // the infantry on A with no ship (5: a destroyer) moving: refused - say why
+                    std::vector<int> plan = {X, A, int(UnitType::Infantry), 1};
+                    if (kase == 5) plan.insert(plan.begin(), {home, -1, int(UnitType::Destroyer), 1});
                     Answer t;
                     t.data = plan;
                     if (d.validate) moveWhy = d.validate(t);
@@ -8628,6 +8634,10 @@ int landCheck(const std::string& outDir) {
         else if (kase == 2)
             report("2 a carrier moving in picks up the infantry on one planet, it lands on the other", r.setUp && r.acted && r.refused.empty() && onB == 3 && onA == 0,
                    std::to_string(onA) + " on the first planet, " + std::to_string(onB) + " on the other" + (r.refused.empty() ? "" : ", REFUSED: " + r.refused[0]));
+        else if (kase == 5)
+            report("5 a destroyer moves in: the infantry on a planet here can't ride the carrier already here - the game says why",
+                   r.setUp && r.acted && moveAsked && moveWhy.find("rule 95.1") != std::string::npos && moveWhy.find("hold 0") != std::string::npos,
+                   moveWhy.empty() ? std::string("accepted") : "refused: " + moveWhy);
         else
             report("3 with no ship able to move in, infantry on a planet can't move (LRR 95.1) - the game says why",
                    r.setUp && r.acted && (moveAsked ? !moveWhy.empty() : confirmWords.find("rule 95.1") != std::string::npos),
@@ -8637,10 +8647,426 @@ int landCheck(const std::string& outDir) {
     return bad == 0 ? done : 0;
 }
 
+// (0.91.11, the tester via the owner 2026-12-05: "uydai can use path tokens to use the secondary of cards that require a strategy token
+// ... I have scepter prepared and no tokens but it does not let me use the scepter in this combination") TI4_UITEST_ONLY=scepcheck: seat 1
+// holds a ready Scepter of Emelpar and no strategy token. 1/2: seat 2 plays Politics - rules 59: seat 1 is offered the secondary and
+// the scepter pays (exhausted, the pool stays at 0); rules 58: not offered. 3/4: seat 1 is the Uydai with 5 path tokens - at the end
+// of its turn The Starlit Path offers a "5 path tokens" secondary (rules 59) or not (58).
+int scepCheck(const std::string&) {
+    using namespace ti;
+    int bad = 0, done = 0;
+    auto report = [&](const std::string& name, bool ok, const std::string& what) {
+        std::printf("scepcheck: %s - %s: %s\n", name.c_str(), what.c_str(), ok ? "OK" : "WRONG");
+        bad += ok ? 0 : 1;
+        ++done;
+    };
+    const int f = 1, o = 2, EM = findRelic("emelpar");
+    auto pickOne = [](Answer& a, int id) {
+        a = Answer{};
+        a.picks = {id};
+        return true;
+    };
+    for (int kase = 1; kase <= 4; ++kase) {
+        const int v = (kase % 2 == 1) ? 59 : 58;
+        const bool uydai = kase >= 3;
+        bool asked = false, used = false, five = false;
+        MuCase c;
+        c.name = "scepter";
+        c.fixes = v;
+        c.modules = uydai ? (kModCodex | kModBlueReverie) : kModCodex;
+        c.factions = {-1, uydai ? findFaction("uydai") : findFaction("hacan"), findFaction("sol")};
+        c.actor = uydai ? f : o;
+        c.driveEarly = true;
+        c.actPick = [&](const Game&, const Decision& d) {
+            if (!uydai)
+                for (const Option& op : d.options)
+                    if (op.enabled && op.id == 12) return 12;  // Politics
+            for (const Option& op : d.options)
+                if (op.enabled && op.id != 99 && op.id != 650) return op.id;
+            return d.options.empty() ? 0 : d.options[0].id;
+        };
+        c.setup = [&](Game& g) {
+            Player& pl = g.players[f];
+            pl.relics.push_back(int16_t(EM));
+            if (uydai) pl.pathTokens = 5;
+            return true;
+        };
+        c.atActSet = [&](Game& g) {
+            Player& pl = g.players[f];
+            pl.strategy = 0;
+            pl.exhaustedRelics.erase(std::remove(pl.exhaustedRelics.begin(), pl.exhaustedRelics.end(), int16_t(EM)), pl.exhaustedRelics.end());
+        };
+        c.drive = [&](const Game& g, const Decision& d, Answer& a) {
+            if (d.tag == Tag::StrategyPick && g.round == 1 && !uydai) {  // seat 2 takes Politics, nobody else does
+                bool has = false;
+                for (const Option& op : d.options) has = has || op.id == 2;
+                if (d.player == o && has) return a = Answer{}, a.picks = {2}, true;
+                Rng rr(7);
+                a = aiAnswer(g, d, rr);
+                if (!a.picks.empty() && a.picks[0] == 2)
+                    for (const Option& op : d.options)
+                        if (op.id != 2) {
+                            a = Answer{};
+                            a.picks = {op.id};
+                            break;
+                        }
+                return true;
+            }
+            if (d.player != f) return false;
+            if (!uydai && d.tag == Tag::SecondaryUse && d.prompt.find("Politics") != std::string::npos) {
+                asked = true;
+                return pickOne(a, 1);
+            }
+            if (uydai && d.prompt.find("The Starlit Path") != std::string::npos) {
+                asked = true;
+                if (std::getenv("TI4_SCEPDEBUG")) {
+                    std::printf("scepdebug: strategy %d, scepter ready %d, reinf?, prompt %s\n", int(g.players[f].strategy), int(!g.players[f].relicExhausted(EM)), d.prompt.c_str());
+                    for (const Option& op : d.options) std::printf("scepdebug:   %d %s\n", op.id, op.label.c_str());
+                }
+                for (const Option& op : d.options)
+                    if (op.id >= 0 && op.id < 100 && op.label.find("5 path tokens") == 0 && op.id != 0) five = true;
+                for (const Option& op : d.options)
+                    if (op.id == 2) return pickOne(a, 2);
+                return pickOne(a, -1);
+            }
+            return false;
+        };
+        MuResult r = muRun(c);
+        const Player& pl = r.end.players[f];
+        used = pl.relicExhausted(EM);
+        if (kase == 1)
+            report("1 rules 59: a secondary paid with the scepter (no strategy token)", r.acted && asked && used,
+                   std::string(asked ? "offered" : "NOT offered") + ", scepter " + (used ? "exhausted" : "ready") + ", strategy " + std::to_string(pl.strategy));
+        else if (kase == 2)
+            report("2 rules 58 (older games): not offered", r.acted && !asked && !used, std::string(asked ? "OFFERED" : "not offered"));
+        else if (kase == 3)
+            report("3 rules 59: the Uydai's Starlit Path offers 5 path tokens + the scepter", r.acted && asked && five && used,
+                   std::string(asked ? "asked" : "NOT asked") + (five ? ", the 5-token secondaries offered" : ", NO 5-token secondary") + ", scepter " +
+                       (used ? "exhausted" : "ready") + ", path tokens " + std::to_string(int(pl.pathTokens)));
+        else
+            report("4 rules 58: no 5-token secondary without a strategy token", r.acted && !five, std::string(asked ? "asked" : "not asked") + (five ? ", 5-token OFFERED" : ""));
+    }
+    std::printf("scepcheck: %d cases, %d wrong\n", done, bad);
+    return bad == 0 ? done : 0;
+}
+
+// (0.91.11, the tester: "game does not let give back owed money with commodities, I had 3 commodities 0 trade goods and could not
+// fulfill my promise after an x-1 trade or offer") TI4_UITEST_ONLY=loancheck: seat 1 owes seat 2 one trade good by the end of
+// round 1 (an X-1 on credit), with 0 trade goods and 3 commodities. Rules 59: asked, paid with 1 commodity (seat 2 gets 1 trade
+// good), the promise kept; rules 58: not asked, the promise broken ("couldn't pay").
+int loanCheck(const std::string&) {
+    using namespace ti;
+    int bad = 0, done = 0;
+    auto report = [&](const std::string& name, bool ok, const std::string& what) {
+        std::printf("loancheck: %s - %s: %s\n", name.c_str(), what.c_str(), ok ? "OK" : "WRONG");
+        bad += ok ? 0 : 1;
+        ++done;
+    };
+    const int f = 1, o = 2;
+    for (int v : {59, 58}) {
+        bool asked = false;
+        std::string ctx;
+        int tgO = -1, comm0 = -1, tgO0 = -1;
+        MuCase c;
+        c.name = "loan";
+        c.fixes = v;
+        c.factions = {-1, findFaction("jolnar"), findFaction("sol")};
+        c.untilRound = 1;  // (an agenda phase in round 1: loans fall due there)
+        c.actPick = [](const Game&, const Decision& d) {
+            for (const Option& op : d.options)
+                if (op.enabled && op.id >= 10 && op.id <= 17) return op.id;
+            return d.options.empty() ? 0 : d.options[0].id;
+        };
+        c.setup = [&](Game& g) {
+            g.custodiansRemoved = true;
+            return true;
+        };
+        c.atActSet = [&](Game& g) {  // the debt
+            Promise pr;
+            pr.kind = PromiseKind::Repay;
+            pr.by = int8_t(f);
+            pr.to = int8_t(o);
+            pr.amount = 1;
+            pr.rounds = 1;
+            pr.untilRound = int8_t(g.round);
+            g.promises.push_back(pr);
+            g.players[f].tradeGoods = 0;
+            g.players[f].commodities = 3;
+        };
+        c.drive = [&](const Game& g, const Decision& d, Answer& a) {
+            if (d.player == f && d.tag == Tag::LoanRepay) {
+                asked = true;
+                (void)g;
+                ctx = d.context;
+                comm0 = g.players[f].commodities;
+                tgO0 = g.players[o].tradeGoods;
+                a = Answer{};
+                a.picks = {1};
+                return true;
+            }
+            return false;
+        };
+        MuResult r = muRun(c);
+        (void)tgO;
+        int state = -1;
+        for (const Promise& pr : r.end.promises)
+            if (pr.kind == PromiseKind::Repay && pr.by == f && pr.to == o) state = pr.state;
+        (void)comm0;
+        (void)tgO0;
+        if (v >= 59)
+            report("rules 59: paid with a commodity", r.acted && asked && state == kPromiseKept && ctx.find("commodit") != std::string::npos,
+                   std::string(asked ? "asked (\"" + ctx + "\")" : "NOT asked") + ", promise " + (state == kPromiseKept ? "kept" : state == kPromiseBroken ? "BROKEN" : "?"));
+        else  // (asked only if trade goods came in after the action - then it may be paid as before)
+            report("rules 58 (older games): broken", r.acted && ((!asked && state == kPromiseBroken) || (asked && ctx.find("commodit") == std::string::npos)),
+                   std::string(asked ? "ASKED" : "not asked") + ", promise " + (state == kPromiseKept ? "KEPT" : state == kPromiseBroken ? "broken" : "?"));
+    }
+    std::printf("loancheck: %d cases, %d wrong\n", done, bad);
+    return bad == 0 ? done : 0;
+}
+
+// (0.91.11, GitHub #12: "When scoring Destroy Heretical Works, the game chooses two relics at random rather than allowing the player
+// to choose") TI4_UITEST_ONLY=dhwcheck: a person (seat 1) holds the secret with a Cultural, a Hazardous and an Industrial relic fragment
+// and scores it in the status phase. Rules 59: asked which 2 go (the 3 offered) - Hazardous + Industrial chosen, the Cultural one is
+// kept; rules 58: not asked (the first 2 go, the Industrial one kept). With 2 Cultural fragments only: not asked (no choice).
+int dhwCheck(const std::string&) {
+    using namespace ti;
+    int bad = 0, done = 0;
+    auto report = [&](const std::string& name, bool ok, const std::string& what) {
+        std::printf("dhwcheck: %s - %s: %s\n", name.c_str(), what.c_str(), ok ? "OK" : "WRONG");
+        bad += ok ? 0 : 1;
+        ++done;
+    };
+    const int f = 1;
+    const int CRF = findExploreCard("crf"), HRF = findExploreCard("hrf"), IRF = findExploreCard("irf"), DHW = findObjective("dhw");
+    for (int kase = 1; kase <= 3; ++kase) {
+        const int v = kase == 2 ? 58 : 59;
+        int askedN = -1, offered = 0;
+        bool scored = false;
+        MuCase c;
+        c.name = "dhw";
+        c.fixes = v;
+        c.factions = {-1, findFaction("hacan")};
+        c.untilRound = 1;
+        c.actPick = [](const Game&, const Decision& d) {
+            for (const Option& op : d.options)
+                if (op.enabled && op.id >= 10 && op.id <= 17) return op.id;
+            return d.options.empty() ? 0 : d.options[0].id;
+        };
+        c.setup = [&](Game& g) {
+            Player& pl = g.players[f];
+            pl.human = true;
+            pl.secrets.clear();
+            pl.secrets.push_back(int16_t(DHW));
+            pl.fragments.clear();
+            if (kase == 3) {
+                pl.fragments.push_back(int16_t(CRF));
+                pl.fragments.push_back(int16_t(CRF));
+            } else {
+                pl.fragments.push_back(int16_t(CRF));
+                pl.fragments.push_back(int16_t(HRF));
+                pl.fragments.push_back(int16_t(IRF));
+            }
+            for (auto& deck : g.exploreDeck)  // (no more fragments from explorations this round)
+                deck.erase(std::remove_if(deck.begin(), deck.end(), [](int16_t x) { return isRelicFragment(x); }), deck.end());
+            return true;
+        };
+        c.drive = [&](const Game&, const Decision& d, Answer& a) {
+            if (d.player != f) return false;
+            if (d.prompt.find("purge which") != std::string::npos) {
+                askedN = d.minPick;
+                offered = int(d.options.size());
+                a = Answer{};
+                for (const Option& op : d.options)
+                    if (op.label.find("Cultural") == std::string::npos) a.picks.push_back(op.id);
+                return true;
+            }
+            return false;
+        };
+        MuResult r = muRun(c);
+        const Player& pl = r.end.players[f];
+        scored = std::find(pl.scored.begin(), pl.scored.end(), int16_t(DHW)) != pl.scored.end();
+        std::string left;
+        for (int16_t x : pl.fragments) left += (left.empty() ? "" : ", ") + std::string(kExploreCards[x].name);
+        const bool keptC = pl.fragments.size() == 1 && pl.fragments[0] == CRF;
+        const bool keptI = pl.fragments.size() == 1 && pl.fragments[0] == IRF;
+        if (kase == 1)
+            report("1 rules 59: the person chooses (3 different fragments)", scored && askedN == 2 && offered == 3 && keptC,
+                   std::string(scored ? "scored" : "NOT scored") + ", " + (askedN < 0 ? "not asked" : "asked for " + std::to_string(askedN) + " of " + std::to_string(offered)) + ", left: " + left);
+        else if (kase == 2)
+            report("2 rules 58 (older games): not asked", scored && askedN < 0 && keptI,
+                   std::string(scored ? "scored" : "NOT scored") + ", " + (askedN < 0 ? "not asked" : "ASKED") + ", left: " + left);
+        else
+            report("3 rules 59, two alike: nothing to choose", scored && askedN < 0 && pl.fragments.empty(),
+                   std::string(scored ? "scored" : "NOT scored") + ", " + (askedN < 0 ? "not asked" : "ASKED") + ", left: " + (left.empty() ? "none" : left));
+    }
+    std::printf("dhwcheck: %d cases, %d wrong\n", done, bad);
+    return bad == 0 ? done : 0;
+}
+
+// (0.91.11, GitHub #7 "After choosing the system, my turn immediately ended without removing the token or allowing me to place one on
+// my sheet") TI4_UITEST_ONLY=warcheck: the Saar (a person) plays Warfare (the base card) with their command token in X; the system is
+// chosen ON THE SCREENS (map pick: the cursor on X, A), then the token screen (START). 1: the token comes off X and back to the pools;
+// 2: the cursor starts at home and the pointer goes to X; 3: their token in two systems - the one chosen comes off.
+int warCheck(const std::string& outDir) {
+    using namespace ti;
+    int bad = 0, done = 0;
+    auto report = [&](const char* name, bool ok, const std::string& what) {
+        std::printf("warcheck: %s - %s: %s\n", name, what.c_str(), ok ? "OK" : "WRONG");
+        bad += ok ? 0 : 1;
+        ++done;
+    };
+    const int f = 1;
+    for (int kase = 1; kase <= 4; ++kase) {
+        int X = -1, X2 = -1, picked = -1;
+        bool tokenAsked = false, tokensAsked = false;
+        int tePicks = 0, teTokens = 0, tactic0 = -1;  // (4: Thunder's Edge's Warfare)
+        std::string tePrompt;
+        std::string pickWhy = "-", tokWhy = "-";
+        int before = -1;
+        MuCase c;
+        c.name = "warfare";
+        c.fixes = 58;
+        if (kase == 4) c.modules = kModCodex | kModThundersEdge;
+        c.factions = {-1, findFaction("saar")};
+        c.driveEarly = true;
+        c.act = 15;  // the strategic action: Warfare
+        c.setup = [&](Game& g) {
+            const int home = g.players[f].homeSystem;
+            X = muPlainNext(g, home, 2);
+            if (X < 0) return false;
+            g.systems[size_t(X)].tokens |= uint16_t(1u << f);
+            if (kase == 3) {
+                X2 = muPlainNext(g, X, 1);
+                if (X2 < 0 || X2 == home) return false;
+                g.systems[size_t(X2)].tokens |= uint16_t(1u << f);
+            }
+            return true;
+        };
+        c.drive = [&](const Game& g, const Decision& d, Answer& a) {
+            if (d.tag == Tag::StrategyPick && g.round == 1) {
+                bool has = false;
+                for (const Option& o : d.options) has = has || o.id == 5;
+                if (d.player == f && has) return a = Answer{}, a.picks = {5}, true;
+                if (d.player != f) {
+                    Rng rr(7);
+                    a = aiAnswer(g, d, rr);
+                    if (!a.picks.empty() && a.picks[0] == 5)
+                        for (const Option& o : d.options)
+                            if (o.id != 5) {
+                                a = Answer{};
+                                a.picks = {o.id};
+                                break;
+                            }
+                    return true;
+                }
+                return false;
+            }
+            if (d.player != f) return false;
+            if (kase == 4) {  // Thunder's Edge: tokens arranged before and after, a tactical action in X (with our token) between
+                if (d.kind == DecisionKind::Tokens) {
+                    ++teTokens;
+                    a = Answer{};
+                    a.data = {g.players[f].tactic, g.players[f].fleet, g.players[f].strategy};
+                    if (teTokens == 1) tactic0 = g.players[f].tactic;
+                    return true;
+                }
+                if (d.tag == Tag::Activate) {
+                    ++tePicks;
+                    tePrompt = d.prompt + " / " + d.context;
+                    a = Answer{};
+                    a.picks = {X};
+                    picked = X;
+                    return true;
+                }
+                return false;
+            }
+            if (d.tag == Tag::WarfareToken && !tokenAsked) {
+                tokenAsked = true;
+                int tok = 0;
+                for (const SystemState& ss : g.systems) tok += ss.hasToken(f) ? 1 : 0;
+                before = g.players[f].tactic + g.players[f].fleet + g.players[f].strategy + tok;
+                MapView map;
+                map.setViewport(Rect{0, 22, 420, 430});
+                map.setCursor(g, X);
+                std::unique_ptr<DecisionUI> ui = makeDecisionUI(g, d, map);
+                bool doneUi = false;
+                if (kase == 2) {  // the cursor starts at home; the pointer goes to X (as a mouse hover does), then A
+                    map.setCursor(g, g.players[f].homeSystem);
+                    map.pointAt(g, X);
+                    Input in;
+                    in.beginFrame();
+                    in.handle(Btn::A, true, 100);
+                    if (ui->update(in, 100)) doneUi = true;
+                } else {
+                    Input in;
+                    in.beginFrame();
+                    in.handle(Btn::A, true, 100);
+                    if (ui->update(in, 100)) doneUi = true;
+                }
+                if (!outDir.empty()) saveUi(g, *ui, map, outDir + "/warcheck_pick" + std::to_string(kase) + ".ppm");
+                a = ui->answer();
+                if (!doneUi) {
+                    pickWhy = "the screen didn't answer";
+                    a = Answer{};
+                    a.picks = {X};
+                } else {
+                    pickWhy = d.validate ? d.validate(a) : "";
+                }
+                picked = a.picks.empty() ? -1 : a.picks[0];
+                return true;
+            }
+            if (d.kind == DecisionKind::Tokens && tokenAsked && !tokensAsked) {
+                tokensAsked = true;
+                MapView map;
+                map.setViewport(Rect{0, 22, 420, 430});
+                std::unique_ptr<DecisionUI> ui = makeDecisionUI(g, d, map);
+                if (!outDir.empty()) saveUi(g, *ui, map, outDir + "/warcheck_tokens" + std::to_string(kase) + ".ppm");
+                bool doneUi = false;
+                for (Btn b : {Btn::Start, Btn::A}) {
+                    if (doneUi) break;
+                    Input in;
+                    in.beginFrame();
+                    in.handle(b, true, 100);
+                    if (ui->update(in, 100)) doneUi = true;
+                }
+                a = ui->answer();
+                tokWhy = !doneUi ? "the screen didn't answer" : d.validate ? d.validate(a) : "";
+                if (!doneUi) return false;
+                return true;
+            }
+            return false;
+        };
+        MuResult r = muRun(c);
+        const Game& g = r.end;
+        int tok = 0;
+        for (const SystemState& ss : g.systems) tok += ss.hasToken(f) ? 1 : 0;
+        const int after = g.players[f].tactic + g.players[f].fleet + g.players[f].strategy + tok;
+        const bool offX = X >= 0 && !g.systems[size_t(X)].hasToken(f);
+        if (kase == 4) {  // the card's words: no token placed, none taken back, the tactic pool untouched; the question says so
+            const bool ok = r.setUp && r.acted && tePicks == 1 && picked == X && teTokens == 2 && !offX && g.players[f].tactic == tactic0 &&
+                            tePrompt.find("Thunder's Edge") != std::string::npos && r.refused.empty();
+            report("4 Thunder's Edge's Warfare: a tactical action, X keeps the token", ok,
+                   std::string(r.acted ? "" : "NOT PLAYED, ") + std::to_string(tePicks) + " activation question(s) (\"" + tePrompt + "\"), " +
+                       std::to_string(teTokens) + " token screens, X's token " + (offX ? "GONE" : "still there") + ", tactic " +
+                       std::to_string(tactic0) + " -> " + std::to_string(g.players[f].tactic) + (r.refused.empty() ? "" : ", REFUSED: " + r.refused[0]));
+            continue;
+        }
+        const bool ok = r.setUp && r.acted && tokenAsked && tokensAsked && pickWhy.empty() && tokWhy.empty() && picked == X && offX &&
+                        after == before && r.refused.empty();
+        report(kase == 1 ? "1 the token comes off the chosen system (keys)" : kase == 2 ? "2 ... the pointer moved onto it" : "3 ... the chosen one of two",
+               ok, std::string(r.acted ? "" : "NOT PLAYED, ") + (tokenAsked ? "asked" : "NOT asked") + ", picked " + std::to_string(picked) + " (X " +
+                       std::to_string(X) + ")" + (pickWhy.empty() ? "" : " pick: " + pickWhy) + ", token screen " +
+                       (tokensAsked ? (tokWhy.empty() ? "answered" : tokWhy) : "NOT shown") + ", X's token " + (offX ? "off" : "STILL THERE") +
+                       ", tokens " + std::to_string(before) + " -> " + std::to_string(after) + (r.refused.empty() ? "" : ", REFUSED: " + r.refused[0]));
+    }
+    std::printf("warcheck: %d cases, %d wrong\n", done, bad);
+    return bad == 0 ? done : 0;
+}
+
 // (0.91.11, owner 2026-12-05: "I should have the option to distribute them in any way between all planets which have units that
 // contributed to the production value total") TI4_UITEST_ONLY=prodsplit: the Arborec with 1 Letani Warrior on planet A, 3 on B and
 // planet C (theirs) with nothing that produces, in one system. The rules: A and B take the new ground forces, split any way; C
-// never; the split must add up; Mitosis (fixes 59): a space dock alone on C doesn't let infantry go there (a mech may). The game: a
+// never; the split must add up; Mitosis (fixes 60): a space dock alone on C doesn't let infantry go there (a mech may). The game: a
 // tactical action there produces 4 infantry split 2 / 2. The screen: the production wheel, X opens the Distribute page, the split
 // comes back in the answer.
 int prodSplitCheck(const std::string& outDir) {
@@ -8666,7 +9092,7 @@ int prodSplitCheck(const std::string& outDir) {
     };
     MuCase c;
     c.name = "prodsplit";
-    c.fixes = 59;
+    c.fixes = 60;
     c.factions = {-1, findFaction("arborec"), -1, -1, -1, -1};
     c.act = 0;  // a tactical action
     c.setup = [&](Game& g) {
@@ -8715,12 +9141,12 @@ int prodSplitCheck(const std::string& outDir) {
         Game docked = g;  // Mitosis: a space dock alone on C
         docked.planets[size_t(C)].units[f].add(UnitType::SpaceDock, 1);
         e = check(plan(4, 0, A, {A, 2, 0, C, 2, 0}), docked);
-        report("Mitosis (fixes 59): infantry on C with a space dock only refused", !e.empty(), e.empty() ? "ALLOWED" : e);
+        report("Mitosis (fixes 60): infantry on C with a space dock only refused", !e.empty(), e.empty() ? "ALLOWED" : e);
         e = check(plan(3, 1, A, {A, 3, 0, C, 0, 1}), docked);
         report("Mitosis: a mech on C with the space dock allowed", e.empty(), e.empty() ? "allowed" : e);
-        docked.fixes = 58;
+        docked.fixes = 59;
         e = check(plan(4, 0, A, {A, 2, 0, C, 2, 0}), docked);
-        report("Mitosis before fixes 59 (older saves): as it was", e.empty(), e.empty() ? "allowed" : e);
+        report("Mitosis before fixes 60 (older saves): as it was", e.empty(), e.empty() ? "allowed" : e);
         // ---- the screen: the wheel, 4 infantry, X - the Distribute page, 2 moved to the other planet
         Decision d;
         d.player = f;
@@ -8844,7 +9270,7 @@ int tripCheck(const std::string& outDir) {
     for (int kase = 1; kase <= 8; ++kase) {
         int home = -1, X = -1, A = -1, B = -1, Y = -1, YP = -1;
         bool activated = false, moveAsked = false, landed = false;
-        std::string why1, why2, uiWhy;
+        std::string why1, why2, why3 = "-", uiWhy;
         std::vector<int> uiData;
         MuCase c;
         c.name = "trip";
@@ -8938,6 +9364,10 @@ int tripCheck(const std::string& outDir) {
                     t1.data = {X, -1, int(UnitType::Carrier), 1, Y, YP, int(UnitType::Infantry), 1, kWaypointTuple, X, Y, 0};
                     t2.data = viaY;
                     if (d.validate) why1 = d.validate(t1), why2 = d.validate(t2);
+                    // (0.91.11, GitHub #4) the carrier flying out and back picks up 1 infantry from A, on the active system itself
+                    Answer t3;
+                    t3.data = {X, -1, int(UnitType::Carrier), 1, X, A, int(UnitType::Infantry), 1, kWaypointTuple, X, Y, 0};
+                    if (d.validate) why3 = d.validate(t3);
                     a.data = t1.data;
                     return true;
                 }
@@ -8990,8 +9420,10 @@ int tripCheck(const std::string& outDir) {
             report("8 rules 55: the same - the Movement question is asked", r.setUp && r.acted && moveAsked && r.refused.empty(),
                    std::string(moveAsked ? "move asked" : "NO move question") + refused);
         } else {
-            report("6 5 infantry aboard ride along: 1 more fits, 2 more don't", r.setUp && r.acted && moveAsked && why1.empty() && !why2.empty() && r.refused.empty(),
-                   "1 more: " + (why1.empty() ? std::string("accepted") : why1) + "; 2 more: " + (why2.empty() ? std::string("accepted") : why2) + refused);
+            report("6 5 infantry aboard ride along: 1 more fits, 2 more don't; 1 from a planet here fits too (GitHub #4)",
+                   r.setUp && r.acted && moveAsked && why1.empty() && !why2.empty() && why3.empty() && r.refused.empty(),
+                   "1 more: " + (why1.empty() ? std::string("accepted") : why1) + "; 2 more: " + (why2.empty() ? std::string("accepted") : why2) +
+                       "; 1 from A: " + (why3.empty() ? std::string("accepted") : why3) + refused);
         }
     }
     std::printf("tripcheck: %d cases, %d wrong\n", done, bad);
@@ -47474,11 +47906,27 @@ int cardsCheck(const std::string&) {
                                 if (d.player == o && d.tag == Tag::Retreat) return pickOne(a, 0);
                                 return false;
                             }));
+        // (0.91.11, GitHub #9: "should happen after ships are actually committed") the question says who moved what - rules 59
+        std::string ctx;
+        bool movedFirst = false;
+        {
+            auto inner = c.drive;
+            c.drive = [&, inner](const Game& g, const Decision& d, Answer& a) {
+                if (d.player == f && d.tag == Tag::PlayActionCard && ctx.empty() && d.window == int(Win::AfterMove)) {
+                    ctx = d.context;
+                    movedFirst = T >= 0 && g.systems[size_t(T)].space[o].count(UnitType::Carrier) > 0 && S >= 0 &&
+                                 g.systems[size_t(S)].space[o].count(UnitType::Carrier) == 0;
+                }
+                return inner(g, d, a);
+            };
+        }
         MuResult r = muRun(c);
         const MuRoll* m = rollOf(r, f, "Experimental Battlestation");
         const int need = m && !m->need.empty() ? m->need[0] : -1;
-        report("A12 Experimental Battlestation", r.acted && off && m && m->dice.size() == 3 && need == 5,
-               std::string(off ? "played" : "NOT offered") + (m ? ", " + std::to_string(m->dice.size()) + " dice needing " + std::to_string(need) + " (3 x 5)" : ", NO roll"));
+        report("A12 Experimental Battlestation", r.acted && off && m && m->dice.size() == 3 && need == 5 && movedFirst &&
+                                                     (lvl < 59 || ctx.find("has moved") != std::string::npos),
+               std::string(off ? "played" : "NOT offered") + (m ? ", " + std::to_string(m->dice.size()) + " dice needing " + std::to_string(need) + " (3 x 5)" : ", NO roll") +
+                   (movedFirst ? ", offered once the carrier was in" : ", offered BEFORE the carrier moved") + (lvl >= 59 ? " (\"" + ctx + "\")" : ""));
     }
     // ---- A13. Coup d'Etat (Sol): "When another player would perform a strategic action: End that player's turn, the strategic
     // action is not resolved and the strategy card is not exhausted" - the Hacan play their strategy card
@@ -49807,6 +50255,26 @@ int agendasCheck(const std::string&) {
         report(fx == 52 ? "14b Galactic Crisis Pact (Construction): a token from the reinforcements (rules 52)" : "14c ... (rules 51: none placed)", ok,
                std::string(chosen < 0 ? "no system chosen" : token ? "token placed" : "no token placed") + ", tokens on the board " +
                    n2(reinfBefore, reinfAfter) + ", strategy tokens " + n2(r.before.players[f].strategy, r.after.players[f].strategy));
+    }
+    // (0.91.11, GitHub #6 "After Galactic Crisis Pact was voted on and applied to Politics, I was not able to use the secondary ability of
+    // Politics for free") Politics elected: the Hacan says yes and draws 2 action cards, no strategy token spent
+    {
+        AgCase c = base("crisis politics", {"crisis"});
+        c.vote = all(2);
+        bool asked = false;
+        c.drive = [&](const Game&, const Decision& d, Answer& a) {
+            if (d.tag == Tag::SecondaryUse && d.prompt.find("Galactic Crisis Pact") != std::string::npos) {
+                if (d.player == f) asked = true;
+                return pickOne(a, d.player == f ? 1 : 0);
+            }
+            return false;
+        };
+        AgResult r = agRun(c);
+        const int drew = int(r.after.players[f].actionCards.size()) - int(r.before.players[f].actionCards.size());
+        report("14d Galactic Crisis Pact (Politics): the secondary for free - 2 action cards, no token",
+               asked && drew == 2 && r.after.players[f].strategy == r.before.players[f].strategy,
+               std::string(asked ? "asked" : "NOT asked") + ", " + std::to_string(drew) + " action cards drawn, strategy tokens " +
+                   n2(r.before.players[f].strategy, r.after.players[f].strategy));
     }
     // ============================================================ Homeland Defense Act
     {
@@ -54354,6 +54822,55 @@ int techCheck(const std::string&) {
         MuResult r = muRun(c);
         const int inf = P >= 0 ? r.end.planets[size_t(P)].units[f].count(UnitType::Infantry) : -1;
         report("12 Transit Diodes", r.acted && asked && inf - inf0 == 4, std::string(asked ? "offered at the start of the turn" : "NOT offered") + ", " + std::to_string(inf - inf0) + " infantry moved (4)");
+    }
+    // ---- 12b. (0.91.11, GitHub #11) Transit Diodes and a Demilitarized Zone ("units cannot be committed to, produced on or placed on
+    // this planet"): rules 59 - the DMZ planet isn't a place to put them (the other planet is); rules 58 - it was
+    for (int v : {59, 58}) {
+        int P = -1, Q = -1;
+        bool asked = false, offeredQ = false, offeredP = false;
+        MuCase c = kase("transit diodes dmz");
+        c.fixes = v;
+        c.actPick = stratPick;
+        c.driveEarly = true;
+        c.setup = [&](Game& g) {
+            const int H = g.players[f].homeSystem;
+            int B = -1, C = -1;
+            if (!twoAway(g, H, B, C, 1)) return false;
+            P = g.systems[size_t(C)].planets[0];
+            g.planets[size_t(P)].owner = int8_t(f);
+            Q = g.systems[size_t(B)].planets.empty() ? -1 : g.systems[size_t(B)].planets[0];
+            if (Q < 0) return false;
+            g.planets[size_t(Q)].owner = int8_t(f);
+            g.planets[size_t(Q)].attachments.push_back(int16_t(findExploreCard("dmz")));
+            onlyTechs(g, f, {"td"});
+            return true;
+        };
+        c.drive = [&](const Game& g, const Decision& d, Answer& a) {
+            (void)g;
+            if (d.player != f) return false;
+            if (d.tag == Tag::UseTech && d.prompt.find("Transit Diodes") != std::string::npos) {
+                asked = true;
+                return pickOne(a, 1);
+            }
+            if (d.tag == Tag::ComponentChoice && d.prompt.find("choose up to 4") != std::string::npos) {
+                a = Answer{};
+                for (const Option& op : d.options)
+                    if (op.enabled && a.picks.empty() && op.label.find("Infantry") == 0) a.picks.push_back(op.id);
+                return true;
+            }
+            if (d.tag == Tag::ComponentChoice && d.prompt.find("to which planet") != std::string::npos) {
+                offeredQ = offeredQ || has(d, Q);
+                offeredP = offeredP || has(d, P);
+                return pickOne(a, has(d, P) ? P : d.options[0].id);
+            }
+            return false;
+        };
+        MuResult r = muRun(c);
+        const int onQ = Q >= 0 ? r.end.planets[size_t(Q)].units[f].groundForces() : -1;
+        report(v >= 59 ? "12b Transit Diodes: not onto a Demilitarized Zone (rules 59)" : "12b ... rules 58 (older games): it was offered",
+               r.acted && asked && offeredP && (v >= 59 ? !offeredQ && onQ == 0 : offeredQ),
+               std::string(asked ? "offered" : "NOT offered") + ", the DMZ planet " + (offeredQ ? "offered" : "not offered") + ", the other " +
+                   (offeredP ? "offered" : "NOT offered") + ", ground forces on the DMZ planet " + std::to_string(onQ));
     }
     // ---- 13. Predictive Intelligence: "At the end of your turn, you may exhaust this card to redistribute your command tokens"
     {
@@ -60198,6 +60715,9 @@ int runUiTest(const std::string& outDir) {
         if (std::string(only) == "titlebg") return titleBgScreens(outDir) > 0 ? 0 : 1;
         if (std::string(only) == "leaguedrafts") return leagueDraftScreens(outDir) > 0 ? 0 : 1;  // (0.80.0, sim/league_drafts.cpp)
         if (std::string(only) == "leaguerun") return leagueRunTest(outDir) > 0 ? 0 : 1;          // (0.80.0, sim/league_test.cpp)
+        if (std::string(only) == "endturnscene") return endTurnSceneCheck(outDir) > 0 ? 0 : 1;  // (0.91.11, sim/endturn_scene.cpp)
+        if (std::string(only) == "leakpips") return leakPipsCheck(outDir) > 0 ? 0 : 1;          // (0.91.11, sim/endturn_scene.cpp)
+        if (std::string(only) == "legendplay") return legendPlayCheck(outDir) > 0 ? 0 : 1;      // (0.91.11, sim/endturn_scene.cpp)
         if (std::string(only) == "issues") return issueTests(outDir) > 0 ? 0 : 1;                // (0.80.1, sim/issue_tests.cpp)
         if (std::string(only) == "sheetdrafts") return sheetDraftScreens(outDir) > 0 ? 0 : 1;   // (the faction sheet redesign drafts)
         if (std::string(only) == "fogmock") return fogMockScreens(outDir) > 0 ? 0 : 1;          // (the fog of war mock-up)
@@ -60210,8 +60730,12 @@ int runUiTest(const std::string& outDir) {
         if (std::string(only) == "tfcards") return tfCardDrafts(outDir) > 0 ? 0 : 1;  // (Twilight's Fall card drafts)
         if (std::string(only) == "artcards") return artCardCheck(outDir) > 0 ? 0 : 1;  // (0.89.93) Mobius's cards
         if (std::string(only) == "tfdebug") return tfDebugCheck(outDir) > 0 ? 0 : 1;
-        if (std::string(only) == "landcheck") return landCheck(outDir) > 0 ? 0 : 1;
-        if (std::string(only) == "prodsplit") return prodSplitCheck(outDir) > 0 ? 0 : 1;  // (0.91.11) ground forces split between planets  // (0.90.03) ground forces in the activated system
+        if (std::string(only) == "landcheck") return landCheck(outDir) > 0 ? 0 : 1;  // (0.90.03) ground forces in the activated system
+        if (std::string(only) == "prodsplit") return prodSplitCheck(outDir) > 0 ? 0 : 1;  // (0.91.11) ground forces split between planets
+        if (std::string(only) == "warcheck") return warCheck(outDir) > 0 ? 0 : 1;
+        if (std::string(only) == "dhwcheck") return dhwCheck(outDir) > 0 ? 0 : 1;  // (0.91.11, GitHub #12)
+        if (std::string(only) == "loancheck") return loanCheck(outDir) > 0 ? 0 : 1;  // (0.91.11, a loan paid with commodities)
+        if (std::string(only) == "scepcheck") return scepCheck(outDir) > 0 ? 0 : 1;  // (0.91.11, the Scepter of Emelpar with no token)
         if (std::string(only) == "tripcheck") return tripCheck(outDir) > 0 ? 0 : 1;  // (0.91.2, fixes 54 - R1) out of the active system and back
         if (std::string(only) == "endturn") return endTurnCheck(outDir) > 0 ? 0 : 1;  // (0.91.0) the end-of-turn step  // (0.89.88) the Twilight's Fall debug pass
         if (std::string(only) == "tfmon") return tfMonCheck(outDir) > 0 ? 0 : 1;      // (0.89.88) Monuments+ in Twilight's Fall

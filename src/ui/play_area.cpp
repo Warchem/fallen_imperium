@@ -82,6 +82,25 @@ std::vector<Item> of(const Game& g, int p, int viewer) {
         it.text = relicText(r);
         out.push_back(it);
     }
+    // (0.91.11, the tester: "If I have a legendary planet, I can't find the planet ability card anywhere ... not in the tile play area or
+    // Faction sheet play area") the legendary planet ability cards of the planets this player controls (exhausted ones dimmed)
+    for (size_t x = 0; x < g.planets.size(); ++x) {
+        const PlanetState& ps = g.planets[x];
+        if (ps.owner != p || ps.destroyed) continue;
+        const char* ln = legendaryName(ps.def);
+        const char* lt = legendaryText(ps.def);
+        if (!ln || !*ln || !lt || !*lt) continue;
+        Item it;
+        it.kind = Kind::Legendary;
+        it.name = ln;
+        it.value = int(x);
+        it.col = rgb(196, 150, 255);
+        it.dim = ps.abilityExhausted;
+        it.detail = std::string("Legendary planet ability: ") + kPlanets[ps.def].name + (it.dim ? " (exhausted)" : "");
+        it.kindLine = std::string("Legendary planet ability card (") + kPlanets[ps.def].name + ") - " + (it.dim ? "exhausted" : "ready");
+        it.text = lt;
+        out.push_back(it);
+    }
     // (0.84.0) the Belkosea's superweapon cards (exhausted ones dimmed)
     for (int k = 0; k < kSuperweaponCount; ++k) {
         if (!((pl.swCards >> k) & 1)) continue;
@@ -338,6 +357,13 @@ void drawCard(Canvas& c, const Item& it, int x, int y, int w, int h, int alpha, 
             }
             c.fillPolygon(xs, ys, 6, rgb(150, 110, 40), a);
             c.fillCircle(gx, gy, r * 0.55f, rgb(255, 225, 140), a);
+            break;
+        }
+        case Kind::Legendary: {  // (0.91.11) the legendary planet symbol
+            if (!icons::draw(c, "legendary", cx - big / 2, y + (h - big) / 2 - (h >= 30 ? h / 10 : 0), big, a)) {
+                c.fillCircle(float(cx), float(y + h / 2), float(big) / 3.f, rgb(196, 150, 255), a);
+                c.ring(float(cx), float(y + h / 2), float(big) / 3.f, 1.5f, rgb(240, 220, 255), a);
+            }
             break;
         }
         case Kind::Superweapon:  // (0.84.0) the sphere with its iris

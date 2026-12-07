@@ -339,7 +339,7 @@ std::vector<Played> Rules::window(const WinCtx& c) {
                 d.kind = DecisionKind::Pick;
                 d.tag = Tag::PlayActionCard;
                 d.prompt = more == 0 ? "Play an action card?" : "Play another action card?";
-                d.context = winText(c.w);
+                d.context = c.note.empty() ? winText(c.w) : c.note;
                 // (the tester's report, 2026-11-14) who chose which card - Public Disgrace makes that player choose another
                 if (c.w == Win::PickStrategy && c.a >= 0 && c.a < G.numPlayers && c.value >= 0 && c.value < kStrategyCards)
                     d.context = pn(c.a) + " just chose " + strategyName(c.value) + ".";
@@ -1955,6 +1955,10 @@ void Rules::startOfTurn(int p) {
 // or more planets you control (the old version took them from planets only, onto one planet, and needed 2 planets)
 void Rules::transitDiodes(int p) {
     std::vector<int> mine = controlledPlanets(G, p);
+    // (fixes 59, GitHub #11) "place them on 1 or more planets you control" - not a Demilitarized Zone ("units cannot be ... placed on
+    // this planet"), a space station or a destroyed planet
+    if (G.fixes >= 59)
+        mine.erase(std::remove_if(mine.begin(), mine.end(), [&](int x) { return isDMZ(G, x) || G.planets[size_t(x)].destroyed; }), mine.end());
     if (mine.empty()) return;
     std::vector<Option> units;
     // (0.44.9, fixes 13 - the owner's answer C9: the Titans' Hel-Titans (PDS that are ground forces) can go too)
