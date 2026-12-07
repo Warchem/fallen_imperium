@@ -1,8 +1,8 @@
 # Fallen Imperium
 
-An unofficial fan-made digital version of **Twilight Imperium 4th Edition** for Windows, the Steam Deck
-(Linux) and the Miyoo Mini Plus handheld it began on, played against computer opponents (3 to 8 players, or
-hot-seat with friends).
+An unofficial fan-made digital version of **Twilight Imperium 4th Edition** for Windows and the Steam Deck
+(Linux), played against computer opponents (3 to 8 players, or hot-seat with friends). It began on the Miyoo Mini
+Plus handheld, whose last version is 0.91.11.
 
 **Current version: 0.91.11 (Pre-Beta).** Downloads are on the [Releases](../../releases) page.
 
@@ -124,9 +124,9 @@ printed text.
 - **Windows:** unzip `TI4-Windows-<version>.zip` and run `TwilightImperium.exe`.
 - **Steam Deck / Linux:** unpack `TI4-SteamDeck-<version>.tar.gz` and run `TwilightImperium.sh` (on the Deck you
   can add it to Steam as a non-Steam game). See `README.txt` inside the download.
-- **Miyoo Mini Plus (OnionOS):** unzip `TI4-Miyoo-<version>.zip` onto the SD card (it goes into
-  `App/TwilightImperium`, over the old folder - your saves are kept in it) and start it from the Apps list. The
-  handheld build came back with 0.91.11, with every fix since 0.91.6.
+- **Miyoo Mini Plus (OnionOS):** unzip `TI4-Miyoo-0.91.11.zip` onto the SD card (it goes into
+  `App/TwilightImperium`, over the old folder - your saves are kept in it) and start it from the Apps list. 0.91.11
+  (every fix since 0.91.6) is the last Miyoo build; the handheld version is retired again after it.
 - `GUIDE.txt` (in the download, and `package/README.txt` here) explains the controls and lists what is new in
   each version.
 
@@ -144,7 +144,7 @@ make windows-toolchain && make windows-package   # dist/TI4-Windows-<version>.zi
 make linux-package                                 # dist/TI4-SteamDeck-<version>.tar.gz
 ```
 
-The Miyoo Mini Plus build: `make toolchain && make package` (dist/TI4-Miyoo-<version>.zip).
+The Miyoo Mini Plus build (0.91.11, the last one): `git checkout a3c5602 && make toolchain && make package`.
 
 `ti4 --simulate N` plays N computer-only games and checks every answer against the rules.
 
