@@ -1905,6 +1905,30 @@ std::vector<int> groundForceDestinations(const Game& g, int p, int sys) {
     return v;
 }
 
+std::vector<GfDrop> producedGroundForces(const std::vector<int>& data) {
+    std::vector<GfDrop> v;
+    if (data.size() < size_t(kUnitTypes)) return v;
+    const int inf = data[int(UnitType::Infantry)], mech = data[int(UnitType::Mech)];
+    if (data.size() <= size_t(kUnitTypes) + 1) {
+        if (inf + mech > 0) v.push_back({data.size() > size_t(kUnitTypes) ? data[kUnitTypes] : -1, inf, mech});
+        return v;
+    }
+    for (size_t i = size_t(kUnitTypes) + 1; i + 2 < data.size(); i += 3)
+        if (data[i + 1] + data[i + 2] > 0) v.push_back({data[i], data[i + 1], data[i + 2]});
+    return v;
+}
+
+bool mitosisInfantryOk(const Game& g, int p, int sys, int planet) {
+    if (g.fixes < 60 || !isFaction(g, p, "arborec") || anyPlanetGFFor(g, p)) return true;
+    auto producer = [&](const Force& f) {
+        for (int t = 0; t < kUnitTypes; ++t)
+            if (f.n[t] && UnitType(t) != UnitType::SpaceDock && unitDef(g, p, UnitType(t)).production > 0) return true;
+        return false;
+    };
+    if (producer(g.systems[size_t(sys)].space[size_t(p)])) return true;
+    return planet >= 0 && producer(g.planets[size_t(planet)].units[size_t(p)]);
+}
+
 bool controlsHomePlanets(const Game& g, int p) {
     // Mobile Command (Ghoti, owner D132, fixes >= 2): their home is wherever their flagship is - with the flagship
     // off the board they have no home system, as if it were taken: no public objectives until it is back

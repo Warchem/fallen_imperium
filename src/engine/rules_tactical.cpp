@@ -1935,7 +1935,7 @@ void Rules::productionCore(int p, int sys, int capacityLimit, bool viaWarfare, b
         G.fx.swapPlanet = -1;
         return;
     }
-    int gfPlanet = a.data[kUnitTypes];
+    const std::vector<GfDrop> drops = producedGroundForces(a.data);  // (0.91.11: maybe split between planets)
     if (counts[int(UnitType::Flagship)] && commanderUsable(G, p, "nomad")) say(p, pn(p) + "'s flagship costs nothing (Navarch Feng).", sys);
     reclaimForPlacement(p, counts, sys);  // (fixes 32, LRR 23.4a: the player picks the units that come back off the board)
     const int overBefore = capacityOverflow(G, p, sys);  // (0.82.3 Corsairs' Cove: what may stay over the capacity)
@@ -1944,17 +1944,30 @@ void Rules::productionCore(int p, int sys, int capacityLimit, bool viaWarfare, b
         if (!counts[t]) continue;
         UnitType ut = UnitType(t);
         made.add(ut, counts[t]);
-        addUnits(p, ut, counts[t], sys, isGroundForce(ut) ? gfPlanet : -1);
+        if (!isGroundForce(ut)) addUnits(p, ut, counts[t], sys, -1);
+    }
+    std::string where;  // (0.91.11) the ground forces' planets, when they are split
+    for (const GfDrop& d : drops) {
+        if (d.inf) addUnits(p, UnitType::Infantry, d.inf, sys, d.planet);
+        if (d.mech) addUnits(p, UnitType::Mech, d.mech, sys, d.planet);
+        if (drops.size() > 1) {
+            Force f;
+            f.add(UnitType::Infantry, d.inf);
+            f.add(UnitType::Mech, d.mech);
+            where += std::string(where.empty() ? "" : ", ") + unitList(f, &G, p) + (d.planet >= 0 ? " on " + planetName(d.planet) : " in space");
+        }
     }
     event(EventKind::Produce, p,
-          pn(p) + " produces " + unitList(made, &G, p) + " in " + sysName(sys) + (viaWarfare ? " (Warfare)" : "") + ".", sys);
+          pn(p) + " produces " + unitList(made, &G, p) + " in " + sysName(sys) + (where.empty() ? "" : " (" + where + ")") +
+              (viaWarfare ? " (Warfare)" : "") + ".",
+          sys);
     if (monumentsOn()) coveTake(p, sys, counts[int(UnitType::Fighter)], overBefore);  // (0.82.3) Corsairs' Cove (Florzen monument)
     removeExcessCapacity(p, sys);
     if (G.fixes >= 27) checkFloatingFactories(sys);  // (fixes 27, the Saar review: ships produced beside a lone floating factory)
     afterProduction3(p, sys, made);  // Rowl Sarrig; Hegemonic Trade Policy ends
-    afterProduction4(p, sys, made, gfPlanet);  // Tungstantus, Trilossa Aun Mirik
+    afterProduction4(p, sys, made, drops);  // Tungstantus, Trilossa Aun Mirik
     btProduced(p, sys, counts);                 // Auto-Factories (Thunder's Edge)
-    if (tfOn()) tfProduced(p, sys, counts, gfPlanet);  // (0.89.0) Production Biomes, Lakoe's Roots
+    if (tfOn()) tfProduced(p, sys, counts, drops);  // (0.89.0) Production Biomes, Lakoe's Roots
     if (monumentsOn()) monProduced(p, sys, made);  // (0.82.2) Anvil of Atlas (Axis monument)
     if (G.modules & kModDiscordant) dsAfterProduction(p, sys);  // Rond Bri'ay
     if (G.modules & kModDiscordant) ds4Produced(p, sys, made);  // Cloaked Fleets, Walik
@@ -2101,7 +2114,7 @@ void Rules::integratedEconomy(int p, int planet) {
     if (tfOn() && G.fixes >= 49 && (counts[int(UnitType::Mech)] > 0 || counts[int(UnitType::Flagship)] > 0)) {
         const bool prev = notProductionAbility_;
         notProductionAbility_ = true;  // (not a unit's PRODUCTION: no Production Biomes)
-        tfProduced(p, sys, counts, planet);
+        tfProduced(p, sys, counts, {GfDrop{planet, counts[int(UnitType::Infantry)], counts[int(UnitType::Mech)]}});
         notProductionAbility_ = prev;
     }
     if (((G.modules & kModThundersEdge) || (tfOn() && G.fixes >= 46)) && G.fixes >= 24) phantomProduced(p, sys, counts);  // Homesick Phantom

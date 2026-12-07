@@ -924,7 +924,7 @@ bool Rules::tfResolve(int p, int card, const WinCtx* c) {
 // Production Biomes: "When this unit uses PRODUCTION, you may spend 1 token from your strategy pool to gain 4 trade goods and choose
 // another player to gain 2 trade goods." Lakoe's Roots (Il Sai Lakoe's mech): "When this unit is produced, place it on any planet
 // you control."
-void Rules::tfProduced(int p, int sys, const int* counts, int gfPlanet) {
+void Rules::tfProduced(int p, int sys, const int* counts, const std::vector<GfDrop>& drops) {
     Player& pl = G.players[size_t(p)];
     bool dock = G.systems[size_t(sys)].space[size_t(p)].count(UnitType::SpaceDock) > 0;
     for (int16_t x : G.systems[size_t(sys)].planets) dock = dock || G.planets[size_t(x)].units[size_t(p)].count(UnitType::SpaceDock) > 0;
@@ -957,9 +957,16 @@ void Rules::tfProduced(int p, int sys, const int* counts, int gfPlanet) {
     }
     const int mechs = counts[int(UnitType::Mech)];
     if (mechs > 0 && tfKingIs(G, p, "greentf") && mechAbilities(G)) {
+        std::vector<GfDrop> left = drops;  // (0.91.11: the new mechs may stand on more than one planet)
         for (int k = 0; k < mechs; ++k) {
+            GfDrop* at = nullptr;
+            for (GfDrop& d : left)
+                if (d.mech > 0) {
+                    at = &d;
+                    break;
+                }
             int from = -1;  // where the produced mech stands now
-            if (gfPlanet >= 0 && G.planets[size_t(gfPlanet)].units[size_t(p)].count(UnitType::Mech)) from = gfPlanet;
+            if (at && at->planet >= 0 && G.planets[size_t(at->planet)].units[size_t(p)].count(UnitType::Mech)) from = at->planet;
             std::vector<Option> opts;
             for (int x : controlledPlanets(G, p))
                 if (x != from && !G.planets[size_t(x)].destroyed) opts.push_back({x, planetName(x), sysName(G.planets[size_t(x)].system)});
@@ -973,6 +980,7 @@ void Rules::tfProduced(int p, int sys, const int* counts, int gfPlanet) {
             Force& src = from >= 0 ? G.planets[size_t(from)].units[size_t(p)] : G.systems[size_t(sys)].space[size_t(p)];
             if (!src.count(UnitType::Mech)) break;
             src.remove(UnitType::Mech, 1, false);
+            if (at) --at->mech;
             G.planets[size_t(x)].units[size_t(p)].add(UnitType::Mech, 1);
             say(p, pn(p) + "'s new mech takes root on " + planetName(x) + " (Lakoe's Roots).", G.planets[size_t(x)].system);
         }

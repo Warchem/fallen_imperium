@@ -5,6 +5,7 @@
 #include "ui/cards.h"
 
 #include <algorithm>
+#include <array>
 #include <deque>
 #include <map>
 #include <cstring>
@@ -1393,7 +1394,14 @@ public:
             for (int x : dest) {
                 r.choices.push_back(x >= 0 ? kPlanets[g.planets[x].def].name : "Space");
                 destIds_.push_back(x);
+                infOk_.push_back(mitosisInfantryOk(g, p, d.system, x));  // (fixes 60) Arborec infantry: only beside a Letani
             }
+            for (size_t i = 0; i < infOk_.size(); ++i)  // (the first planet that takes every kind of ground force)
+                if (infOk_[i]) {
+                    r.value = int(i);
+                    break;
+                }
+            destRow_ = int(rows_.size());
             rows_.push_back(r);
         }
         if (enemyShips)
@@ -1411,6 +1419,10 @@ protected:
             if (r.a >= 0) answer_.data[r.a] = r.value;
             else answer_.data[kUnitTypes] = destIds_[r.value];
         }
+        balance();
+        if (split())  // (0.91.11) the ground forces split between planets: [planet, infantry, mech] for each
+            for (size_t i = 0; i < alloc_.size(); ++i)
+                if (alloc_[i][0] + alloc_[i][1] > 0) answer_.data.insert(answer_.data.end(), {destIds_[i], alloc_[i][0], alloc_[i][1]});
     }
     std::vector<std::string> summary() override {
         int counts[kUnitTypes] = {};
@@ -1440,6 +1452,7 @@ protected:
     bool hasSuggestion() const override { return true; }
     void suggest() override {
         Answer s = aiAnswer(g_, d_, rng_);
+        lastMain_ = -1;  // (all the ground forces on the suggested planet again)
         for (Row& r : rows_) {
             if (r.a >= 0) r.value = std::min(r.max, s.data[r.a]);
             else
@@ -1466,7 +1479,94 @@ protected:
     }
 
 protected:
+    // ---- (0.91.11, owner 2026-12-05: "I should have the option to distribute them in any way between all planets which have
+    // units that contributed to the production") how many new infantry [0] / mechs [1] go to each destination; the planet picked
+    // in the "Ground forces go to" row (the main one) takes whatever the others don't
+    int produced(UnitType t) const {
+        for (const Row& r : rows_)
+            if (r.a == int(t)) return r.value;
+        return 0;
+    }
+    int mainDest() const { return destRow_ >= 0 ? rows_[size_t(destRow_)].value : 0; }
+    bool split() const {
+        const int m = mainDest();
+        for (size_t i = 0; i < alloc_.size(); ++i)
+            if (int(i) != m && alloc_[i][0] + alloc_[i][1] > 0) return true;
+        return false;
+    }
+    bool canDistribute() const { return destIds_.size() > 1 && produced(UnitType::Infantry) + produced(UnitType::Mech) > 0; }
+    // keeps the split adding up to the counts: new ones go to the main planet, fewer come off the others last first; another main
+    // planet picked puts them all there
+    void balance() {
+        if (destIds_.empty()) return;
+        alloc_.resize(destIds_.size(), {0, 0});
+        const int m = mainDest(), n = int(alloc_.size());
+        if (m != lastMain_) {
+            for (auto& x : alloc_) x = {0, 0};
+            lastMain_ = m;
+        }
+        const int want[2] = {produced(UnitType::Infantry), produced(UnitType::Mech)};
+        for (int k = 0; k < 2; ++k) {
+            int have = 0;
+            for (const auto& x : alloc_) have += x[size_t(k)];
+            if (have < want[k]) alloc_[size_t(m)][size_t(k)] += want[k] - have;
+            for (int i = n - 1; i >= 0 && have > want[k]; --i) {
+                if (i == m) continue;
+                const int take = std::min(alloc_[size_t(i)][size_t(k)], have - want[k]);
+                alloc_[size_t(i)][size_t(k)] -= take;
+                have -= take;
+            }
+            if (have > want[k]) alloc_[size_t(m)][size_t(k)] -= have - want[k];
+        }
+    }
+    // one more (dir 1) or one fewer (dir -1) of kind k (0 infantry, 1 mechs) on destination i - taken from / given to the main
+    // planet (from / to the other planets when i is the main one)
+    void moveOne(int i, int k, int dir) {
+        const int m = mainDest(), n = int(alloc_.size());
+        if (i < 0 || i >= n) return;
+        auto takes = [&](int j) { return k == 1 || infOk_[size_t(j)]; };
+        if (dir > 0) {
+            if (!takes(i)) return;
+            int from = -1;
+            if (i != m && alloc_[size_t(m)][size_t(k)] > 0) from = m;
+            else
+                for (int j = n - 1; j >= 0 && from < 0; --j)
+                    if (j != i && alloc_[size_t(j)][size_t(k)] > 0) from = j;
+            if (from < 0) return;
+            --alloc_[size_t(from)][size_t(k)];
+            ++alloc_[size_t(i)][size_t(k)];
+        } else {
+            if (alloc_[size_t(i)][size_t(k)] <= 0) return;
+            int to = i != m ? m : -1;
+            for (int j = 0; j < n && to < 0; ++j)
+                if (j != m && takes(j)) to = j;
+            if (to < 0) return;
+            --alloc_[size_t(i)][size_t(k)];
+            ++alloc_[size_t(to)][size_t(k)];
+        }
+    }
+    std::string destName(int i) const {
+        const int x = destIds_[size_t(i)];
+        return x >= 0 ? kPlanets[g_.planets[size_t(x)].def].name : "Space";
+    }
+    // "2 infantry on Arc Prime, 1 mech in space" - the split, for the line under the wheel
+    std::string splitText() const {
+        std::string out;
+        for (size_t i = 0; i < alloc_.size(); ++i) {
+            const int inf = alloc_[i][0], mech = alloc_[i][1];
+            if (!inf && !mech) continue;
+            std::string what = inf ? std::to_string(inf) + " inf" : "";
+            if (mech) what += std::string(what.empty() ? "" : " + ") + std::to_string(mech) + (mech > 1 ? " mechs" : " mech");
+            out += std::string(out.empty() ? "" : ", ") + what + " " + destName(int(i));
+        }
+        return out;
+    }
+
     std::vector<int> destIds_;
+    std::vector<bool> infOk_;
+    std::vector<std::array<int, 2>> alloc_;
+    int destRow_ = -1;
+    int lastMain_ = -1;
     Rng rng_{11};
 };
 
@@ -1553,8 +1653,6 @@ public:
             else it.why = "none left";
             items_.push_back(it);
         }
-        for (size_t i = 0; i < rows_.size(); ++i)
-            if (rows_[i].a < 0) destRow_ = int(i);
         for (size_t k = 0; k < items_.size(); ++k)
             if (items_[k].row >= 0) {
                 sel_ = int(k);
@@ -1570,6 +1668,11 @@ public:
                 return true;
             }
             if (in.pressed(Btn::B)) warn_.clear();
+            return false;
+        }
+        if (dist_) return updateDist(in);
+        if (in.pressed(Btn::X) && canDistribute()) {  // (0.91.11) split the ground forces between planets
+            openDist();
             return false;
         }
         const int stops = int(items_.size()) + (destRow_ >= 0 ? 1 : 0);
@@ -1615,16 +1718,23 @@ public:
         return false;
     }
 
+    bool backAvailable() const override { return dist_ || ProduceUI::backAvailable(); }  // (B leaves the Distribute page, no undo)
     std::vector<std::pair<std::string, std::string>> hints() const override {
+        if (dist_) return {{"\xE2\x96\xB2\xE2\x96\xBC", "Planet"}, {"\xE2\x97\x80\xE2\x96\xB6", "Fewer/more"}, {"B", "Done"}};
         std::vector<std::pair<std::string, std::string>> h = {{"\xE2\x97\x80\xE2\x96\xB6", "Unit"}, {"\xE2\x96\xB2\xE2\x96\xBC", "How many"}};
         h.push_back({kbConfirm() ? "A" : "START", "Confirm"});
         h.push_back({"Y", "Suggest"});
+        if (canDistribute()) h.push_back({"X", "Distribute"});
         if (backAvailable()) h.push_back({"B", "Clear"});
         return h;
     }
     Rect area() const override { return Rect{6, 26, 410, 420}; }
 
     void draw(Canvas& c, uint32_t now) override {
+        if (dist_) {
+            drawDist(c);
+            return;
+        }
         const Rect a = area();
         const int p = d_.player;
         const uint32_t pc = p >= 0 && p < g_.numPlayers ? pcolours::base(g_.players[size_t(p)].color) : theme::gold;
@@ -1731,13 +1841,22 @@ public:
             const bool on = sel_ == int(items_.size());
             const std::string label = "Ground forces go to:";
             const std::string val = r.choices.empty() ? "" : r.choices[size_t(r.value)];
-            const int lw = textWidth(FONT_SM, label), vw = std::min(170, textWidth(FONT_SMB, val));
-            const int x0 = a.x + (a.w - (lw + vw + 46)) / 2;
+            const bool distBtn = canDistribute();  // (0.91.11) X / the button: split them between the planets
+            const int maxV = distBtn ? 120 : 170;
+            const int lw = textWidth(FONT_SM, label), vw = std::min(maxV, textWidth(FONT_SMB, val));
+            const int x0 = distBtn ? a.x + 14 : a.x + (a.w - (lw + vw + 46)) / 2;
+            if (distBtn) {
+                const Rect b{a.x + a.w - 104, y - 3, 92, 19};
+                c.fillRoundRect(b.x, b.y, b.w, b.h, 5, split() ? mix(theme::panelHi, theme::gold, 30) : theme::panelHi, 245);
+                c.frameRoundRect(b.x, b.y, b.w, b.h, 5, split() ? theme::gold : theme::border);
+                drawTextAligned(c, FONT_SM, b.x, b.y + 2, b.w, Align::Center, keyText("X: Distribute"), theme::text);
+                hits::addButton(b, Btn::X);
+            }
             if (on) c.fillRoundRect(x0 - 8, y - 2, lw + vw + 62, 18, 5, theme::panelHi, 245);
             drawText(c, FONT_SM, x0, y, label, on ? theme::text : theme::dim);
             const int vx = x0 + lw + 22;
             drawText(c, FONT_SM, vx - 14, y, "\xE2\x97\x80", on ? theme::text : theme::faint);
-            drawText(c, FONT_SMB, vx, y, fitText(FONT_SMB, val, 170), theme::gold);
+            drawText(c, FONT_SMB, vx, y, fitText(FONT_SMB, val, maxV), theme::gold);
             drawText(c, FONT_SM, vx + vw + 6, y, "\xE2\x96\xB6", on ? theme::text : theme::faint);
             const int dsel = int(items_.size());
             hits::add(Rect{x0 - 8, y - 2, lw + 14, 18}, [this, dsel]() { sel_ = dsel; });
@@ -1750,6 +1869,10 @@ public:
                 stepRow(destRow_, 1, false);
             });
             y += 18;
+            if (split()) {  // (0.91.11) the split, in place of the totals' first line
+                drawTextAligned(c, FONT_XS, a.x, y, a.w, Align::Center, fitText(FONT_XS, splitText(), a.w - 20), rgb(232, 200, 120));
+                y += 12;
+            }
         }
         const std::vector<std::string> sum = summary();
         for (const std::string& l : sum) {
@@ -1788,8 +1911,98 @@ private:
         return -1;
     }
     std::vector<Item> items_;
-    int destRow_ = -1;
     int sel_ = -1;
+
+    // ---- (0.91.11) the Distribute page: the new ground forces split between the planets with units that have PRODUCTION
+    struct DistRow {
+        int dest, kind;  // destIds_ index, 0 infantry / 1 mechs
+    };
+    std::vector<DistRow> distRows() const {
+        std::vector<DistRow> v;
+        const bool inf = produced(UnitType::Infantry) > 0, mech = produced(UnitType::Mech) > 0;
+        for (int i = 0; i < int(destIds_.size()); ++i) {
+            if (inf && (infOk_[size_t(i)] || alloc_[size_t(i)][0] > 0)) v.push_back({i, 0});
+            if (mech) v.push_back({i, 1});
+        }
+        return v;
+    }
+    void openDist() {
+        if (!canDistribute()) return;
+        buildAnswer();
+        dist_ = true;
+        distCur_ = 0;
+    }
+    void distStep(int row, int dir) {
+        const std::vector<DistRow> rows = distRows();
+        if (row < 0 || row >= int(rows.size())) return;
+        moveOne(rows[size_t(row)].dest, rows[size_t(row)].kind, dir);
+        changed();
+    }
+    bool updateDist(const Input& in) {
+        const int n = int(distRows().size());
+        if (n == 0 || in.pressed(Btn::A) || in.pressed(Btn::B) || in.pressed(Btn::X) || in.pressed(Btn::Start)) {
+            dist_ = false;  // back to the wheel (confirmed there)
+            return false;
+        }
+        if (in.pressed(Btn::Up)) distCur_ = (distCur_ + n - 1) % n;
+        if (in.pressed(Btn::Down)) distCur_ = (distCur_ + 1) % n;
+        distCur_ = std::min(distCur_, n - 1);
+        if (in.pressed(Btn::Right) || in.pressed(Btn::R1)) distStep(distCur_, 1);
+        if (in.pressed(Btn::Left) || in.pressed(Btn::L1)) distStep(distCur_, -1);
+        return false;
+    }
+    void drawDist(Canvas& c) {
+        const Rect a = area();
+        c.fillRoundRect(a.x, a.y, a.w, a.h, 10, rgb(8, 11, 22), 214);
+        c.frameRoundRect(a.x, a.y, a.w, a.h, 10, theme::border);
+        hits::addBlock(a);
+        drawText(c, FONT_MDB, a.x + 12, a.y + 6, "Place the new ground forces", theme::text);
+        int ty = a.y + 26;
+        for (const std::string& l : wrapText(FONT_XS, "On any planet here with your units that have PRODUCTION. The planet picked under the wheel "
+                                                       "takes the rest.", a.w - 24)) {
+            drawText(c, FONT_XS, a.x + 12, ty, l, theme::dim);
+            ty += 12;
+        }
+        const std::vector<DistRow> rows = distRows();
+        const int rowH = 24, mainI = mainDest();
+        int y = ty + 8;
+        int last = -1;
+        for (int r = 0; r < int(rows.size()) && y + rowH < a.y + a.h - 60; ++r) {
+            const DistRow& dr = rows[size_t(r)];
+            const bool on = r == distCur_;
+            if (on) c.fillRoundRect(a.x + 8, y, a.w - 16, rowH - 2, 5, theme::panelHi, 245);
+            if (dr.dest != last)
+                drawText(c, FONT_SMB, a.x + 18, y + 4, fitText(FONT_SMB, destName(dr.dest) + (dr.dest == mainI ? " (the rest)" : ""), 200),
+                         on ? theme::text : rgb(190, 196, 212));
+            last = dr.dest;
+            drawText(c, FONT_SM, a.x + 226, y + 4, dr.kind == 0 ? "Infantry" : "Mechs", on ? theme::text : theme::dim);
+            const int v = alloc_[size_t(dr.dest)][size_t(dr.kind)], vx = a.x + a.w - 84;
+            drawTextAligned(c, FONT_MDB, vx, y + 2, 60, Align::Center, std::to_string(v), v > 0 ? theme::gold : theme::faint);
+            drawText(c, FONT_SM, vx - 4, y + 4, "\xE2\x97\x80", on ? theme::text : theme::faint);
+            drawText(c, FONT_SM, vx + 58, y + 4, "\xE2\x96\xB6", on ? theme::text : theme::faint);
+            const int r2 = r;
+            hits::add(Rect{a.x + 8, y, a.w - 110, rowH - 2}, [this, r2]() { distCur_ = r2; });
+            hits::addAction(Rect{vx - 10, y, 24, rowH - 2}, [this, r2]() {
+                distCur_ = r2;
+                distStep(r2, -1);
+            });
+            hits::addAction(Rect{vx + 48, y, 26, rowH - 2}, [this, r2]() {
+                distCur_ = r2;
+                distStep(r2, 1);
+            });
+            y += rowH;
+        }
+        const std::string& msg = !error_.empty() ? error_ : live_;
+        if (!msg.empty())
+            drawTextAligned(c, FONT_XS, a.x, a.y + a.h - 50, a.w, Align::Center, fitText(FONT_XS, msg, a.w - 20), !error_.empty() ? theme::red : rgb(232, 170, 60));
+        const Rect done{a.x + a.w / 2 - 50, a.y + a.h - 34, 100, 24};
+        c.fillRoundRect(done.x, done.y, done.w, done.h, 6, theme::panelHi, 245);
+        c.frameRoundRect(done.x, done.y, done.w, done.h, 6, theme::gold);
+        drawTextAligned(c, FONT_SMB, done.x, done.y + 5, done.w, Align::Center, "Done", theme::text);
+        hits::addButton(done, Btn::B);
+    }
+    bool dist_ = false;
+    int distCur_ = 0;
 };
 
 // ------------------------------------------------------------------- move

@@ -9063,6 +9063,191 @@ int warCheck(const std::string& outDir) {
     return bad == 0 ? done : 0;
 }
 
+// (0.91.11, owner 2026-12-05: "I should have the option to distribute them in any way between all planets which have units that
+// contributed to the production value total") TI4_UITEST_ONLY=prodsplit: the Arborec with 1 Letani Warrior on planet A, 3 on B and
+// planet C (theirs) with nothing that produces, in one system. The rules: A and B take the new ground forces, split any way; C
+// never; the split must add up; Mitosis (fixes 60): a space dock alone on C doesn't let infantry go there (a mech may). The game: a
+// tactical action there produces 4 infantry split 2 / 2. The screen: the production wheel, X opens the Distribute page, the split
+// comes back in the answer.
+int prodSplitCheck(const std::string& outDir) {
+    using namespace ti;
+    int bad = 0, done = 0;
+    auto report = [&](const char* name, bool ok, const std::string& what) {
+        std::printf("prodsplit: %s - %s: %s\n", name, what.c_str(), ok ? "OK" : "WRONG");
+        bad += ok ? 0 : 1;
+        ++done;
+    };
+    const int f = 1;
+    const int INF = int(UnitType::Infantry), MECH = int(UnitType::Mech);
+    int X = -1, A = -1, B = -1, C = -1;
+    bool activated = false, produced = false;
+    std::string why;
+    auto plan = [&](int inf, int mech, int main, std::vector<int> groups) {
+        std::vector<int> v(size_t(kUnitTypes) + 1, 0);
+        v[size_t(INF)] = inf;
+        v[size_t(MECH)] = mech;
+        v[kUnitTypes] = main;
+        v.insert(v.end(), groups.begin(), groups.end());
+        return v;
+    };
+    MuCase c;
+    c.name = "prodsplit";
+    c.fixes = 60;
+    c.factions = {-1, findFaction("arborec"), -1, -1, -1, -1};
+    c.act = 0;  // a tactical action
+    c.setup = [&](Game& g) {
+        X = -1;
+        for (size_t s = 0; s < g.systems.size() && X < 0; ++s) {
+            const SystemState& ts = g.systems[s];
+            if (ts.offBoard || ts.isHyperlane() || ts.home >= 0 || int(s) == g.mecatol() || isAnomaly(g, int(s)) || ts.planets.size() != 3) continue;
+            bool empty = true;
+            for (int q = 0; q < kSides; ++q) {
+                if (!ts.space[size_t(q)].empty()) empty = false;
+                for (int16_t x : ts.planets)
+                    if (!g.planets[size_t(x)].units[size_t(q)].empty() || g.planets[size_t(x)].owner >= 0 || isDMZ(g, x)) empty = false;
+            }
+            if (empty) X = int(s);
+        }
+        if (X < 0) return false;
+        A = g.systems[size_t(X)].planets[0];
+        B = g.systems[size_t(X)].planets[1];
+        C = g.systems[size_t(X)].planets[2];
+        for (int x : {A, B, C}) g.planets[size_t(x)].owner = int8_t(f);
+        g.planets[size_t(A)].units[f].add(UnitType::Infantry, 1);
+        g.planets[size_t(B)].units[f].add(UnitType::Infantry, 3);
+        g.players[f].tactic = std::max<int>(g.players[f].tactic, 2);
+        g.players[f].tradeGoods = int8_t(std::max<int>(g.players[f].tradeGoods, 6));  // (4 infantry cost 2)
+        // ---- the rules
+        const int cap = productionCapacity(g, f, X);
+        std::vector<int> dest = groundForceDestinations(g, f, X);
+        std::sort(dest.begin(), dest.end());
+        std::vector<int> ab = {A, B};
+        std::sort(ab.begin(), ab.end());
+        report("destinations: the planets with Letani, not C", dest == ab && cap == 4,
+               std::to_string(dest.size()) + " destinations, production " + std::to_string(cap));
+        auto check = [&](const std::vector<int>& v, const Game& gg) { return checkProducePlan(gg, f, X, v, 4, 0, false, true); };
+        std::string e = check(plan(4, 0, B, {}), g);
+        report("all 4 on B (one planet, as before)", e.empty(), e.empty() ? "allowed" : e);
+        e = check(plan(4, 0, A, {A, 2, 0, B, 2, 0}), g);
+        report("2 on A, 2 on B", e.empty(), e.empty() ? "allowed" : e);
+        e = check(plan(4, 0, A, {A, 1, 0, B, 3, 0}), g);
+        report("1 on A, 3 on B", e.empty(), e.empty() ? "allowed" : e);
+        e = check(plan(4, 0, A, {A, 2, 0, C, 2, 0}), g);
+        report("2 on C (nothing produces there) refused", !e.empty(), e.empty() ? "ALLOWED" : e);
+        e = check(plan(4, 0, A, {A, 2, 0, B, 1, 0}), g);
+        report("a split short of the count refused", !e.empty(), e.empty() ? "ALLOWED" : e);
+        e = check(plan(4, 0, A, {A, 2, 0, A, 2, 0}), g);
+        report("the same planet twice refused", !e.empty(), e.empty() ? "ALLOWED" : e);
+        Game docked = g;  // Mitosis: a space dock alone on C
+        docked.planets[size_t(C)].units[f].add(UnitType::SpaceDock, 1);
+        e = check(plan(4, 0, A, {A, 2, 0, C, 2, 0}), docked);
+        report("Mitosis (fixes 60): infantry on C with a space dock only refused", !e.empty(), e.empty() ? "ALLOWED" : e);
+        e = check(plan(3, 1, A, {A, 3, 0, C, 0, 1}), docked);
+        report("Mitosis: a mech on C with the space dock allowed", e.empty(), e.empty() ? "allowed" : e);
+        docked.fixes = 59;
+        e = check(plan(4, 0, A, {A, 2, 0, C, 2, 0}), docked);
+        report("Mitosis before fixes 60 (older saves): as it was", e.empty(), e.empty() ? "allowed" : e);
+        // ---- the screen: the wheel, 4 infantry, X - the Distribute page, 2 moved to the other planet
+        Decision d;
+        d.player = f;
+        d.kind = DecisionKind::Produce;
+        d.tag = Tag::Production;
+        d.prompt = "Produce units in " + std::string(g.systems[size_t(X)].d().name) + "?";
+        d.context = "Up to 4 units.";
+        d.system = X;
+        d.amount = 4;
+        d.reclaim = true;
+        const Game* gp = &g;
+        const int sysX = X;
+        d.validate = [gp, sysX](const Answer& a) { return checkProducePlan(*gp, f, sysX, a.data, 4, 0, false, true); };
+        MapView map;
+        map.setViewport(Rect{0, 22, 420, 430});
+        map.setCursor(g, X);
+        std::unique_ptr<DecisionUI> ui = makeDecisionUI(g, d, map);
+        auto press = [&](Btn b) {
+            Input in;
+            in.beginFrame();
+            in.handle(b, true, 100);
+            return ui->update(in, 100);
+        };
+        for (int k = 0; k < 14 && (ui->answer().data.size() <= size_t(INF) || ui->answer().data[size_t(INF)] == 0); ++k) {
+            press(Btn::Up);  // (one more of the unit picked; back down and the next unit when it isn't the infantry)
+            if (ui->answer().data.size() > size_t(INF) && ui->answer().data[size_t(INF)] == 1) break;
+            press(Btn::Down);
+            press(Btn::Right);
+        }
+        for (int k = 0; k < 3; ++k) press(Btn::Up);
+        if (!outDir.empty()) saveUi(g, *ui, map, outDir + "/prodsplit_wheel_all.ppm");
+        press(Btn::X);  // Distribute: the rows are the main planet's (the rest), then the other one's
+        press(Btn::Down);
+        press(Btn::Right);
+        press(Btn::Right);
+        if (!outDir.empty()) saveUi(g, *ui, map, outDir + "/prodsplit_distribute.ppm");
+        press(Btn::B);  // back to the wheel
+        if (!outDir.empty()) saveUi(g, *ui, map, outDir + "/prodsplit_wheel_split.ppm");
+        const bool confirmed = press(Btn::Start);
+        const Answer a = ui->answer();
+        const std::vector<GfDrop> drops = producedGroundForces(a.data);
+        int onA = 0, onB = 0;
+        for (const GfDrop& x : drops) {
+            if (x.planet == A) onA += x.inf;
+            else if (x.planet == B) onB += x.inf;
+            else onA += 100;  // (anywhere else: wrong)
+        }
+        report("the screen: 4 infantry, Distribute 2 to the other planet", confirmed && a.data[size_t(INF)] == 4 && onA == 2 && onB == 2,
+               std::string(confirmed ? "confirmed" : "NOT confirmed") + ", " + std::to_string(onA) + " on A, " + std::to_string(onB) + " on B, " +
+                   std::to_string(a.data.size()) + " numbers");
+        return true;
+    };
+    c.drive = [&](const Game& g, const Decision& d, Answer& a) {
+        if (d.player != f) return false;
+        if (d.tag == Tag::Activate && !activated) {
+            activated = true;
+            a = Answer{};
+            a.picks = {X};
+            return true;
+        }
+        if (d.tag == Tag::ActivateConfirm && activated) {
+            a = Answer{};
+            a.picks = {1};
+            return true;
+        }
+        if (d.kind == DecisionKind::Move && d.tag == Tag::Movement && activated) {
+            a = Answer{};
+            return true;
+        }
+        if (d.kind == DecisionKind::Produce && activated && !produced && d.system == X) {
+            produced = true;
+            a = Answer{};
+            a.data = plan(4, 0, A, {A, 2, 0, B, 2, 0});
+            if (d.validate) why = d.validate(a);
+            return true;
+        }
+        return false;
+    };
+    MuResult r;
+    for (uint32_t k = 0; k < 40 && !r.setUp; ++k) {
+        bad = done = 0;
+        activated = produced = false;
+        r = muRun1(c, 4040 + k * 97);
+    }
+    if (!r.setUp) {
+        std::printf("prodsplit: no board with a free 3-planet system\n");
+        return 0;
+    }
+    const Game& g = r.end;
+    const int endA = g.planets[size_t(A)].units[f].count(UnitType::Infantry), endB = g.planets[size_t(B)].units[f].count(UnitType::Infantry),
+              endC = g.planets[size_t(C)].units[f].count(UnitType::Infantry);
+    std::string line;
+    for (const std::string& l : r.log)
+        if (l.find(" produces ") != std::string::npos) line = l;
+    report("the game: a tactical action produces 4 infantry, 2 on A and 2 on B", produced && why.empty() && endA == 3 && endB == 5 && endC == 0,
+           std::string(produced ? "asked" : "NOT asked") + (why.empty() ? "" : " (refused: " + why + ")") + ", A " + std::to_string(endA) + ", B " +
+               std::to_string(endB) + ", C " + std::to_string(endC) + " - \"" + line + "\"" + (r.refused.empty() ? "" : ", REFUSED: " + r.refused[0]));
+    std::printf("prodsplit: %d cases, %d wrong\n", done, bad);
+    return bad == 0 ? done : 0;
+}
+
 // (0.91.2, fixes 54 - R1, owner 2026-11-30 "sure we can do that": LRR 58.4e "The ship can move out of the active system and back into
 // it if its move value is high enough") TI4_UITEST_ONLY=tripcheck. The player (Carrier II: move 2) has one carrier in the plain
 // system X (2 planets: A theirs with 2 infantry, B unclaimed) and no other ship anywhere; Y, next to X, has their planet with 3
@@ -60546,6 +60731,7 @@ int runUiTest(const std::string& outDir) {
         if (std::string(only) == "artcards") return artCardCheck(outDir) > 0 ? 0 : 1;  // (0.89.93) Mobius's cards
         if (std::string(only) == "tfdebug") return tfDebugCheck(outDir) > 0 ? 0 : 1;
         if (std::string(only) == "landcheck") return landCheck(outDir) > 0 ? 0 : 1;  // (0.90.03) ground forces in the activated system
+        if (std::string(only) == "prodsplit") return prodSplitCheck(outDir) > 0 ? 0 : 1;  // (0.91.11) ground forces split between planets
         if (std::string(only) == "warcheck") return warCheck(outDir) > 0 ? 0 : 1;
         if (std::string(only) == "dhwcheck") return dhwCheck(outDir) > 0 ? 0 : 1;  // (0.91.11, GitHub #12)
         if (std::string(only) == "loancheck") return loanCheck(outDir) > 0 ? 0 : 1;  // (0.91.11, a loan paid with commodities)

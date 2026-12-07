@@ -95,7 +95,7 @@ struct Setup {
     // Rule fixes (0.33.0) that change what happened in older games, so they only apply to games started
     // with them: 1 = Lucky Shot destroys the ship that was picked (it misread odd-numbered systems).
     // Saves without the line load as 0.
-    int fixes = 59;  // 1 Lucky Shot target (0.33.0), 2 the 0.43.0 fixes, 3 the Fracture's planets at its ends (0.43.2),
+    int fixes = 60;  // 1 Lucky Shot target (0.33.0), 2 the 0.43.0 fixes, 3 the Fracture's planets at its ends (0.43.2),
                     // 4 a token gained in a tactical action no longer gives another action (0.43.3),
                     // 5 the 0.43.4 fixes (entropic scars at the start of the status phase, ...),
                     // 6 the Veldyr start with all 4 Branch Offices (0.44.1: Tax Haven was missing),
@@ -420,6 +420,8 @@ struct Setup {
                     // 59 (0.91.11, GitHub issues #9 #11 #12): Experimental Battlestation (the "after ships move in" moment) only
                     //    when ships moved into the active system; Transit Diodes can't put units on a Demilitarized Zone planet;
                     //    Destroy Heretical Works: the player chooses the 2 relic fragments to purge
+                    // 60 (0.91.11, owner 2026-12-05: produced ground forces split between the planets) Mitosis: Arborec infantry
+                    //    go only where a unit other than a space dock has PRODUCTION (that planet, or any planet with one in space)
     // 0.54.0: the human players' habits from their earlier games (the bots adapt to them); saved as "habits" when known
     HabitProfile habits;
     // The Council Keleres (0.21.0): per seat, the faction whose home system a

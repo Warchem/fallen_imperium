@@ -1287,7 +1287,7 @@ private:
     void spaceCombatStart4(int att, int def, int sys);  // Z-Grav Eidolon, The Cavalry
     void spaceCombatEnd4(int att, int def, int sys);
     int tellurian(int victim, int sys, int planet, int hits, int mask);
-    void afterProduction4(int p, int sys, const Force& made, int gfPlanet);  // Trilossa Aun Mirik, Tungstantus
+    void afterProduction4(int p, int sys, const Force& made, const std::vector<GfDrop>& drops);  // Trilossa Aun Mirik, Tungstantus
     int amalgamation(int p, int sys, const int counts[kUnitTypes]);  // resources saved
     bool riftmeld(int p, int tech);
     void replenished4(int p);                       // The Stillness of Stars
@@ -1731,7 +1731,7 @@ private:
     bool tfFeint(int who, int opp, int sys);
     bool tfMeteor(int p, int sys, int over);
     void tfComponentResolved(int p, int card);                              // Twinning
-    void tfProduced(int p, int sys, const int* counts, int gfPlanet);       // Production Biomes, Lakoe's Roots
+    void tfProduced(int p, int sys, const int* counts, const std::vector<GfDrop>& drops);      // Production Biomes, Lakoe's Roots
     void tfRetreated(int p, int from, int to);                              // Linkship
     void tfWonGround(int winner, int sys);                                  // Analyzer
     void tfGuildAgents(int p, int sys);                                     // Guild Agents (after a move)

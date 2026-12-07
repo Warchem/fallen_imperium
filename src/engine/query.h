@@ -262,6 +262,15 @@ int galvanizedOnBoard(const Game& g, int p);           // Last Bastion (rules_fa
 // Where newly produced ground forces may go: planets with a producing unit
 // (any controlled planet if the producer is in space), -1 = the space area.
 std::vector<int> groundForceDestinations(const Game& g, int p, int sys);
+// (0.91.11) A Produce answer's ground forces, planet by planet: either the one planet after the counts (all of them there), or
+// after it groups of [planet, infantry, mech] that split them between the destinations (-1 = the space area)
+struct GfDrop {
+    int planet = -1, inf = 0, mech = 0;
+};
+std::vector<GfDrop> producedGroundForces(const std::vector<int>& data);
+// (fixes 60) Mitosis: may p's new infantry go to this destination (a planet, -1 = space)? Arborec space docks can't produce
+// infantry - only where a unit other than a dock has PRODUCTION (on that planet, or in space: any planet)
+bool mitosisInfantryOk(const Game& g, int p, int sys, int planet);
 bool shouldBeEliminated(const Game& g, int p);
 bool controlsHomePlanets(const Game& g, int p);  // needed to score public objectives (LRR 61.16)
 int fleetLimit(const Game& g, int p);
