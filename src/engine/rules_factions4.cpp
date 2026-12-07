@@ -1089,7 +1089,7 @@ int Rules::tellurian27(int victim, int sys, int planet, int hits, int mask) {
 }
 
 // ------------------------------------------------------------------ production
-void Rules::afterProduction4(int p, int sys, const Force& made, int gfPlanet) {
+void Rules::afterProduction4(int p, int sys, const Force& made, const std::vector<GfDrop>& drops) {
     // Tungstantus (Titans commander)
     if (commanderUsable(G, p, "titans")) {
         say(p, pn(p) + " gains 1 trade good (Tungstantus).");
@@ -1104,7 +1104,9 @@ void Rules::afterProduction4(int p, int sys, const Force& made, int gfPlanet) {
     for (int16_t a : G.systems[sys].adj) near.push_back(a);
     for (int s : near)
         for (int16_t x : G.systems[s].planets)
-            if (x != gfPlanet && G.planets[x].owner == p && !isDMZ(G, x) && !G.planets[x].destroyed) dest.push_back({x, planetName(x), ""});
+            if (std::none_of(drops.begin(), drops.end(), [x](const GfDrop& d) { return d.planet == x; }) && G.planets[x].owner == p &&
+                !isDMZ(G, x) && !G.planets[x].destroyed)
+                dest.push_back({x, planetName(x), ""});
     if (dest.empty()) return;
     int user = -1;
     if (canUseAgent(p, "argent")) {
@@ -1136,9 +1138,20 @@ void Rules::afterProduction4(int p, int sys, const Force& made, int gfPlanet) {
         agentDone(user, p);
         say(p, pn(p) + " may place the new ground forces nearby (" + pn(user) + "'s Trilossa Aun Mirik).", sys);
     }
-    Force& src = gfPlanet >= 0 ? G.planets[gfPlanet].units[p] : G.systems[sys].space[p];
-    int left[2] = {std::min<int>(made.count(UnitType::Infantry), src.count(UnitType::Infantry)),
-                   std::min<int>(made.count(UnitType::Mech), src.count(UnitType::Mech))};
+    // (0.91.11) where the new ground forces stand - more than one planet when they were split
+    struct Src {
+        Force* f;
+        int n[2];
+    };
+    std::vector<Src> srcs;
+    int left[2] = {0, 0};
+    for (const GfDrop& d : drops) {
+        Force& f = d.planet >= 0 ? G.planets[size_t(d.planet)].units[size_t(p)] : G.systems[size_t(sys)].space[size_t(p)];
+        Src s{&f, {std::min<int>(d.inf, f.count(UnitType::Infantry)), std::min<int>(d.mech, f.count(UnitType::Mech))}};
+        left[0] += s.n[0];
+        left[1] += s.n[1];
+        srcs.push_back(s);
+    }
     dest.push_back({-1, "Leave the rest", ""});
     for (int guard = 0; guard < 12 && left[0] + left[1] > 0; ++guard) {
         int x = fpick(p, Ab::ArgentAgent, "Trilossa Aun Mirik: move new ground forces to which planet?", dest, "", false, true);
@@ -1151,7 +1164,15 @@ void Rules::afterProduction4(int p, int sys, const Force& made, int gfPlanet) {
         int c = what.size() == 1 ? what[0].id : fpick(p, Ab::ArgentAgent, "Trilossa Aun Mirik: how many go to " + planetName(x) + "?", what);
         UnitType t = UnitType(c / 16);
         int k = c % 16;
-        src.remove(t, k, false);
+        const int i = t == UnitType::Infantry ? 0 : 1;
+        int need = k;  // (k <= left[i], the sum of what the sources hold)
+        for (Src& s : srcs) {
+            const int take = std::min(need, s.n[i]);
+            if (take <= 0) continue;
+            s.f->remove(t, take, false);
+            s.n[i] -= take;
+            need -= take;
+        }
         G.planets[x].units[p].add(t, k);
         left[t == UnitType::Infantry ? 0 : 1] -= k;
         say(p, pn(p) + " places " + count(k, t) + " on " + planetName(x) + " (Trilossa Aun Mirik).", G.planets[x].system);

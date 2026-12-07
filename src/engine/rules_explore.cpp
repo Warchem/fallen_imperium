@@ -301,7 +301,7 @@ void Rules::resolveExplore(int p, int c, int sys, int planet) {
                             counts[int(ut)] = 1;
                             const bool prev = notProductionAbility_;
                             notProductionAbility_ = true;  // (not a unit's PRODUCTION: no Production Biomes)
-                            tfProduced(p, sys, counts, planet);
+                            tfProduced(p, sys, counts, {GfDrop{planet, counts[int(UnitType::Infantry)], counts[int(UnitType::Mech)]}});
                             notProductionAbility_ = prev;
                         }
                         removeExcessCapacity(p, sys);
