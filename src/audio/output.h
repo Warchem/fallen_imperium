@@ -13,7 +13,7 @@ public:
     virtual const char* name() const = 0;
 };
 
-// Windows: waveOut. Steam Deck / Linux (TI4_SDL2): SDL2 audio.
+// Windows: waveOut. Steam Deck / Linux / macOS (TI4_SDL2): SDL2 audio.
 // Miyoo (and other Linux): OSS /dev/dsp.
 std::unique_ptr<Output> makeOutput();
 

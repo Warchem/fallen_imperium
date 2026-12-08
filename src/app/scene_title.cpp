@@ -42,6 +42,13 @@
 
 std::unique_ptr<Scene> makeGameScene(std::unique_ptr<GameSession> session);
 
+// where bug reports are made (app/bug_report.cpp): next to the game; macOS: the player's folder, whose path the name has
+#ifdef __APPLE__
+static const char* const kNextToGame = "";
+#else
+static const char* const kNextToGame = " (next to the game)";
+#endif
+
 namespace {
 
 std::unique_ptr<Scene> makeCampaignScene();  // below (0.30.0)
@@ -326,6 +333,8 @@ public:
         drawTextAligned(c, FONT_SM, 0, 110, c.width(), Align::Center,
 #ifdef _WIN32
                         "Windows version \xE2\x80\x94 " TI4_STAGE, theme::dim, fade);
+#elif defined(TI4_SDL2) && defined(__APPLE__)
+                        "macOS version \xE2\x80\x94 " TI4_STAGE, theme::dim, fade);
 #elif defined(TI4_SDL2)
                         "Steam Deck / Linux version \xE2\x80\x94 " TI4_STAGE, theme::dim, fade);
 #else
@@ -389,7 +398,7 @@ public:
         }
         if (!bugreport::crashFolder().empty()) {  // 0.43.3: the last run crashed - a report was made by itself
             const std::string msg = "The game closed unexpectedly last time. A crash report was saved in the folder " +
-                                    bugreport::crashFolder() + " (next to the game) - please send it.";
+                                    bugreport::crashFolder() + kNextToGame + " - please send it.";
             int ey = 446 - 2 * 13;
             for (const std::string& l : wrapText(FONT_XS, msg, c.width() - 80)) {
                 drawTextAligned(c, FONT_XS, 0, ey, c.width(), Align::Center, l, theme::red);
@@ -1121,7 +1130,7 @@ private:
         {
             Tab t{"Help", "Your files, a bug report to send, and the device checks.", {}};
             if (!paths::userDir().empty())  // 0.85.1 (owner): leagues, unlocks, settings and the save - kept between versions (PC only)
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
                 t.rows.push_back(row("profilefolder", "Your profile folder", "Open",
                                      "Your leagues, unlocks, settings and save, kept between versions: " + paths::shownDir() + ".", kAction));
 #else
@@ -1140,7 +1149,7 @@ private:
     // Copies the files that help find a bug into "bug-report-<date>-<time>" next to the game (app/bug_report.cpp).
     static std::string makeBugReport() {
         const std::string folder = bugreport::make("", true);
-        return !folder.empty() ? std::string("Done: folder ") + folder + " (next to the game)" : std::string("Nothing to copy yet");
+        return !folder.empty() ? std::string("Done: folder ") + folder + kNextToGame : std::string("Nothing to copy yet");
     }
     int tab_ = 0, sel_ = 0, pickTab_ = -1;
     std::string report_;
