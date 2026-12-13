@@ -86,7 +86,7 @@ void Rules::rerollDice(int p, RollResult& r, bool allDice) {
     recount(r);
 }
 
-void Rules::reportRoll(int p, int sys, const std::string& what, const RollResult& r) {
+void Rules::reportRoll(int p, int sys, const std::string& what, const RollResult& r, bool low) {
     Event e;
     e.kind = EventKind::Dice;
     e.player = int8_t(p);
@@ -95,14 +95,23 @@ void Rules::reportRoll(int p, int sys, const std::string& what, const RollResult
     e.need = r.need;
     e.hits = r.hits;
     e.label = what;
-    std::string dice;
-    for (size_t i = 0; i < r.dice.size(); ++i) {
-        if (i) dice += ' ';
-        dice += std::to_string(r.dice[i]);
-        if (r.dice[i] >= r.need[i]) dice += '*';
+    // (0.91.15, GitHub #20: "It Feeds on Carrion roll reporting is reversed") a roll that hits LOW - 1-3 captures / loses -
+    // shows those dice as the hits: need -(need - 1), the count of the low dice
+    if (low) {
+        e.hits = 0;
+        for (size_t i = 0; i < r.dice.size() && i < r.need.size(); ++i) {
+            e.need[i] = int8_t(-(r.need[i] - 1));
+            e.hits += r.dice[i] < r.need[i] ? 1 : 0;
+        }
     }
-    e.text = pn(p) + " - " + what + ": " + (dice.empty() ? "no dice" : dice) + " = " + std::to_string(r.hits) + " hit" +
-             (r.hits == 1 ? "" : "s");
+    std::string dice;
+    for (size_t i = 0; i < e.dice.size(); ++i) {
+        if (i) dice += ' ';
+        dice += std::to_string(e.dice[i]);
+        if (i < e.need.size() && dieHit(e.dice[i], e.need[i])) dice += '*';
+    }
+    e.text = pn(p) + " - " + what + ": " + (dice.empty() ? "no dice" : dice) + " = " + std::to_string(e.hits) + " hit" +
+             (e.hits == 1 ? "" : "s");
     G.log.push_back(e.text);
     E.emit(e);
 }

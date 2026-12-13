@@ -138,7 +138,9 @@ int drawRoll(Canvas& c, float cx, float bottom, float size, int perRow, const st
         const int inRow = std::min(perRow, n - row * perRow);
         const float x = cx + (float(col) - float(inRow - 1) / 2.f) * stepX;
         const float y = bottom - size * 0.5f - float(rows - 1 - row) * stepY;
-        const bool hit = i < int(need.size()) && values[size_t(i)] >= need[size_t(i)];
+        // (0.91.15, GitHub #20) a negative need is a roll that hits LOW (-3: a 1-3) - ti::dieHit's rule
+        const int nd = i < int(need.size()) ? need[size_t(i)] : 99;
+        const bool hit = i < int(need.size()) && (nd < 0 ? values[size_t(i)] <= -nd : values[size_t(i)] >= nd);
         drawD10(c, x, y, size, values[size_t(i)], hit, t.spin(now, i, n), faction, a);
     }
     return int(float(rows) * stepY);

@@ -853,8 +853,13 @@ bool Rules::carrina(int researcher) {
 // "... if they do, you may place 1 infantry from your reinforcements into coexistence on a non-home planet they control"
 void Rules::carrinaInfantry(int d, int researcher) {
     std::vector<Option> opts;
-    for (int x : controlledPlanets(G, researcher))
-        if (!isHomePlanet(G, x) && !isStation(G, x) && !coexistBarred(G, x)) opts.push_back({x, planetName(x), ""});  // (0.89.88: Crown of Thorns)
+    for (int x : controlledPlanets(G, researcher)) {
+        if (isHomePlanet(G, x) || isStation(G, x) || coexistBarred(G, x)) continue;  // (0.89.88: Crown of Thorns)
+        // (fixes 60, GitHub #15 - tirules2 F_deepwrought 3: "cannot place the infantry on a planet that contains none of that
+        // player's units" - nothing to coexist with; a structure alone is enough, as structures coexist by themselves)
+        if (G.fixes >= 60 && G.planets[size_t(x)].units[size_t(researcher)].total() == 0) continue;
+        opts.push_back({x, planetName(x), ""});
+    }
     if (!opts.empty() && unitsAvailable(G, d, UnitType::Infantry) > 0) {
         opts.push_back({-1, "No infantry", ""});
         const int x = fpick(d, Ab::DeepwroughtAgent, "Doctor Carrina: put 1 infantry, coexisting, on which of " + pn(researcher) + "'s planets?", opts, "",

@@ -1593,6 +1593,7 @@ public:
                     cur = int(k);
         }
         optSel_ = cur;
+        optFirst_ = -1;  // (0.91.13) the first look centres the current choice
         optSeat_ = seatSel_;
         optOpen_ = true;
     }
@@ -1734,7 +1735,18 @@ public:
             drawHintBar(c, {{"D-PAD", "Choose"}, {"A", "Take it"}, {"B", "Back"}});
             return;
         }
-        const int first = shown < int(opts_.size()) ? std::max(0, std::min(int(opts_.size()) - shown, optSel_ - shown / 2)) : 0;
+        // (0.91.13, owner: "the mouse acts weird and scrolls by itself when I'm trying to pick the rivals") the list used to be
+        // centred on the highlighted row every frame - and pointing at a row highlights it, so the list slid under a still
+        // pointer and the next twitch picked the next row. It now keeps its place and moves only to bring the highlighted
+        // row into view (the D-pad, the wheel, the scroll bar).
+        int first = 0;
+        if (shown < int(opts_.size())) {
+            if (optFirst_ < 0) optFirst_ = optSel_ - shown / 2;
+            if (optSel_ < optFirst_) optFirst_ = optSel_;
+            if (optSel_ >= optFirst_ + shown) optFirst_ = optSel_ - shown + 1;
+            optFirst_ = std::max(0, std::min(int(opts_.size()) - shown, optFirst_));
+            first = optFirst_;
+        }
         if (first > 0) drawTextAligned(c, FONT_XS, x, y + 9, w - 12, Align::Right, "\xE2\x96\xB2 more", theme::faint);
         // (0.81.1, owner) a slim scroll bar when some choices are hidden
         drawScrollBar(c, Rect{x + w - 5, ry, 3, rowH * shown - 2}, first, shown, int(opts_.size()), [this, shown](int dir) {
@@ -1799,6 +1811,7 @@ public:
     std::vector<const league::RivalDef*> commanders_;
     bool optOpen_ = false;
     int optSel_ = 0, optSeat_ = 0, optCol_ = 0, optLastCol_ = 0;
+    int optFirst_ = -1;  // (0.91.13) the first row the list shows (-1: centre the choice on the next draw)
 
 private:
     bool twilight_ = false;  // (0.89.1) the Twilight's Fall game mode (from the Campaigns screen)

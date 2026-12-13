@@ -302,6 +302,22 @@ int legendPlayCheck(const std::string& outDir) {
     c.clear(rgb(6, 8, 16));
     sheet->draw(c, 1200);
     savePpmE(c, outDir + "/legendplay_sheet.ppm");
+    // (0.91.12) the table with its play area: the legendary cards carry the legendary symbol (not the relic one); and (owner
+    // 2026-12-08, Mahact) the command sheet's fleet pool with two Edict tokens of other players
+    g.players[1].edict = uint8_t((1u << 2) | (1u << 4));
+    std::unique_ptr<InfoScreen> table = factable::make(g, 1, 1, factable::kZPlay, false);
+    c.clear(rgb(6, 8, 16));
+    table->draw(c, 1200);
+    savePpmE(c, outDir + "/legendplay_table.ppm");
+    std::unique_ptr<InfoScreen> tokens = factable::make(g, 1, 1, factable::kZTokens, false);
+    c.clear(rgb(6, 8, 16));
+    tokens->draw(c, 1200);
+    savePpmE(c, outDir + "/edict_table_tokens.ppm");
+    std::unique_ptr<InfoScreen> tokensOpen = factable::make(g, 1, 1, factable::kZTokens, true);
+    c.clear(rgb(6, 8, 16));
+    tokensOpen->draw(c, 1200);
+    savePpmE(c, outDir + "/edict_tokens_open.ppm");
+    g.players[1].edict = 0;
     std::printf("legendplay: %d legendary planets owned, %d cards in the play area: %s\n", found, listed, listed == found && found > 0 ? "OK" : "WRONG");
     return listed == found && found > 0 ? 1 : 0;
 }

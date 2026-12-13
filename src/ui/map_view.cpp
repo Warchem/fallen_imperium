@@ -2046,17 +2046,21 @@ void MapView::drawSystem(Canvas& c, const Game& g, int sys, float cx, float cy, 
             ++k;
         }
     }
-    // Frontier token: a small dark star in systems without planets.
+    // Frontier token in systems without planets - (0.91.12, owner 2026-12-08: "use the exact frontier symbol since its already in
+    // the game", draft A) the frontier symbol of the exploration card backs; the old small star if the icon is missing
     if (s.frontier && size >= 24) {
         float fx = cx - size * 0.42f, fy = cy - size * 0.42f, r = std::max(3.f, size * 0.13f);
-        float xs2[8], ys2[8];
-        for (int i = 0; i < 8; ++i) {
-            float a = kPi / 4.f * float(i) - kPi / 2.f;
-            float rr = (i % 2) ? r * 0.45f : r;
-            xs2[i] = fx + rr * std::cos(a);
-            ys2[i] = fy + rr * std::sin(a);
+        const int is = std::max(8, int(size * 0.36f));
+        if (!icons::draw(c, "frontier", int(fx) - is / 2, int(fy) - is / 2, is, 235)) {
+            float xs2[8], ys2[8];
+            for (int i = 0; i < 8; ++i) {
+                float a = kPi / 4.f * float(i) - kPi / 2.f;
+                float rr = (i % 2) ? r * 0.45f : r;
+                xs2[i] = fx + rr * std::cos(a);
+                ys2[i] = fy + rr * std::sin(a);
+            }
+            c.fillPolygon(xs2, ys2, 8, rgb(150, 200, 230), 220);
         }
-        c.fillPolygon(xs2, ys2, 8, rgb(150, 200, 230), 220);
     }
     // Ingress token (Thunder's Edge, 0.43.0): the way into the Fracture - every tileset
     if (s.ingress) {

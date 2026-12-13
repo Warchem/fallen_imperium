@@ -572,7 +572,7 @@ void Rules::movement(int p, int sys) {
                     res.need.push_back(4);
                     if (v <= 3) lost = true;
                 }
-                reportRoll(p, sys, "Gravity rift (Hil Colish, 1-3 is lost)", res);
+                reportRoll(p, sys, "Gravity rift (Hil Colish, 1-3 is lost)", res, true);
                 if (lost) {
                     const bool was = removing_;
                     removing_ = true;
@@ -652,7 +652,7 @@ void Rules::movement(int p, int sys) {
                 }
             }
         }
-        reportRoll(p, sys, std::string("Gravity rift (") + unitTypeName(UnitType(rs.type), true) + ", 1-3 is lost)", res);
+        reportRoll(p, sys, std::string("Gravity rift (") + unitTypeName(UnitType(rs.type), true) + ", 1-3 is lost)", res, true);
         // (fixes 24, owner's faction debug pass: LRR 41.2 - a ship lost to a gravity rift is REMOVED from the board, not
         // destroyed: nothing that answers to a destroyed unit fires - Subatomic Splicer, Van Hauge, Devour / The Terror
         // Between, Age of Fighters, Crash Landing, the Bastion's galvanized units...)
@@ -1935,26 +1935,78 @@ void Rules::productionCore(int p, int sys, int capacityLimit, bool viaWarfare, b
         G.fx.swapPlanet = -1;
         return;
     }
-    int gfPlanet = a.data[kUnitTypes];
+    // (0.91.17, pull request #17) where the new ground forces go: one planet, or groups of [planet, infantry, mech] split between
+    // the destinations. (0.91.15's split - kProduceSplit, then a question per planet below - only in games at rules level 60.)
+    const bool oldSplit = a.data.size() == size_t(kUnitTypes) + 1 && a.data[kUnitTypes] == kProduceSplit;
+    std::vector<GfDrop> drops = oldSplit ? std::vector<GfDrop>{} : producedGroundForces(a.data);
     if (counts[int(UnitType::Flagship)] && commanderUsable(G, p, "nomad")) say(p, pn(p) + "'s flagship costs nothing (Navarch Feng).", sys);
     reclaimForPlacement(p, counts, sys);  // (fixes 32, LRR 23.4a: the player picks the units that come back off the board)
     const int overBefore = capacityOverflow(G, p, sys);  // (0.82.3 Corsairs' Cove: what may stay over the capacity)
     Force made;
+    // (fixes 60, GitHub #16 - 0.91.15 only) the new ground forces split between the producing planets: one question per planet but
+    // the last. Kept so the games that used it replay the same.
+    std::vector<std::pair<int, int>> gfSplit[kUnitTypes];  // per ground-force type: (planet, count)
+    if (oldSplit) {
+        const std::vector<int> pls = producePlanets(G, p, sys);
+        int most = -1, mostN = -1;
+        for (UnitType ut : {UnitType::Infantry, UnitType::Mech}) {
+            int left = counts[int(ut)];
+            for (size_t k = 0; k < pls.size() && left > 0; ++k) {
+                int n = left;
+                if (k + 1 < pls.size()) {
+                    std::vector<Option> opts;
+                    for (int c = left; c >= 0; --c) opts.push_back({c, std::to_string(c), ""});
+                    n = pick(p, Tag::Production, "How many of the new " + std::string(unitTypeName(ut, left != 1)) + " go to " + planetName(pls[k]) + "?",
+                             opts, std::to_string(left) + " to place; the rest go to the next planet" + (k + 2 < pls.size() ? "s." : " (" + planetName(pls.back()) + ")."));
+                    n = std::max(0, std::min(left, n));
+                }
+                if (n > 0) gfSplit[int(ut)].push_back({pls[k], n});
+                left -= n;
+            }
+        }
+        for (int x : pls) {
+            int n = 0;
+            for (UnitType ut : {UnitType::Infantry, UnitType::Mech})
+                for (const auto& [pl, k] : gfSplit[int(ut)]) n += pl == x ? k : 0;
+            if (n > mostN) most = x, mostN = n;
+        }
+        // the planet with the most new ground forces stood for "where they went" (Trilossa Aun Mirik, Lakoe's Roots)
+        drops = {GfDrop{most, counts[int(UnitType::Infantry)], counts[int(UnitType::Mech)]}};
+    }
     for (int t = 0; t < kUnitTypes; ++t) {
         if (!counts[t]) continue;
         UnitType ut = UnitType(t);
         made.add(ut, counts[t]);
-        addUnits(p, ut, counts[t], sys, isGroundForce(ut) ? gfPlanet : -1);
+        if (isGroundForce(ut)) {  // (in the order of the unit types, as before: infantry, then mechs)
+            if (oldSplit) {
+                for (const auto& [pl, k] : gfSplit[t]) addUnits(p, ut, k, sys, pl);
+                continue;
+            }
+            for (const GfDrop& d : drops)
+                if (const int k = ut == UnitType::Infantry ? d.inf : d.mech; k > 0) addUnits(p, ut, k, sys, d.planet);
+            continue;
+        }
+        addUnits(p, ut, counts[t], sys, -1);
     }
+    std::string where;  // (0.91.17) the ground forces' planets, when they are split
+    if (!oldSplit && drops.size() > 1)
+        for (const GfDrop& d : drops) {
+            Force f;
+            f.add(UnitType::Infantry, d.inf);
+            f.add(UnitType::Mech, d.mech);
+            where += std::string(where.empty() ? "" : ", ") + unitList(f, &G, p) + (d.planet >= 0 ? " on " + planetName(d.planet) : " in space");
+        }
     event(EventKind::Produce, p,
-          pn(p) + " produces " + unitList(made, &G, p) + " in " + sysName(sys) + (viaWarfare ? " (Warfare)" : "") + ".", sys);
+          pn(p) + " produces " + unitList(made, &G, p) + " in " + sysName(sys) + (where.empty() ? "" : " (" + where + ")") +
+              (viaWarfare ? " (Warfare)" : "") + ".",
+          sys);
     if (monumentsOn()) coveTake(p, sys, counts[int(UnitType::Fighter)], overBefore);  // (0.82.3) Corsairs' Cove (Florzen monument)
     removeExcessCapacity(p, sys);
     if (G.fixes >= 27) checkFloatingFactories(sys);  // (fixes 27, the Saar review: ships produced beside a lone floating factory)
     afterProduction3(p, sys, made);  // Rowl Sarrig; Hegemonic Trade Policy ends
-    afterProduction4(p, sys, made, gfPlanet);  // Tungstantus, Trilossa Aun Mirik
+    afterProduction4(p, sys, made, drops);  // Tungstantus, Trilossa Aun Mirik
     btProduced(p, sys, counts);                 // Auto-Factories (Thunder's Edge)
-    if (tfOn()) tfProduced(p, sys, counts, gfPlanet);  // (0.89.0) Production Biomes, Lakoe's Roots
+    if (tfOn()) tfProduced(p, sys, counts, drops);  // (0.89.0) Production Biomes, Lakoe's Roots
     if (monumentsOn()) monProduced(p, sys, made);  // (0.82.2) Anvil of Atlas (Axis monument)
     if (G.modules & kModDiscordant) dsAfterProduction(p, sys);  // Rond Bri'ay
     if (G.modules & kModDiscordant) ds4Produced(p, sys, made);  // Cloaked Fleets, Walik
@@ -2101,7 +2153,7 @@ void Rules::integratedEconomy(int p, int planet) {
     if (tfOn() && G.fixes >= 49 && (counts[int(UnitType::Mech)] > 0 || counts[int(UnitType::Flagship)] > 0)) {
         const bool prev = notProductionAbility_;
         notProductionAbility_ = true;  // (not a unit's PRODUCTION: no Production Biomes)
-        tfProduced(p, sys, counts, planet);
+        tfProduced(p, sys, counts, {GfDrop{planet, counts[int(UnitType::Infantry)], counts[int(UnitType::Mech)]}});
         notProductionAbility_ = prev;
     }
     if (((G.modules & kModThundersEdge) || (tfOn() && G.fixes >= 46)) && G.fixes >= 24) phantomProduced(p, sys, counts);  // Homesick Phantom

@@ -147,9 +147,10 @@ void load(const Settings& s) {
             for (auto& v : t) v.erase(std::remove(v.begin(), v.end(), k), v.end());
         t[size_t(act)] = ks;
     }
+    const auto d = defaults();  // (kept: a loop over defaults()[a] would read a list already destroyed)
     for (int a = 0; a < ActCount; ++a)  // (a hand-edited file left an action with nothing: its defaults, where free)
         if (t[size_t(a)].empty())
-            for (int k : defaults()[size_t(a)])
+            for (int k : d[size_t(a)])
                 if (actOf(k) < 0) t[size_t(a)].push_back(k);
     ++g_gen;
 }

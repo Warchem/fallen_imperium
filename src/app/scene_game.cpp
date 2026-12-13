@@ -3549,9 +3549,10 @@ private:
                 for (int k = 0; k < np; ++k) {
                     const PlanetDef& pd = kPlanets[kSystems[home].planets[k]];
                     const int iy = ty + step / 2;
-                    const bool sk = pd.skip != TechColor::None;
-                    drawText(c, FONT_XS, px, ty + (step - 11) / 2, fitText(FONT_XS, pd.name, pw - (sk ? 52 : 38)), sel ? theme::text : rgb(196, 202, 218));
+                    const bool sk = pd.skip != TechColor::None, sk2 = sk && pd.skip2 != TechColor::None;  // (0.91.15, GitHub #21)
+                    drawText(c, FONT_XS, px, ty + (step - 11) / 2, fitText(FONT_XS, pd.name, pw - (sk2 ? 64 : sk ? 52 : 38)), sel ? theme::text : rgb(196, 202, 218));
                     if (sk) drawSkipIcon(c, pd.skip, px + pw - 50, iy - 6, 12);
+                    if (sk2) drawSkipIcon(c, pd.skip2, px + pw - 62, iy - 6, 12);
                     drawResourceIcon(c, px + pw - 27, iy, step, pd.res, FONT_XS, false);
                     drawResourceIcon(c, px + pw - 9, iy, step, pd.inf, FONT_XS, true);
                     ty += step;
@@ -4240,7 +4241,8 @@ private:
             tm.roll = 450;
             for (size_t k = 0; k < r.dice.size(); ++k) {
                 if (dx + 18 > x + w - 34) break;
-                bool hit = r.dice[k] >= r.need[k];
+                const int nd = r.need[k];  // (0.91.15: negative = a 1-3 roll, ti::dieHit)
+                bool hit = nd < 0 ? r.dice[k] <= -nd : r.dice[k] >= nd;
                 dice::drawD10(c, float(dx + 9), float(y + 10), 21.f, r.dice[k], hit, tm.spin(now, int(k), int(r.dice.size())), -1);
                 dx += 20;
             }

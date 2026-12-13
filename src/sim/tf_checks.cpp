@@ -183,6 +183,82 @@ void clearSystem(Game& g, int s) {
 }
 }  // namespace
 
+// (0.91.17, pull request #17) Lakoe's Roots with the new mechs split: the green king produces 2 mechs in X (2 planets, both theirs,
+// a space dock on each), 1 on A and 1 on B; each mech is offered and moved home from its own planet (before #17 only the planet named
+// in the answer was looked at: the second mech wasn't found). Run by TI4_UITEST_ONLY=splitfx; returns the cases (0 = one wrong).
+int tfSplitCheck(const std::string&) {
+    int bad = 0, done = 0;
+    auto report = [&](const char* name, bool ok, const std::string& what) {
+        std::printf("splitfx: %s - %s: %s\n", name, what.c_str(), ok ? "OK" : "WRONG");
+        bad += ok ? 0 : 1;
+        ++done;
+    };
+    const int f = 1;
+    TfCase c;
+    c.name = "lakoe split";
+    c.fixes = 61;
+    c.actor = f;
+    c.seed = 8300;
+    c.tries = 60;
+    int home = -1, X = -1, A = -1, B = -1, homeP = -1, mech0 = 0, offered = 0;
+    bool produced = false;
+    std::string why;
+    c.setup = [&](Game& g) {
+        if (!tfKingIs(g, f, "greentf")) return false;
+        home = g.players[f].homeSystem;
+        homeP = g.systems[size_t(home)].planets.empty() ? -1 : g.systems[size_t(home)].planets[0];
+        X = -1;
+        for (int16_t t : g.systems[size_t(home)].adj) {
+            const SystemState& ts = g.systems[size_t(t)];
+            if (ts.offBoard || ts.isHyperlane() || ts.home >= 0 || t == g.mecatol() || isAnomaly(g, t) || ts.planets.size() < 2) continue;
+            bool dmz = false;
+            for (int16_t x : ts.planets) dmz = dmz || isDMZ(g, x);
+            if (dmz) continue;
+            X = t;
+            break;
+        }
+        if (X < 0 || homeP < 0 || unitsAvailable(g, f, UnitType::Mech) < 2) return false;
+        clearSystem(g, X);
+        A = g.systems[size_t(X)].planets[0];
+        B = g.systems[size_t(X)].planets[1];
+        for (int16_t x : g.systems[size_t(X)].planets) g.planets[size_t(x)].owner = int8_t(f);
+        g.planets[size_t(A)].units[f].add(UnitType::SpaceDock, 1);
+        g.planets[size_t(B)].units[f].add(UnitType::SpaceDock, 1);
+        g.players[f].tactic = std::max<int>(g.players[f].tactic, 2);
+        g.players[f].tradeGoods = 10;
+        mech0 = g.planets[size_t(homeP)].units[f].count(UnitType::Mech);
+        return true;
+    };
+    c.drive = [&](const Game&, const Decision& d, Answer& a) {
+        if (d.player != f) return false;
+        if (d.tag == Tag::Activate) return a = Answer{}, a.picks = {X}, true;
+        if (d.tag == Tag::ActivateConfirm) return a = Answer{}, a.picks = {1}, true;
+        if (d.kind == DecisionKind::Move) return a = Answer{}, true;
+        if (d.kind == DecisionKind::Produce && d.system == X && !produced) {
+            produced = true;
+            a = Answer{};
+            a.data.assign(size_t(kUnitTypes) + 1, 0);
+            a.data[size_t(UnitType::Mech)] = 2;
+            a.data[kUnitTypes] = A;
+            a.data.insert(a.data.end(), {A, 0, 1, B, 0, 1});
+            if (d.validate) why = d.validate(a);
+            return true;
+        }
+        if (d.prompt.find("Lakoe's Roots") == 0) return ++offered, a = Answer{}, a.picks = {homeP}, true;
+        if (d.tag == Tag::Faction && d.ability == int(Ab::ArgentAgent)) return a = Answer{}, a.picks = {0}, true;  // (not the Scornful Genome)
+        return false;
+    };
+    TfResult r = tfRun(c);
+    const int mA = A >= 0 ? r.end.planets[size_t(A)].units[f].count(UnitType::Mech) : -1, mB = B >= 0 ? r.end.planets[size_t(B)].units[f].count(UnitType::Mech) : -1;
+    const int mH = homeP >= 0 ? r.end.planets[size_t(homeP)].units[f].count(UnitType::Mech) - mech0 : -1;
+    report("Lakoe's Roots: 2 new mechs split between A and B, both offered and moved home",
+           r.setUp && r.acted && r.refused.empty() && produced && why.empty() && offered == 2 && mA == 0 && mB == 0 && mH == 2,
+           std::string(produced ? "produced" : "NOT produced") + (why.empty() ? "" : " (refused: " + why + ")") + ", offered " + std::to_string(offered) +
+               "x, A " + std::to_string(mA) + ", B " + std::to_string(mB) + ", " + std::to_string(mH) + " new at home" +
+               (r.setUp ? "" : " - no green king seat found") + (r.refused.empty() ? "" : ", REFUSED: " + r.refused[0]));
+    return bad == 0 ? done : 0;
+}
+
 int tfDebugCheck(const std::string&) {
     int bad = 0, done = 0;
     auto report = [&](const char* name, bool ok, const std::string& what) {

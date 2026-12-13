@@ -169,6 +169,13 @@ bool combatAhead(const Game& g, int p, int sys);
 // board (the production question itself; the bots' plans and "must produce" checks stay within the reinforcements)
 std::string checkProducePlan(const Game& g, int p, int sys, const std::vector<int>& data, int capacityLimit, int typeMask = 0,
                              bool fleetStrict = false, bool reclaim = false);
+// (0.91.15, fixes 60, GitHub #16) the production answer's ground-force planet (data[kUnitTypes]) may be this: split the new
+// ground forces between the planets whose units produce (LRR: "on planets that contain a unit that used its Production
+// ability") - a question per planet after paying. (0.91.17: replaced by pull request #17's split on the production screen - the
+// [planet, infantry, mech] groups after the planet, query.h producedGroundForces; this one is kept only so the games at rules
+// level 60 that used it replay the same, and is refused at any other level)
+constexpr int kProduceSplit = -2;
+std::vector<int> producePlanets(const Game& g, int p, int sys);  // the planets (not space) produced ground forces may go to
 // Tag::ReclaimUnit option ids (0.61.1): a unit of the type asked for, in a system's space area (planet -1) or on a planet, damaged or not
 inline int reclaimId(int sys, int planet, bool damaged) { return ((sys * 4096) + (planet + 1)) * 2 + (damaged ? 1 : 0); }
 inline void reclaimDecode(int id, int& sys, int& planet, bool& damaged) {
@@ -1287,7 +1294,7 @@ private:
     void spaceCombatStart4(int att, int def, int sys);  // Z-Grav Eidolon, The Cavalry
     void spaceCombatEnd4(int att, int def, int sys);
     int tellurian(int victim, int sys, int planet, int hits, int mask);
-    void afterProduction4(int p, int sys, const Force& made, int gfPlanet);  // Trilossa Aun Mirik, Tungstantus
+    void afterProduction4(int p, int sys, const Force& made, const std::vector<GfDrop>& drops);  // Trilossa Aun Mirik, Tungstantus
     int amalgamation(int p, int sys, const int counts[kUnitTypes]);  // resources saved
     bool riftmeld(int p, int tech);
     void replenished4(int p);                       // The Stillness of Stars
@@ -1621,7 +1628,7 @@ private:
                          const RollMods* mods = nullptr);
     void rerollDice(int p, RollResult& r, bool allDice);
     void afterUnitRoll(int roller, int target, int sys, RollResult& r, const char* what);
-    void reportRoll(int p, int sys, const std::string& what, const RollResult& r);
+    void reportRoll(int p, int sys, const std::string& what, const RollResult& r, bool low = false);  // (low: the dice under need are the hits - 0.91.15)
     void neutralHits(int sys, int planet, int hits, int mask, const std::string& why, int attacker);  // Thunder's Edge
     void assignHits(int victim, int sys, int planet, int hits, int mask, const std::string& why, int attacker);
     void assignHitsCore(int victim, int sys, int planet, int hits, int mask, const std::string& why, int attacker);
@@ -1731,7 +1738,7 @@ private:
     bool tfFeint(int who, int opp, int sys);
     bool tfMeteor(int p, int sys, int over);
     void tfComponentResolved(int p, int card);                              // Twinning
-    void tfProduced(int p, int sys, const int* counts, int gfPlanet);       // Production Biomes, Lakoe's Roots
+    void tfProduced(int p, int sys, const int* counts, const std::vector<GfDrop>& drops);      // Production Biomes, Lakoe's Roots
     void tfRetreated(int p, int from, int to);                              // Linkship
     void tfWonGround(int winner, int sys);                                  // Analyzer
     void tfGuildAgents(int p, int sys);                                     // Guild Agents (after a move)

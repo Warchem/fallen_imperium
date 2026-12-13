@@ -359,8 +359,9 @@ void drawCard(Canvas& c, const Item& it, int x, int y, int w, int h, int alpha, 
             c.fillCircle(gx, gy, r * 0.55f, rgb(255, 225, 140), a);
             break;
         }
-        case Kind::Legendary: {  // (0.91.11) the legendary planet symbol
-            if (!icons::draw(c, "legendary", cx - big / 2, y + (h - big) / 2 - (h >= 30 ? h / 10 : 0), big, a)) {
+        case Kind::Legendary: {  // (0.91.11) the legendary planet symbol - (0.91.12, owner 2026-12-08: "place the legend icon on the card
+                                 // so its visible for all players") the whole symbol: the pink ring with the black and white emblem
+            if (!icons::draw(c, "legendary_complete", cx - big / 2, y + (h - big) / 2 - (h >= 30 ? h / 10 : 0), big, a)) {
                 c.fillCircle(float(cx), float(y + h / 2), float(big) / 3.f, rgb(196, 150, 255), a);
                 c.ring(float(cx), float(y + h / 2), float(big) / 3.f, 1.5f, rgb(240, 220, 255), a);
             }

@@ -433,6 +433,10 @@ int decisionScreens(const std::string& outDir) {
 // (0.74.0) The A.I. difficulty thinking on the real game screen: a watched game with one A.I. seat; frames of the
 // "is thinking" marker while it plays its options out (the screen keeps moving meanwhile). TI4_UITEST_ONLY=think
 static int thinkScreens(const std::string& outDir) {
+    // (0.91.17) the bots wait a few ms per frame as in the real game (scene_game.cpp reads TI4_BOTWAIT once): since 0.91.1 they
+    // think on their own thread, and a headless test otherwise waits for every answer - the look-ahead ended inside one frame, so
+    // the marker was never seen ("0 frames drawn while the A.I. thought")
+    setenv("TI4_BOTWAIT", "6", 0);
     std::unique_ptr<Platform> plat = makeHeadlessPlatform("", outDir);
     Settings settings;
     settings.setInt("ai_speed", 2);
@@ -466,8 +470,8 @@ static int thinkScreens(const std::string& outDir) {
         if (sp->thinking() >= 0) {
             if (!since) since = t;
             ++frames;
+            drawTop(*scene, app, c, t);  // (0.91.17: every frame, as the game does - the marker fades in after 250 ms of drawing)
             if (int32_t(t - since) >= 600) {
-                drawTop(*scene, app, c, t);
                 savePpm(c, outDir + "/think_" + std::to_string(++shots) + ".ppm");
                 std::printf("uitest: think_%d at %.1f s (round %d)\n", shots, (t - 1000) / 1000.0, int(sp->game().round));
                 since = 0;
@@ -3006,6 +3010,88 @@ bool draftMouseFlow(const ti::Engine& e, const ti::Decision& d, MapView& map, co
     }
     std::printf("uitest: draft mouse flow ok (second tile previewed and placed with Yes)\n");
     return true;
+}
+
+// (0.91.15, GitHub #21: "Olergodt (planet) reports as only having a red technology specialty on its info panel") the galaxy
+// draft's tile panel with Olergodt (tile 101: hazardous and cultural, red and yellow specialties) as the tile in hand
+int olergodtPanel(const std::string& outDir) {
+    using namespace ti;
+    int sysIdx = -1;
+    for (int i = 0; i < kSystemCount; ++i)
+        if (!std::strcmp(kSystems[i].key, "101")) sysIdx = i;
+    Engine e;
+    Setup s;
+    s.players = 6;
+    s.human = 1;
+    s.seed = 4248u;
+    s.modules = kModCodex | kModThundersEdge;
+    e.start(s);
+    Rng rng(7);
+    MapView map;
+    map.setViewport(Rect{0, 22, 420, 366});
+    for (int steps = 0; e.waiting() && steps < 400 && e.game().phase == Phase::Setup; ++steps) {
+        const Decision& d = e.decision();
+        if (d.tag == Tag::GalaxyPlace && d.player == 1 && !d.options.empty() && sysIdx >= 0) {
+            Game g2 = e.game();
+            Decision d2 = d;
+            const int cell = d.options[0].id % 1000;
+            g2.draft.hands[1].insert(g2.draft.hands[1].begin(), int16_t(sysIdx));
+            d2.options.insert(d2.options.begin(), Option{sysIdx * 1000 + cell, "Olergodt", ""});
+            std::unique_ptr<DecisionUI> ui = makeDecisionUI(g2, d2, map);
+            Canvas c(640, 480, testScale());
+            drawSpaceBackground(c, false);
+            map.draw(c, g2, 250);
+            ui->draw(c, 250);
+            drawHintBar(c, ui->hints());
+            savePpm(c, outDir + "/olergodt_panel.ppm");
+            std::printf("olergodt: the draft panel drawn (olergodt_panel.ppm)\n");
+            return 1;
+        }
+        e.answer(aiAnswer(e.game(), d, rng));
+    }
+    std::printf("olergodt: NO galaxy draft question\n");
+    return 0;
+}
+
+// (0.91.15, GitHub #16) the production screen in a system with space docks on 2 planets: "Split between planets" among the
+// ground forces' destinations
+int splitProduceScreen(const std::string& outDir) {
+    using namespace ti;
+    Engine e;
+    Setup s;
+    s.players = 3;
+    s.human = 0;
+    s.seed = 77;
+    s.draft = 0;
+    s.factions = {findFaction("hacan"), findFaction("sol"), findFaction("xxcha")};
+    e.start(s);
+    Game& g = e.g();
+    const int p = 0, home = g.players[p].homeSystem;
+    if (g.systems[size_t(home)].planets.size() < 2) return 0;
+    for (int16_t x : g.systems[size_t(home)].planets)
+        if (g.planets[size_t(x)].units[p].count(UnitType::SpaceDock) == 0) {
+            g.planets[size_t(x)].units[p].add(UnitType::SpaceDock, 1);
+            break;
+        }
+    Decision d;
+    d.player = p;
+    d.kind = DecisionKind::Produce;
+    d.tag = Tag::Production;
+    d.prompt = "Produce units in Hacan home?";
+    d.context = "Up to 6 units. Fighters and infantry cost 1 for two.";
+    d.system = home;
+    d.amount = 6;
+    MapView map;
+    map.setViewport(Rect{0, 22, 420, 366});
+    std::unique_ptr<DecisionUI> ui = makeDecisionUI(g, d, map);
+    Canvas c(640, 480, testScale());
+    drawSpaceBackground(c, false);
+    map.draw(c, g, 250);
+    ui->draw(c, 250);
+    drawHintBar(c, ui->hints());
+    savePpm(c, outDir + "/split_produce.ppm");
+    std::printf("splitui: %zu planets can take ground forces (split_produce.ppm)\n", producePlanets(g, p, home).size());
+    return producePlanets(g, p, home).size() >= 2 ? 1 : 0;
 }
 
 bool draftScreens(const std::string& outDir) {
@@ -6710,7 +6796,9 @@ int sarweenCheck(const std::string& outDir) {
     for (int steps = 0; e.waiting() && steps < 60000 && checks < 2; ++steps) {
         const Game& g = e.game();
         const Decision& d = e.decision();
-        if (!given && g.phase == Phase::Action) {
+        // (0.91.17) given again at the start of each of their turns: the A.I. may give Sarween Tools back meanwhile - Divert Funding
+        // ("Mahact returns Sarween Tools.") - and the next production then rightly costs the full 4
+        if ((!given && g.phase == Phase::Action) || (given && d.player == 1 && d.tag == Tag::ActionChoice)) {
             Player& pl = e.g().players[1];
             for (const char* k : {"st", "sr"})
                 if (std::find(pl.techs.begin(), pl.techs.end(), int16_t(findTech(k))) == pl.techs.end()) pl.techs.push_back(int16_t(findTech(k)));
@@ -8828,6 +8916,108 @@ int loanCheck(const std::string&) {
 // to choose") TI4_UITEST_ONLY=dhwcheck: a person (seat 1) holds the secret with a Cultural, a Hazardous and an Industrial relic fragment
 // and scores it in the status phase. Rules 59: asked which 2 go (the 3 offered) - Hazardous + Industrial chosen, the Cultural one is
 // kept; rules 58: not asked (the first 2 go, the Industrial one kept). With 2 Cultural fragments only: not asked (no choice).
+// (0.91.12, the tester: "Saar Bug: cannot select with capitan mendosa which ship gains the extra movement") TI4_UITEST_ONLY=mendosaui:
+// the Saar (a person) activate S; their carrier (move 1) is 2 systems away, a cruiser (move 2) waits at home under a command token.
+// Captain Mendosa says yes - the move screen must list the carrier (1 of it, "Captain Mendosa: 1 moves 2"); Right + START moves it in.
+int mendosaUiCheck(const std::string& outDir) {
+    using namespace ti;
+    int bad = 0, done = 0;
+    auto report = [&](const char* name, bool ok, const std::string& what) {
+        std::printf("mendosaui: %s - %s: %s\n", name, what.c_str(), ok ? "OK" : "WRONG");
+        bad += ok ? 0 : 1;
+        ++done;
+    };
+    const int f = 1;
+    int H = -1, S = -1, A = -1;
+    bool asked = false, moveAsked = false, activated = false;
+    std::string uiWhy = "-";
+    std::vector<int> uiData;
+    MuCase c;
+    c.name = "mendosaui";
+    c.fixes = 59;
+    c.act = 0;
+    c.factions = {findFaction("hacan"), findFaction("saar"), findFaction("sol")};
+    c.setup = [&](Game& g) {
+        H = g.players[size_t(f)].homeSystem;
+        S = muPlainNext(g, H, 1);
+        if (S < 0) S = muPlainNext(g, H, 0);
+        if (S < 0) return false;
+        clearSystem(g, S);
+        for (SystemState& sy : g.systems) {
+            for (int t : kShipIdx) sy.space[size_t(f)].n[t] = sy.space[size_t(f)].dmg[t] = 0;
+            sy.space[size_t(f)].n[int(UnitType::Infantry)] = sy.space[size_t(f)].n[int(UnitType::Mech)] = 0;
+            sy.tokens &= uint16_t(~(1u << f));
+        }
+        for (size_t s = 0; s < g.systems.size() && A < 0; ++s) {
+            const SystemState& ts = g.systems[s];
+            if (int(s) == S || int(s) == H || ts.offBoard || ts.isHyperlane() || ts.home >= 0 || isAnomaly(g, int(s)) || int(s) == g.mecatol()) continue;
+            bool empty = true;
+            for (int q = 0; q < kSides; ++q) empty = empty && ts.space[size_t(q)].empty();
+            if (empty && !shipReach(g, f, int(s), S, UnitType::Carrier, 0).ok && shipReach(g, f, int(s), S, UnitType::Carrier, 1).ok) A = int(s);
+        }
+        if (A < 0) return false;
+        g.systems[size_t(A)].space[size_t(f)].add(UnitType::Carrier, 1);
+        g.systems[size_t(H)].space[size_t(f)].add(UnitType::Cruiser, 1);  // the move-2 ship on the board - it can't move (a token)
+        g.systems[size_t(H)].tokens |= uint16_t(1u << f);
+        g.players[size_t(f)].human = true;
+        g.players[size_t(f)].tactic = std::max<int>(g.players[size_t(f)].tactic, 2);
+        return true;
+    };
+    c.atActSet = [&](Game& g) { muLeader(g, f, kAgent, kReady); };
+    c.drive = [&](const Game& g, const Decision& d, Answer& a) {
+        if (d.player != f) return false;
+        if (d.tag == Tag::Activate && !activated) {
+            activated = true;
+            a = Answer{};
+            a.picks = {S};
+            return true;
+        }
+        if (d.tag == Tag::ActivateConfirm && activated) {
+            a = Answer{};
+            a.picks = {1};
+            return true;
+        }
+        if (d.tag == Tag::Faction && d.ability == int(Ab::SaarAgent)) {
+            asked = true;
+            a = Answer{};
+            a.picks = {1};
+            return true;
+        }
+        if (d.kind == DecisionKind::Move && d.tag == Tag::Movement && activated && !moveAsked) {
+            moveAsked = true;
+            MapView map;
+            map.setViewport(Rect{0, 22, 420, 430});
+            map.setCursor(g, A);
+            std::unique_ptr<DecisionUI> ui = makeDecisionUI(g, d, map);
+            if (!outDir.empty()) saveUi(g, *ui, map, outDir + "/mendosaui_move.ppm");
+            bool doneUi = false;
+            auto press = [&](Btn b) {
+                Input in;
+                in.beginFrame();
+                in.handle(b, true, 100);
+                if (ui->update(in, 100)) doneUi = true;
+            };
+            press(Btn::Right);
+            press(Btn::Right);  // (only 1 may go)
+            if (!outDir.empty()) saveUi(g, *ui, map, outDir + "/mendosaui_move_set.ppm");
+            press(Btn::Start);
+            a = ui->answer();
+            uiData = a.data;
+            uiWhy = !doneUi ? std::string("the screen didn't confirm") : d.validate ? d.validate(a) : std::string();
+            return true;
+        }
+        return false;
+    };
+    MuResult r = muRun(c);
+    const bool there = S >= 0 && r.end.systems[size_t(S)].space[size_t(f)].count(UnitType::Carrier) == 1;
+    const bool one = uiData.size() >= 4 && uiData[0] == A && uiData[2] == int(UnitType::Carrier) && uiData[3] == 1;
+    report("1 Captain Mendosa's ship is on the move screen", r.setUp && r.acted && asked && moveAsked && one && uiWhy.empty() && there,
+           std::string(asked ? "Mendosa asked" : "Mendosa NOT asked") + (one ? ", the carrier picked (1)" : ", the carrier NOT on the screen") +
+               (uiWhy.empty() ? "" : " (" + uiWhy + ")") + (there ? ", it arrived" : ", it did NOT arrive"));
+    std::printf("mendosaui: %d cases, %d wrong\n", done, bad);
+    return bad ? 0 : done;
+}
+
 int dhwCheck(const std::string&) {
     using namespace ti;
     int bad = 0, done = 0;
@@ -9060,6 +9250,311 @@ int warCheck(const std::string& outDir) {
                        ", tokens " + std::to_string(before) + " -> " + std::to_string(after) + (r.refused.empty() ? "" : ", REFUSED: " + r.refused[0]));
     }
     std::printf("warcheck: %d cases, %d wrong\n", done, bad);
+    return bad == 0 ? done : 0;
+}
+
+// (0.91.17, GitHub pull request #17 by nellthu - GitHub #16: "I should have the option to distribute them in any way between all planets which have units that
+// contributed to the production value total") TI4_UITEST_ONLY=prodsplit: the Arborec with 1 Letani Warrior on planet A, 3 on B and
+// planet C (theirs) with nothing that produces, in one system. The rules: A and B take the new ground forces, split any way; C
+// never; the split must add up; Mitosis (fixes 61): a space dock alone on C doesn't let infantry go there (a mech may). The game: a
+// tactical action there produces 4 infantry split 2 / 2. The screen: the production wheel, X opens the Distribute page, the split
+// comes back in the answer.
+int prodSplitCheck(const std::string& outDir) {
+    using namespace ti;
+    int bad = 0, done = 0;
+    auto report = [&](const char* name, bool ok, const std::string& what) {
+        std::printf("prodsplit: %s - %s: %s\n", name, what.c_str(), ok ? "OK" : "WRONG");
+        bad += ok ? 0 : 1;
+        ++done;
+    };
+    const int f = 1;
+    const int INF = int(UnitType::Infantry), MECH = int(UnitType::Mech);
+    int X = -1, A = -1, B = -1, C = -1;
+    bool activated = false, produced = false;
+    std::string why;
+    auto plan = [&](int inf, int mech, int main, std::vector<int> groups) {
+        std::vector<int> v(size_t(kUnitTypes) + 1, 0);
+        v[size_t(INF)] = inf;
+        v[size_t(MECH)] = mech;
+        v[kUnitTypes] = main;
+        v.insert(v.end(), groups.begin(), groups.end());
+        return v;
+    };
+    MuCase c;
+    c.name = "prodsplit";
+    c.fixes = 61;
+    c.factions = {-1, findFaction("arborec"), -1, -1, -1, -1};
+    c.act = 0;  // a tactical action
+    c.setup = [&](Game& g) {
+        X = -1;
+        for (size_t s = 0; s < g.systems.size() && X < 0; ++s) {
+            const SystemState& ts = g.systems[s];
+            if (ts.offBoard || ts.isHyperlane() || ts.home >= 0 || int(s) == g.mecatol() || isAnomaly(g, int(s)) || ts.planets.size() != 3) continue;
+            bool empty = true;
+            for (int q = 0; q < kSides; ++q) {
+                if (!ts.space[size_t(q)].empty()) empty = false;
+                for (int16_t x : ts.planets)
+                    if (!g.planets[size_t(x)].units[size_t(q)].empty() || g.planets[size_t(x)].owner >= 0 || isDMZ(g, x)) empty = false;
+            }
+            if (empty) X = int(s);
+        }
+        if (X < 0) return false;
+        A = g.systems[size_t(X)].planets[0];
+        B = g.systems[size_t(X)].planets[1];
+        C = g.systems[size_t(X)].planets[2];
+        for (int x : {A, B, C}) g.planets[size_t(x)].owner = int8_t(f);
+        g.planets[size_t(A)].units[f].add(UnitType::Infantry, 1);
+        g.planets[size_t(B)].units[f].add(UnitType::Infantry, 3);
+        g.players[f].tactic = std::max<int>(g.players[f].tactic, 2);
+        g.players[f].tradeGoods = int8_t(std::max<int>(g.players[f].tradeGoods, 6));  // (4 infantry cost 2)
+        // ---- the rules
+        const int cap = productionCapacity(g, f, X);
+        std::vector<int> dest = groundForceDestinations(g, f, X);
+        std::sort(dest.begin(), dest.end());
+        std::vector<int> ab = {A, B};
+        std::sort(ab.begin(), ab.end());
+        report("destinations: the planets with Letani, not C", dest == ab && cap == 4,
+               std::to_string(dest.size()) + " destinations, production " + std::to_string(cap));
+        auto check = [&](const std::vector<int>& v, const Game& gg) { return checkProducePlan(gg, f, X, v, 4, 0, false, true); };
+        std::string e = check(plan(4, 0, B, {}), g);
+        report("all 4 on B (one planet, as before)", e.empty(), e.empty() ? "allowed" : e);
+        e = check(plan(4, 0, A, {A, 2, 0, B, 2, 0}), g);
+        report("2 on A, 2 on B", e.empty(), e.empty() ? "allowed" : e);
+        e = check(plan(4, 0, A, {A, 1, 0, B, 3, 0}), g);
+        report("1 on A, 3 on B", e.empty(), e.empty() ? "allowed" : e);
+        e = check(plan(4, 0, A, {A, 2, 0, C, 2, 0}), g);
+        report("2 on C (nothing produces there) refused", !e.empty(), e.empty() ? "ALLOWED" : e);
+        e = check(plan(4, 0, A, {A, 2, 0, B, 1, 0}), g);
+        report("a split short of the count refused", !e.empty(), e.empty() ? "ALLOWED" : e);
+        e = check(plan(4, 0, A, {A, 2, 0, A, 2, 0}), g);
+        report("the same planet twice refused", !e.empty(), e.empty() ? "ALLOWED" : e);
+        Game docked = g;  // Mitosis: a space dock alone on C
+        docked.planets[size_t(C)].units[f].add(UnitType::SpaceDock, 1);
+        e = check(plan(4, 0, A, {A, 2, 0, C, 2, 0}), docked);
+        report("Mitosis (fixes 61): infantry on C with a space dock only refused", !e.empty(), e.empty() ? "ALLOWED" : e);
+        e = check(plan(3, 1, A, {A, 3, 0, C, 0, 1}), docked);
+        report("Mitosis: a mech on C with the space dock allowed", e.empty(), e.empty() ? "allowed" : e);
+        docked.fixes = 60;
+        e = check(plan(4, 0, A, {A, 2, 0, C, 2, 0}), docked);
+        report("Mitosis before fixes 61 (older saves): as it was", e.empty(), e.empty() ? "allowed" : e);
+        // ---- the screen: the wheel, 4 infantry, X - the Distribute page, 2 moved to the other planet
+        Decision d;
+        d.player = f;
+        d.kind = DecisionKind::Produce;
+        d.tag = Tag::Production;
+        d.prompt = "Produce units in " + std::string(g.systems[size_t(X)].d().name) + "?";
+        d.context = "Up to 4 units.";
+        d.system = X;
+        d.amount = 4;
+        d.reclaim = true;
+        const Game* gp = &g;
+        const int sysX = X;
+        d.validate = [gp, sysX, who = f](const Answer& a) { return checkProducePlan(*gp, who, sysX, a.data, 4, 0, false, true); };
+        MapView map;
+        map.setViewport(Rect{0, 22, 420, 430});
+        map.setCursor(g, X);
+        std::unique_ptr<DecisionUI> ui = makeDecisionUI(g, d, map);
+        auto press = [&](Btn b) {
+            Input in;
+            in.beginFrame();
+            in.handle(b, true, 100);
+            return ui->update(in, 100);
+        };
+        for (int k = 0; k < 14 && (ui->answer().data.size() <= size_t(INF) || ui->answer().data[size_t(INF)] == 0); ++k) {
+            press(Btn::Up);  // (one more of the unit picked; back down and the next unit when it isn't the infantry)
+            if (ui->answer().data.size() > size_t(INF) && ui->answer().data[size_t(INF)] == 1) break;
+            press(Btn::Down);
+            press(Btn::Right);
+        }
+        for (int k = 0; k < 3; ++k) press(Btn::Up);
+        if (!outDir.empty()) saveUi(g, *ui, map, outDir + "/prodsplit_wheel_all.ppm");
+        press(Btn::X);  // Distribute: the rows are the main planet's (the rest), then the other one's
+        press(Btn::Down);
+        press(Btn::Right);
+        press(Btn::Right);
+        if (!outDir.empty()) saveUi(g, *ui, map, outDir + "/prodsplit_distribute.ppm");
+        press(Btn::B);  // back to the wheel
+        if (!outDir.empty()) saveUi(g, *ui, map, outDir + "/prodsplit_wheel_split.ppm");
+        const bool confirmed = press(Btn::Start);
+        const Answer a = ui->answer();
+        const std::vector<GfDrop> drops = producedGroundForces(a.data);
+        int onA = 0, onB = 0;
+        for (const GfDrop& x : drops) {
+            if (x.planet == A) onA += x.inf;
+            else if (x.planet == B) onB += x.inf;
+            else onA += 100;  // (anywhere else: wrong)
+        }
+        report("the screen: 4 infantry, Distribute 2 to the other planet", confirmed && a.data[size_t(INF)] == 4 && onA == 2 && onB == 2,
+               std::string(confirmed ? "confirmed" : "NOT confirmed") + ", " + std::to_string(onA) + " on A, " + std::to_string(onB) + " on B, " +
+                   std::to_string(a.data.size()) + " numbers");
+        return true;
+    };
+    c.drive = [&](const Game& g, const Decision& d, Answer& a) {
+        if (d.player != f) return false;
+        if (d.tag == Tag::Activate && !activated) {
+            activated = true;
+            a = Answer{};
+            a.picks = {X};
+            return true;
+        }
+        if (d.tag == Tag::ActivateConfirm && activated) {
+            a = Answer{};
+            a.picks = {1};
+            return true;
+        }
+        if (d.kind == DecisionKind::Move && d.tag == Tag::Movement && activated) {
+            a = Answer{};
+            return true;
+        }
+        if (d.kind == DecisionKind::Produce && activated && !produced && d.system == X) {
+            produced = true;
+            a = Answer{};
+            a.data = plan(4, 0, A, {A, 2, 0, B, 2, 0});
+            if (d.validate) why = d.validate(a);
+            return true;
+        }
+        return false;
+    };
+    MuResult r;
+    for (uint32_t k = 0; k < 40 && !r.setUp; ++k) {
+        bad = done = 0;
+        activated = produced = false;
+        r = muRun1(c, 4040 + k * 97);
+    }
+    if (!r.setUp) {
+        std::printf("prodsplit: no board with a free 3-planet system\n");
+        return 0;
+    }
+    const Game& g = r.end;
+    const int endA = g.planets[size_t(A)].units[f].count(UnitType::Infantry), endB = g.planets[size_t(B)].units[f].count(UnitType::Infantry),
+              endC = g.planets[size_t(C)].units[f].count(UnitType::Infantry);
+    std::string line;
+    for (const std::string& l : r.log)
+        if (l.find(" produces ") != std::string::npos) line = l;
+    report("the game: a tactical action produces 4 infantry, 2 on A and 2 on B", produced && why.empty() && endA == 3 && endB == 5 && endC == 0,
+           std::string(produced ? "asked" : "NOT asked") + (why.empty() ? "" : " (refused: " + why + ")") + ", A " + std::to_string(endA) + ", B " +
+               std::to_string(endB) + ", C " + std::to_string(endC) + " - \"" + line + "\"" + (r.refused.empty() ? "" : ", REFUSED: " + r.refused[0]));
+    std::printf("prodsplit: %d cases, %d wrong\n", done, bad);
+    return bad == 0 ? done : 0;
+}
+
+// (0.91.17, pull request #17) TI4_UITEST_ONLY=splitfx: the effects that move the new ground forces afterwards, with them split.
+// Trilossa Aun Mirik (the Argent agent): the Argent produce 2 infantry in X (3 planets, all theirs), 1 on A and 1 on B (a space dock
+// on each); the agent moves both to C - one from each planet (before #17 only the planet named in the answer was looked at, so 1
+// of the 2). Lakoe's Roots (sim/tf_checks.cpp tfSplitCheck): 2 mechs, 1 on A and 1 on B - each offered, each from its own planet.
+int tfSplitCheck(const std::string& outDir);  // sim/tf_checks.cpp
+int prodSplitFx(const std::string& outDir) {
+    using namespace ti;
+    int bad = 0, done = 0;
+    auto report = [&](const char* name, bool ok, const std::string& what) {
+        std::printf("splitfx: %s - %s: %s\n", name, what.c_str(), ok ? "OK" : "WRONG");
+        bad += ok ? 0 : 1;
+        ++done;
+    };
+    const int f = 1;
+    const int INF = int(UnitType::Infantry);
+    int X = -1, A = -1, B = -1, C = -1;
+    bool activated = false, produced = false, agentAsked = false, whereAsked = false;
+    std::string why;
+    MuCase c;
+    c.name = "splitfx";
+    c.fixes = 61;
+    c.factions = {-1, findFaction("argent"), -1, -1, -1, -1};
+    c.act = 0;  // a tactical action
+    c.setup = [&](Game& g) {
+        X = -1;
+        for (size_t s = 0; s < g.systems.size() && X < 0; ++s) {
+            const SystemState& ts = g.systems[s];
+            if (ts.offBoard || ts.isHyperlane() || ts.home >= 0 || int(s) == g.mecatol() || isAnomaly(g, int(s)) || ts.planets.size() != 3) continue;
+            bool empty = true;
+            for (int q = 0; q < kSides; ++q) {
+                if (!ts.space[size_t(q)].empty()) empty = false;
+                for (int16_t x : ts.planets)
+                    if (!g.planets[size_t(x)].units[size_t(q)].empty() || g.planets[size_t(x)].owner >= 0 || isDMZ(g, x)) empty = false;
+            }
+            if (empty) X = int(s);
+        }
+        if (X < 0) return false;
+        A = g.systems[size_t(X)].planets[0];
+        B = g.systems[size_t(X)].planets[1];
+        C = g.systems[size_t(X)].planets[2];
+        for (int x : {A, B, C}) g.planets[size_t(x)].owner = int8_t(f);
+        g.planets[size_t(A)].units[f].add(UnitType::SpaceDock, 1);
+        g.planets[size_t(B)].units[f].add(UnitType::SpaceDock, 1);
+        g.players[f].tactic = std::max<int>(g.players[f].tactic, 2);
+        g.players[f].tradeGoods = int8_t(std::max<int>(g.players[f].tradeGoods, 6));
+        muLeader(g, f, kAgent, kReady);
+        return true;
+    };
+    c.drive = [&](const Game&, const Decision& d, Answer& a) {
+        if (d.player != f) return false;
+        if (d.tag == Tag::Activate && !activated) {
+            activated = true;
+            a = Answer{};
+            a.picks = {X};
+            return true;
+        }
+        if (d.tag == Tag::ActivateConfirm && activated) {
+            a = Answer{};
+            a.picks = {1};
+            return true;
+        }
+        if (d.kind == DecisionKind::Move && d.tag == Tag::Movement && activated) {
+            a = Answer{};
+            return true;
+        }
+        if (d.kind == DecisionKind::Produce && activated && !produced && d.system == X) {
+            produced = true;
+            a = Answer{};
+            a.data.assign(size_t(kUnitTypes) + 1, 0);
+            a.data[size_t(INF)] = 2;
+            a.data[kUnitTypes] = A;
+            a.data.insert(a.data.end(), {A, 1, 0, B, 1, 0});
+            if (d.validate) why = d.validate(a);
+            return true;
+        }
+        if (d.tag == Tag::Faction && d.ability == int(Ab::ArgentAgent)) {
+            a = Answer{};
+            if (d.prompt.rfind("Exhaust", 0) == 0) {
+                agentAsked = true;
+                a.picks = {1};
+                return true;
+            }
+            if (d.prompt.find("which planet") != std::string::npos) {
+                whereAsked = true;
+                a.picks = {C};
+                return true;
+            }
+            for (const Option& o : d.options)  // "how many go to C?": both infantry
+                if (o.id == INF * 16 + 2) a.picks = {o.id};
+            return !a.picks.empty();
+        }
+        return false;
+    };
+    MuResult r;
+    for (uint32_t k = 0; k < 40 && !r.setUp; ++k) {
+        activated = produced = agentAsked = whereAsked = false;
+        r = muRun1(c, 5050 + k * 97);
+    }
+    if (!r.setUp) {
+        std::printf("splitfx: no board with a free 3-planet system\n");
+        return 0;
+    }
+    const Game& g = r.end;
+    const int endA = g.planets[size_t(A)].units[f].count(UnitType::Infantry), endB = g.planets[size_t(B)].units[f].count(UnitType::Infantry),
+              endC = g.planets[size_t(C)].units[f].count(UnitType::Infantry);
+    std::string line;
+    for (const std::string& l : r.log)
+        if (l.find(" produces ") != std::string::npos) line = l;
+    report("Trilossa Aun Mirik: 2 new infantry split between A and B, both moved to C",
+           produced && why.empty() && agentAsked && whereAsked && endA == 0 && endB == 0 && endC == 2,
+           std::string(produced ? "produced" : "NOT produced") + (why.empty() ? "" : " (refused: " + why + ")") + ", agent " +
+               (agentAsked ? "offered" : "NOT offered") + ", A " + std::to_string(endA) + ", B " + std::to_string(endB) + ", C " + std::to_string(endC) +
+               " - \"" + line + "\"" + (r.refused.empty() ? "" : ", REFUSED: " + r.refused[0]));
+    const int tf = tfSplitCheck(outDir);
+    if (tf <= 0) ++bad;
+    done += std::max(tf, 1);
+    std::printf("splitfx: %d cases, %d wrong\n", done, bad);
     return bad == 0 ? done : 0;
 }
 
@@ -12412,6 +12907,113 @@ int cabalCheck(const std::string&) {
         else
             report("12 Production limit without it", r.acted && !r.refused.empty(), std::string(r.refused.empty() ? "ALLOWED" : "refused"));
     }
+    // ---- 11b / 11c. (GitHub #19, 0.91.15) the reporter's mix: a carrier, mechs, 2 infantry and 2 fighters - 2 over the limit,
+    // the 2 that don't count being fighters / infantry (11b allowed); one more ship (11c) is over the limit
+    for (int extra = 0; extra <= 1; ++extra) {
+        int home = -1, cap = 0;
+        MuCase c;
+        c.fixes = lvl;
+        c.name = extra ? "molds flesh mix over" : "molds flesh mix";
+        c.factions = {-1, C, SOL};
+        c.act = 0;
+        c.setup = [&](Game& g) {
+            home = g.players[f].homeSystem;
+            muLeader(g, f, kCommander, kReady);
+            return dockPlanetOf(g, f, home) >= 0;
+        };
+        c.atActSet = [&](Game& g) {
+            freeTokens(g, f, 8);
+            g.players[f].tradeGoods = 20;
+            cap = productionCapacity(g, f, home);
+        };
+        auto mv = moveDrive(f, [&] { return home; }, [] { return std::vector<int>{}; });
+        c.drive = [&](const Game& g, const Decision& d, Answer& a) {
+            if (d.player == f && d.kind == DecisionKind::Produce) {
+                a = Answer{};
+                a.data.assign(size_t(kUnitTypes) + 1, 0);
+                a.data[size_t(CV)] = 1;
+                a.data[size_t(UnitType::Mech)] = std::max(0, cap - 3);
+                a.data[size_t(CA)] = extra;
+                a.data[size_t(IN)] = 2;
+                a.data[size_t(UnitType::Fighter)] = 2;
+                a.data[size_t(kUnitTypes)] = dockPlanetOf(g, f, home);
+                return true;
+            }
+            return mv(g, d, a);
+        };
+        MuResult r = muRun(c);
+        if (!extra)
+            report("11b #19: ships, mechs, 2 infantry, 2 fighters", r.acted && r.refused.empty() && lineWith(r, "Vuil'raith produces"),
+                   "limit " + std::to_string(cap) + ", " + std::to_string(cap + 2) + " units: " + (r.refused.empty() ? "allowed" : "REFUSED (" + r.refused.front() + ")"));
+        else
+            report("11c #19: one more ship", r.acted && !r.refused.empty(), std::string(r.refused.empty() ? "ALLOWED" : "refused"));
+    }
+    // ---- 11d / 11e. (0.91.15, GitHub #16) ground forces produced in a system where 2 planets have space docks may be split
+    // between them (rules 60): 3 infantry and 1 mech, 2 infantry on the first planet, the rest on the second; at rules 59 the
+    // split is refused; (0.91.17) at rules 61 too - pull request #17's split on the production screen replaced it, kept for the games
+    // at rules 60 that used it
+    for (int lv : {60, 59, 61}) {
+        int S = -1, X = -1, Y = -1, ix = 0, iy = 0, mx = 0, my = 0, asks = 0;
+        MuCase c;
+        c.fixes = lv;
+        c.name = lv == 60 ? "split ground forces" : lv == 59 ? "split ground forces 59" : "split ground forces 61";
+        c.factions = {-1, C, SOL};
+        c.act = 0;
+        c.setup = [&](Game& g) {
+            for (size_t s2 = 0; s2 < g.systems.size() && S < 0; ++s2) {
+                const SystemState& sy = g.systems[s2];
+                if (sy.home >= 0 || sy.planets.size() < 2 || sy.d().anomalies) continue;
+                bool free = true;
+                for (int16_t x : sy.planets) free = free && g.planets[size_t(x)].owner < 0 && !isStation(g, x);
+                if (!free) continue;
+                S = int(s2);
+                X = sy.planets[0];
+                Y = sy.planets[1];
+            }
+            if (S < 0) return false;
+            for (int x : {X, Y}) {
+                g.planets[size_t(x)].owner = int8_t(f);
+                g.planets[size_t(x)].units[f].add(UnitType::SpaceDock, 1);
+            }
+            g.systems[size_t(S)].space[f].add(UnitType::Carrier, 1);
+            return true;
+        };
+        c.atActSet = [&](Game& g) {
+            freeTokens(g, f, 8);
+            g.players[f].tradeGoods = 20;
+        };
+        auto mv = moveDrive(f, [&] { return S; }, [] { return std::vector<int>{}; });
+        c.drive = [&](const Game& g, const Decision& d, Answer& a) {
+            if (d.player == f && d.kind == DecisionKind::Produce) {
+                a = Answer{};
+                a.data.assign(size_t(kUnitTypes) + 1, 0);
+                a.data[size_t(IN)] = 3;
+                a.data[size_t(UnitType::Mech)] = 1;
+                a.data[size_t(kUnitTypes)] = kProduceSplit;
+                return true;
+            }
+            if (d.player == f && d.tag == Tag::UseTech && d.prompt.find("Self-Assembly Routines") != std::string::npos) return pickOne(a, -1);
+            if (d.player == f && d.kind == DecisionKind::Pick && d.tag == Tag::Production && d.prompt.find("How many of the new") == 0) {
+                ++asks;
+                return pickOne(a, d.prompt.find("Infantry") != std::string::npos ? 2 : 0);
+            }
+            return mv(g, d, a);
+        };
+        MuResult r = muRun(c);
+        if (X >= 0) {
+            ix = r.end.planets[size_t(X)].units[f].count(UnitType::Infantry), mx = r.end.planets[size_t(X)].units[f].count(UnitType::Mech);
+            iy = r.end.planets[size_t(Y)].units[f].count(UnitType::Infantry), my = r.end.planets[size_t(Y)].units[f].count(UnitType::Mech);
+        }
+        const std::string where = "first planet " + std::to_string(ix) + " infantry / " + std::to_string(mx) + " mech, second " + std::to_string(iy) +
+                                  " / " + std::to_string(my);
+        if (lv == 61)
+            report("11f the 0.91.15 split form at rules 61: refused", r.acted && !r.refused.empty(), std::string(r.refused.empty() ? "ALLOWED" : "refused"));
+        else if (lv == 60)
+            report("11d #16: new ground forces split between 2 planets", r.acted && r.refused.empty() && asks == 2 && ix == 2 && mx == 0 && iy == 1 && my == 1,
+                   std::to_string(asks) + " questions, " + where);
+        else
+            report("11e #16 at rules 59: no split", r.acted && !r.refused.empty(), std::string(r.refused.empty() ? "ALLOWED" : "refused"));
+    }
     // ---- 13. It Feeds on Carrion: each other player rolls for each non-fighter ship in or next to a dimensional tear; 1-3:
     // captured
     {
@@ -12429,18 +13031,22 @@ int cabalCheck(const std::string&) {
             return true;
         };
         MuResult r = muRun(c);
-        int dice = 0, low = 0;
+        int dice = 0, low = 0, starsRight = 0, said = -1;
         const int i = firstIdx(r, "Sol - It Feeds on Carrion");
         if (i >= 0) {
             const std::string& l = r.log[size_t(i)];
             const size_t a = l.find(": "), b = l.rfind(" = ");
             std::string s = l.substr(a + 2, b - a - 2);
+            said = std::atoi(l.c_str() + b + 3);  // (0.91.15, GitHub #20: "= N hits" counts the captures)
             for (size_t p = 0; p < s.size();) {
                 while (p < s.size() && s[p] == ' ') ++p;
                 if (p >= s.size()) break;
                 const int v = std::atoi(s.c_str() + p);
                 ++dice;
                 if (v <= 3) ++low;
+                while (p < s.size() && s[p] != ' ' && s[p] != '*') ++p;
+                const bool star = p < s.size() && s[p] == '*';
+                starsRight += star == (v <= 3) ? 1 : 0;  // a star on each 1-3 and on nothing else
                 while (p < s.size() && s[p] != ' ') ++p;
             }
         }
@@ -12452,9 +13058,10 @@ int cabalCheck(const std::string&) {
                 for (int16_t a : r.atAct.systems[s].adj) zone = zone || dimensionalTear(r.atAct, a);
                 if (zone) ships += r.atAct.systems[s].space[o].nonFighterShips();
             }
-        report("13 It Feeds on Carrion", r.acted && ships > 0 && dice == ships && capd == low,
+        report("13 It Feeds on Carrion", r.acted && ships > 0 && dice == ships && capd == low && said == low && starsRight == dice,
                std::to_string(dice) + " dice for Sol's " + std::to_string(ships) + " ships in or next to a tear, " + std::to_string(low) + " of 1-3, " +
-                   std::to_string(capd) + " captured");
+                   std::to_string(capd) + " captured; the log says " + std::to_string(said) + " hits, " +
+                   (starsRight == dice ? "the stars on the 1-3s" : "STARS ON THE WRONG DICE"));
     }
     // ---- 14. Crucible: after you activate a system - no gravity rift rolls this movement; your ships that move out of or
     // through a gravity rift get an additional +1 move instead (a dreadnought reaches 3 systems away through a rift)
@@ -45961,9 +46568,11 @@ int cymiaeCheck(const std::string&) {
     }
     // ---- 15. Unholy Abomination II: "After this unit is destroyed, roll 1 die. If the result is 6 or greater, place the unit on this
     // card. At the start of your turn, place each unit that is on this card on a planet you control, if able" - 2 on the card come
-    // back - (fixes 28, owner 2026-11-15: as AsyncTI4) one at a time, a planet each: 1 on a non-home planet, 1 elsewhere
+    // back - (fixes 28, owner 2026-11-15: as AsyncTI4) one at a time, a planet each: 1 on a non-home planet, 1 elsewhere.
+    // (0.91.17) counted as what each planet GAINS at the start of the turn: the Cymiae's Autonetic Memory may already have grown an
+    // infantry on that planet earlier in the round (a Politics secondary: "grows 1 infantry on Mehar Xull instead of a card")
     {
-        int P = -1, asked = 0;
+        int P = -1, Q = -1, asked = 0, pBefore = -1, qBefore = -1;
         MuCase c = kase("unholy abomination ii");
         c.actor = f;
         c.actPick = stratPick;
@@ -45978,19 +46587,28 @@ int cymiaeCheck(const std::string&) {
             return true;
         };
         c.driveEarly = true;
-        c.drive = [&](const Game&, const Decision& d, Answer& a) {
+        c.drive = [&](const Game& gq, const Decision& d, Answer& a) {
             if (d.player == f && d.tag == Tag::Faction && d.ability == int(Ab::InfantryReturn)) {
-                if (++asked == 1) return pickOne(a, has(d, P) ? P : d.options[0].id);
+                if (++asked == 1) {
+                    pBefore = gq.planets[size_t(P)].units[f].count(UnitType::Infantry);
+                    return pickOne(a, has(d, P) ? P : d.options[0].id);
+                }
                 for (const Option& op : d.options)
-                    if (op.id != P) return pickOne(a, op.id);
+                    if (op.id != P) {
+                        Q = op.id;
+                        qBefore = gq.planets[size_t(Q)].units[f].count(UnitType::Infantry);
+                        return pickOne(a, op.id);
+                    }
                 return false;
             }
             return false;
         };
         MuResult r = muRun(c);
-        const int inf = P >= 0 ? r.end.planets[size_t(P)].units[f].count(UnitType::Infantry) : 0;
-        report("15 Unholy Abomination II", r.acted && asked == 2 && inf == 1,
-               "asked " + std::to_string(asked) + " time(s) (2), " + std::to_string(inf) + " infantry on the first planet chosen (1 - the other goes elsewhere)");
+        const int gainP = P >= 0 && pBefore >= 0 ? r.atAct.planets[size_t(P)].units[f].count(UnitType::Infantry) - pBefore : -1;
+        const int gainQ = Q >= 0 && qBefore >= 0 ? r.atAct.planets[size_t(Q)].units[f].count(UnitType::Infantry) - qBefore : -1;
+        report("15 Unholy Abomination II", r.acted && asked == 2 && gainP == 1 && gainQ == 1,
+               "asked " + std::to_string(asked) + " time(s) (2), +" + std::to_string(gainP) + " infantry on the first planet chosen, +" + std::to_string(gainQ) +
+                   " on the second (1 each)");
     }
     // ---- 16. Revenant (mech): "At the start of each ground combat round, if this planet contains no more than 1 of your mechs,
     // repair this unit" - Sol lands 4 infantry on a planet held by 1 damaged Cymiae mech
@@ -56408,6 +57026,60 @@ int deepwroughtCheck(const std::string&) {
                std::string(asked ? "offered" : "NOT offered") + (hasTechK(r.end, o, "hm") ? ", Sol researched Hyper Metabolism" : ", NO Hyper Metabolism") +
                    (inf ? ", an infantry coexisting on Sol's planet" : ", NO infantry"));
     }
+    // ---- 9c. (0.91.15, rules 60, GitHub #15) Doctor Carrina's infantry only goes where Sol has units: P (Sol's, empty) isn't
+    // offered, Q (Sol's, with only a Sol space dock - structures coexist by themselves) is
+    {
+        int P = -1, Q = -1;
+        bool askedWhere = false, offeredP = false, offeredQ = false;
+        MuCase c = kase("carrina 60");
+        c.fixes = 60;
+        c.actor = o;
+        c.driveEarly = true;
+        c.actPick = techAction;
+        c.setup = [&](Game& g) {
+            const int S = plainNext(g, g.players[o].homeSystem);
+            if (S < 0) return false;
+            P = g.systems[size_t(S)].planets[0];
+            g.planets[size_t(P)].owner = int8_t(o);
+            for (size_t s2 = 0; s2 < g.systems.size() && Q < 0; ++s2) {
+                if (int(s2) == S || g.systems[s2].home >= 0) continue;
+                for (int16_t x : g.systems[s2].planets)
+                    if (g.planets[size_t(x)].owner < 0 && !isHomePlanet(g, x) && !isStation(g, x)) {
+                        Q = x;
+                        break;
+                    }
+            }
+            if (Q < 0) return false;
+            g.planets[size_t(Q)].owner = int8_t(o);
+            g.planets[size_t(Q)].units[o].add(UnitType::SpaceDock, 1);
+            g.players[o].techs.clear();
+            giveTech(g, o, "nm");
+            return true;
+        };
+        c.atActSet = [&](Game& g) { exhaustAll(g, o); };
+        auto pickTech = techFor(o);
+        c.drive = [&](const Game& g, const Decision& d, Answer& a) {
+            if (pickTech(g, d, a)) return true;
+            if (d.player == o && d.tag == Tag::Research && d.kind == DecisionKind::Pick) return pickOne(a, has(d, findTech("hm")) ? findTech("hm") : d.options[0].id);
+            if (d.player == o && d.tag == Tag::ExtraResearch) return pickOne(a, 0);
+            if (d.player == f && d.tag == Tag::Faction && d.ability == int(Ab::DeepwroughtAgent)) {
+                if (d.prompt.find("which of") != std::string::npos) {
+                    askedWhere = true;
+                    offeredP = has(d, P);
+                    offeredQ = has(d, Q);
+                    return pickOne(a, offeredQ ? Q : d.options[0].id);
+                }
+                return pickOne(a, 1);
+            }
+            if (d.tag == Tag::SecondaryUse) return pickOne(a, 0);
+            return false;
+        };
+        MuResult r = techRun(c, o);
+        const bool inf = Q >= 0 && r.end.planets[size_t(Q)].units[f].count(UnitType::Infantry) == 1;
+        report("9c Doctor Carrina (rules 60): only where Sol has units", r.acted && askedWhere && !offeredP && offeredQ && inf,
+               std::string(askedWhere ? "asked where" : "NOT asked where") + (offeredP ? ", the EMPTY planet offered" : ", the empty planet not offered") +
+                   (offeredQ ? ", the planet with Sol's space dock offered" : ", the space dock planet NOT offered") + (inf ? ", the infantry placed there" : ""));
+    }
     // ---- 9b. Doctor Carrina when Sol could do without (owner 2026-11-14: "closest with the rules, but makes sense to implement"
     // - the card's notes: "You can ignore a prerequisite even if you can already meet the prerequisite"): Sol researches Hyper
     // Metabolism with a green specialty planet; the Deepwrought exhaust Carrina, Sol takes it - the planet stays ready
@@ -59642,8 +60314,11 @@ int dsplicerCheck(const std::string&) {
                                 g.systems[size_t(X)].space[c].count(UnitType::Destroyer), g.activeSystem, W);
                 moved = true;
             } else if (moved && d.player == n && d.tag == Tag::Faction && d.ability == int(Ab::Alastor)) {
+                // (0.91.17) all of them fight: since fixes 27 the question is "how many ... fight?" (the option id is the count), so
+                // the old answer 1 ("Yes") sent 1 of the 2 - the Splicer hit it and the other one, waiting aside, wasn't counted
                 a = Answer{};
                 a.picks = {1};
+                for (const Option& o : d.options) a.picks[0] = std::max(a.picks[0], o.id);
             } else if (moved && d.player == c && d.tag == Tag::Faction && d.ability == int(Ab::DimensionalSplicer)) {
                 if (d.prompt.find("before Assault Cannon") != std::string::npos) {
                     asked = true;
@@ -60393,39 +61068,41 @@ int runUiTest(const std::string& outDir) {
         if (std::string(only) == "celdauri") return celdauriCheck(outDir) > 0 ? 0 : 1;       // Celdauri review (Discordant Stars)
         if (std::string(only) == "cheiran") return cheiranCheck(outDir) > 0 ? 0 : 1;         // Cheiran review (Discordant Stars)
         if (std::string(only) == "cymiae") return cymiaeCheck(outDir) > 0 ? 0 : 1;
-        if (std::string(only) == "teconstruct") return teconstructCheck(outDir) > 0 ? 0 : 1;  // the owner's TE Construction bug
-        if (std::string(only) == "dihmohn") return dihmohnCheck(outDir) > 0 ? 0 : 1;          // Dih-Mohn review (Discordant Stars)
-        if (std::string(only) == "florzen") return florzenCheck(outDir) > 0 ? 0 : 1;          // Florzen review (Discordant Stars)
-        if (std::string(only) == "freesystems") return freesystemsCheck(outDir) > 0 ? 0 : 1;  // Free Systems review (Discordant Stars)
-        if (std::string(only) == "ghemina") return gheminaCheck(outDir) > 0 ? 0 : 1;          // Ghemina review (Discordant Stars)
-        if (std::string(only) == "ghoti") return ghotiCheck(outDir) > 0 ? 0 : 1;              // Ghoti review (Discordant Stars)
-        if (std::string(only) == "gledge") return gledgeCheck(outDir) > 0 ? 0 : 1;            // Gledge review (Discordant Stars)
-        if (std::string(only) == "khrask") return khraskCheck(outDir) > 0 ? 0 : 1;            // L'tokk Khrask review (Discordant Stars)
-        if (std::string(only) == "kjalengard") return kjalengardCheck(outDir) > 0 ? 0 : 1;    // Berserkers of Kjalengard review (Discordant Stars)
-        if (std::string(only) == "kollecc") return kolleccCheck(outDir) > 0 ? 0 : 1;    // Kollecc Society review (Discordant Stars)
-        if (std::string(only) == "kolume") return kolumeCheck(outDir) > 0 ? 0 : 1;      // Monks of Kolume review (Discordant Stars)
-        if (std::string(only) == "kortali") return kortaliCheck(outDir) > 0 ? 0 : 1;    // Kortali Tribunal review (Discordant Stars)
-        if (std::string(only) == "kyro") return kyroCheck(outDir) > 0 ? 0 : 1;          // Kyro Sodality review (Discordant Stars)
-        if (std::string(only) == "lanefir") return lanefirCheck(outDir) > 0 ? 0 : 1;    // Lanefir Remnants review (Discordant Stars)
-        if (std::string(only) == "lizho") return lizhoCheck(outDir) > 0 ? 0 : 1;        // Li-Zho Dynasty review (Discordant Stars)
-        if (std::string(only) == "mirveda") return mirvedaCheck(outDir) > 0 ? 0 : 1;    // Mirveda Protectorate review (Discordant Stars)
-        if (std::string(only) == "mortheus") return mortheusCheck(outDir) > 0 ? 0 : 1;  // Glimmer of Mortheus review (Discordant Stars)
-        if (std::string(only) == "myko") return mykoCheck(outDir) > 0 ? 0 : 1;  // Myko-Mentori review (Discordant Stars)
-        if (std::string(only) == "nivyn") return nivynCheck(outDir) > 0 ? 0 : 1;  // Nivyn review (Discordant Stars)
-        if (std::string(only) == "nokar") return nokarCheck(outDir) > 0 ? 0 : 1;  // Nokar review (Discordant Stars)
-        if (std::string(only) == "olradin") return olradinCheck(outDir) > 0 ? 0 : 1;  // Olradin review (Discordant Stars)
-        if (std::string(only) == "rohdhna") return rohdhnaCheck(outDir) > 0 ? 0 : 1;  // Roh'Dhna review (Discordant Stars)
-        if (std::string(only) == "tnelis") return tnelisCheck(outDir) > 0 ? 0 : 1;  // Tnelis review (Discordant Stars)
-        if (std::string(only) == "vaden") return vadenCheck(outDir) > 0 ? 0 : 1;  // Vaden review (Discordant Stars)
-        if (std::string(only) == "vaylerian") return vaylerianCheck(outDir) > 0 ? 0 : 1;  // Vaylerian review (Discordant Stars)
-        if (std::string(only) == "veldyr") return veldyrCheck(outDir) > 0 ? 0 : 1;  // Veldyr review (Discordant Stars)
-        if (std::string(only) == "zealots") return zealotsCheck(outDir) > 0 ? 0 : 1;  // Zealots of Rhodun review (Discordant Stars)
-        if (std::string(only) == "zelian") return zelianCheck(outDir) > 0 ? 0 : 1;  // Zelian Purifier review (Discordant Stars)
-        if (std::string(only) == "crimsonstart") return crimsonStartCheck(outDir) > 0 ? 0 : 1;  // the Crimson start with their breakthrough
-        if (std::string(only) == "stations") return stationsCheck(outDir) > 0 ? 0 : 1;        // space stations and objectives (Thunder's Edge)
-        if (std::string(only) == "agentloans") return agentloansCheck(outDir) > 0 ? 0 : 1;    // agents promised in Negotiations (rules 28)
-        if (std::string(only) == "stratcards") return stratcardsCheck(outDir) > 0 ? 0 : 1;    // strategy cards played by a person
-        if (std::string(only) == "edyn") return edynCheck(outDir) > 0 ? 0 : 1;                // Edyn review (Discordant Stars)           // Cymiae review (Discordant Stars)
+        // (0.91.17) 33 checks in this list end with "return bad;" (the count of wrong cases) and now pass with "== 0 ? 0 : 1" - they had
+        // "> 0 ? 0 : 1", so a clean run said it had failed (teconstruct, dihmohn, florzen, ... edyn)
+        if (std::string(only) == "teconstruct") return teconstructCheck(outDir) == 0 ? 0 : 1;  // the owner's TE Construction bug
+        if (std::string(only) == "dihmohn") return dihmohnCheck(outDir) == 0 ? 0 : 1;          // Dih-Mohn review (Discordant Stars)
+        if (std::string(only) == "florzen") return florzenCheck(outDir) == 0 ? 0 : 1;          // Florzen review (Discordant Stars)
+        if (std::string(only) == "freesystems") return freesystemsCheck(outDir) == 0 ? 0 : 1;  // Free Systems review (Discordant Stars)
+        if (std::string(only) == "ghemina") return gheminaCheck(outDir) == 0 ? 0 : 1;          // Ghemina review (Discordant Stars)
+        if (std::string(only) == "ghoti") return ghotiCheck(outDir) == 0 ? 0 : 1;              // Ghoti review (Discordant Stars)
+        if (std::string(only) == "gledge") return gledgeCheck(outDir) == 0 ? 0 : 1;            // Gledge review (Discordant Stars)
+        if (std::string(only) == "khrask") return khraskCheck(outDir) == 0 ? 0 : 1;            // L'tokk Khrask review (Discordant Stars)
+        if (std::string(only) == "kjalengard") return kjalengardCheck(outDir) == 0 ? 0 : 1;    // Berserkers of Kjalengard review (Discordant Stars)
+        if (std::string(only) == "kollecc") return kolleccCheck(outDir) == 0 ? 0 : 1;    // Kollecc Society review (Discordant Stars)
+        if (std::string(only) == "kolume") return kolumeCheck(outDir) == 0 ? 0 : 1;      // Monks of Kolume review (Discordant Stars)
+        if (std::string(only) == "kortali") return kortaliCheck(outDir) == 0 ? 0 : 1;    // Kortali Tribunal review (Discordant Stars)
+        if (std::string(only) == "kyro") return kyroCheck(outDir) == 0 ? 0 : 1;          // Kyro Sodality review (Discordant Stars)
+        if (std::string(only) == "lanefir") return lanefirCheck(outDir) == 0 ? 0 : 1;    // Lanefir Remnants review (Discordant Stars)
+        if (std::string(only) == "lizho") return lizhoCheck(outDir) == 0 ? 0 : 1;        // Li-Zho Dynasty review (Discordant Stars)
+        if (std::string(only) == "mirveda") return mirvedaCheck(outDir) == 0 ? 0 : 1;    // Mirveda Protectorate review (Discordant Stars)
+        if (std::string(only) == "mortheus") return mortheusCheck(outDir) == 0 ? 0 : 1;  // Glimmer of Mortheus review (Discordant Stars)
+        if (std::string(only) == "myko") return mykoCheck(outDir) == 0 ? 0 : 1;  // Myko-Mentori review (Discordant Stars)
+        if (std::string(only) == "nivyn") return nivynCheck(outDir) == 0 ? 0 : 1;  // Nivyn review (Discordant Stars)
+        if (std::string(only) == "nokar") return nokarCheck(outDir) == 0 ? 0 : 1;  // Nokar review (Discordant Stars)
+        if (std::string(only) == "olradin") return olradinCheck(outDir) == 0 ? 0 : 1;  // Olradin review (Discordant Stars)
+        if (std::string(only) == "rohdhna") return rohdhnaCheck(outDir) == 0 ? 0 : 1;  // Roh'Dhna review (Discordant Stars)
+        if (std::string(only) == "tnelis") return tnelisCheck(outDir) == 0 ? 0 : 1;  // Tnelis review (Discordant Stars)
+        if (std::string(only) == "vaden") return vadenCheck(outDir) == 0 ? 0 : 1;  // Vaden review (Discordant Stars)
+        if (std::string(only) == "vaylerian") return vaylerianCheck(outDir) == 0 ? 0 : 1;  // Vaylerian review (Discordant Stars)
+        if (std::string(only) == "veldyr") return veldyrCheck(outDir) == 0 ? 0 : 1;  // Veldyr review (Discordant Stars)
+        if (std::string(only) == "zealots") return zealotsCheck(outDir) == 0 ? 0 : 1;  // Zealots of Rhodun review (Discordant Stars)
+        if (std::string(only) == "zelian") return zelianCheck(outDir) == 0 ? 0 : 1;  // Zelian Purifier review (Discordant Stars)
+        if (std::string(only) == "crimsonstart") return crimsonStartCheck(outDir) == 0 ? 0 : 1;  // the Crimson start with their breakthrough
+        if (std::string(only) == "stations") return stationsCheck(outDir) == 0 ? 0 : 1;        // space stations and objectives (Thunder's Edge)
+        if (std::string(only) == "agentloans") return agentloansCheck(outDir) == 0 ? 0 : 1;    // agents promised in Negotiations (rules 28)
+        if (std::string(only) == "stratcards") return stratcardsCheck(outDir) == 0 ? 0 : 1;    // strategy cards played by a person
+        if (std::string(only) == "edyn") return edynCheck(outDir) == 0 ? 0 : 1;                // Edyn review (Discordant Stars)           // Cymiae review (Discordant Stars)
         if (std::string(only) == "scar") return scarCheck(outDir) > 0 ? 0 : 1;               // the entropic scar (owner's bug)
         if (std::string(only) == "planettypes") return planetTypeScreens(outDir) > 0 ? 0 : 1;  // traits / specialties shown live
         if (std::string(only) == "ghom") return ghomCheck(outDir) > 0 ? 0 : 1;              // Sardakk review
@@ -60533,7 +61210,9 @@ int runUiTest(const std::string& outDir) {
         if (std::string(only) == "endturnscene") return endTurnSceneCheck(outDir) > 0 ? 0 : 1;  // (0.91.11, sim/endturn_scene.cpp)
         if (std::string(only) == "leakpips") return leakPipsCheck(outDir) > 0 ? 0 : 1;          // (0.91.11, sim/endturn_scene.cpp)
         if (std::string(only) == "legendplay") return legendPlayCheck(outDir) > 0 ? 0 : 1;      // (0.91.11, sim/endturn_scene.cpp)
-        if (std::string(only) == "issues") return issueTests(outDir) > 0 ? 0 : 1;                // (0.80.1, sim/issue_tests.cpp)
+        if (std::string(only) == "issues") return issueTests(outDir) > 0 ? 0 : 1;
+        if (std::string(only) == "olergodt") return olergodtPanel(outDir) > 0 ? 0 : 1;              // (0.91.15, GitHub #21)
+        if (std::string(only) == "splitui") return splitProduceScreen(outDir) > 0 ? 0 : 1;          // (0.91.15, GitHub #16)                // (0.80.1, sim/issue_tests.cpp)
         if (std::string(only) == "sheetdrafts") return sheetDraftScreens(outDir) > 0 ? 0 : 1;   // (the faction sheet redesign drafts)
         if (std::string(only) == "fogmock") return fogMockScreens(outDir) > 0 ? 0 : 1;          // (the fog of war mock-up)
         if (std::string(only) == "fog") return fogCheck(outDir) == 0 ? 0 : 1;                   // (0.89.88: fog of war)
@@ -60546,9 +61225,12 @@ int runUiTest(const std::string& outDir) {
         if (std::string(only) == "artcards") return artCardCheck(outDir) > 0 ? 0 : 1;  // (0.89.93) Mobius's cards
         if (std::string(only) == "tfdebug") return tfDebugCheck(outDir) > 0 ? 0 : 1;
         if (std::string(only) == "landcheck") return landCheck(outDir) > 0 ? 0 : 1;  // (0.90.03) ground forces in the activated system
+        if (std::string(only) == "prodsplit") return prodSplitCheck(outDir) > 0 ? 0 : 1;  // (0.91.17, pull request #17) ground forces split between planets
+        if (std::string(only) == "splitfx") return prodSplitFx(outDir) > 0 ? 0 : 1;  // (0.91.17) Trilossa Aun Mirik / Lakoe's Roots after a split
         if (std::string(only) == "warcheck") return warCheck(outDir) > 0 ? 0 : 1;
         if (std::string(only) == "dhwcheck") return dhwCheck(outDir) > 0 ? 0 : 1;  // (0.91.11, GitHub #12)
-        if (std::string(only) == "loancheck") return loanCheck(outDir) > 0 ? 0 : 1;  // (0.91.11, a loan paid with commodities)
+        if (std::string(only) == "loancheck") return loanCheck(outDir) > 0 ? 0 : 1;
+        if (std::string(only) == "mendosaui") return mendosaUiCheck(outDir) > 0 ? 0 : 1;  // (0.91.12, the tester: Captain Mendosa's ship)  // (0.91.11, a loan paid with commodities)
         if (std::string(only) == "scepcheck") return scepCheck(outDir) > 0 ? 0 : 1;  // (0.91.11, the Scepter of Emelpar with no token)
         if (std::string(only) == "tripcheck") return tripCheck(outDir) > 0 ? 0 : 1;  // (0.91.2, fixes 54 - R1) out of the active system and back
         if (std::string(only) == "endturn") return endTurnCheck(outDir) > 0 ? 0 : 1;  // (0.91.0) the end-of-turn step  // (0.89.88) the Twilight's Fall debug pass

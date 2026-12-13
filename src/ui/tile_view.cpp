@@ -821,14 +821,17 @@ void draw(Canvas& c, const Game& g, int sys, Rect area, uint32_t now, const Comb
     // frontier token
     if (s.frontier) {
         const float fx = cx - R * 0.62f, fy = cy - R * 0.62f, r = R * 0.07f;
-        float xs[10], ys[10];
-        for (int i = 0; i < 10; ++i) {
-            const float a = kPi / 5.f * float(i) - kPi / 2.f, rr = (i % 2) ? r * 0.45f : r;
-            xs[i] = fx + rr * std::cos(a);
-            ys[i] = fy + rr * std::sin(a);
+        const int is = std::max(10, int(R * 0.17f));  // (0.91.12) the frontier symbol, as on the map
+        if (!icons::draw(c, "frontier", int(fx) - is / 2, int(fy) - is / 2, is)) {
+            float xs[10], ys[10];
+            for (int i = 0; i < 10; ++i) {
+                const float a = kPi / 5.f * float(i) - kPi / 2.f, rr = (i % 2) ? r * 0.45f : r;
+                xs[i] = fx + rr * std::cos(a);
+                ys[i] = fy + rr * std::sin(a);
+            }
+            c.fillPolygon(xs, ys, 10, rgb(150, 200, 230));
         }
-        c.fillPolygon(xs, ys, 10, rgb(150, 200, 230));
-        drawText(c, FONT_XS, int(fx + r + 3), int(fy) - 6, "frontier", rgb(150, 200, 230));
+        drawText(c, FONT_XS, int(fx + std::max(r, float(is) * 0.5f) + 3), int(fy) - 6, "frontier", rgb(150, 200, 230));
     }
 
     // planets along the upper part, their ground forces and structures under them
@@ -1018,7 +1021,8 @@ void draw(Canvas& c, const Game& g, int sys, Rect area, uint32_t now, const Comb
             int x = int(side == 0 ? cx - halfW / 2.f : cx + halfW / 2.f) - total / 2;
             const int y = int(bottom) + 16;
             for (int i = 0; i < n && i < 10; ++i) {
-                const bool hit = i < int(last->need.size()) && last->dice[size_t(i)] >= last->need[size_t(i)];
+                const int nd = i < int(last->need.size()) ? last->need[size_t(i)] : 99;  // (0.91.15: negative = a 1-3 roll, ti::dieHit)
+                const bool hit = i < int(last->need.size()) && (nd < 0 ? last->dice[size_t(i)] <= -nd : last->dice[size_t(i)] >= nd);
                 c.fillRoundRect(x, y, dw, dw, 4, hit ? rgb(60, 170, 80) : rgb(50, 54, 66), 240);
                 drawTextAligned(c, FONT_SMB, x, y + 2, dw, Align::Center, std::to_string(last->dice[size_t(i)] % 10 == 0 ? 10 : last->dice[size_t(i)]),
                                 theme::text);

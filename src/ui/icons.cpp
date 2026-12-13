@@ -210,10 +210,10 @@ bool drawShape(Canvas& c, const std::string& name, int x, int y, int size, uint3
 
 void drawFactionIcon(Canvas& c, int faction, int x, int y, int size, int alpha) {
     if (faction < 0 || faction >= kFactionCount) return;
-    // (Thunder's Edge emblems are packed as lastbastion; the Firmament shares the Obsidian's)
+    // (Thunder's Edge emblems are packed as lastbastion; 0.91.12, owner 2026-12-08: the official emblems at full size, and the
+    // Firmament has its own - it shared the Obsidian's)
     std::string key = kFactions[faction].key;
     if (key == "bastion") key = "lastbastion";
-    if (key == "firmament") key = "obsidian";
     // (Discordant Stars emblems are packed under the picker's names)
     if (key == "augers") key = "ilyxum";
     if (key == "khrask") key = "ltokk";

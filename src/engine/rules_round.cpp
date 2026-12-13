@@ -162,6 +162,28 @@ void Rules::setupGame() {
         p.name = factionShortName(chosen[i]);
         if (i < int(s.levels.size()) && s.levels[i] >= 0) p.aiLevel = int8_t(std::min(int(kAiLevelAI), s.levels[i]));
     }
+    // (fixes 60, GitHub #22: "The Council Keleres not offered a choice of faction components during setup") The Tribunii: "During
+    // setup, choose an unplayed faction from among the Mentak, the Xxcha and The Argent Flight" - a person playing the Keleres
+    // whose home New Game didn't name (Career's drafts, a random faction, Casual's plain "Keleres") chooses when 2+ are free
+    if (G.fixes >= 60)
+        for (int i = 0; i < n; ++i) {
+            if (chosen[i] != keleres || tribunii[i] < 0 || !G.players[size_t(i)].human) continue;
+            if (i < int(s.tribunii.size()) && s.tribunii[i] >= 0 && s.tribunii[i] == tribunii[i]) continue;  // named in New Game
+            std::vector<Option> opts;
+            for (const char* k : {"mentak", "xxcha", "argent"}) {
+                const int f = findFaction(k);
+                if (std::find(chosen.begin(), chosen.end(), f) != chosen.end()) continue;
+                const char* hero = !std::strcmp(k, "mentak") ? "Harka Leeds" : !std::strcmp(k, "xxcha") ? "Odlynn Myrr" : "Kuuasi Aun Jalatai";
+                opts.push_back({f, kFactions[f].name, std::string("Their home system, command tokens and control markers; your hero: ") + hero + "."});
+            }
+            if (opts.size() < 2) continue;
+            const int t = pick(i, Tag::Generic, "The Tribunii: whose home do the Council Keleres take?", opts,
+                               "During setup, the Keleres choose a faction not in the game from among the Mentak, the Xxcha and the Argent Flight.");
+            if (t >= 0 && t < kFactionCount && t != tribunii[i]) {
+                tribunii[i] = homeFaction[i] = t;
+                G.players[size_t(i)].tribunii = int8_t(t);
+            }
+        }
     setupPersonalities();  // computer players' archetypes, traits and B-Factors (0.12.0)
 
     std::string err;

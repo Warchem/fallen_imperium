@@ -14,11 +14,11 @@
 #include "gfx/drawlist.h"
 #include "platform/platform.h"
 
-#define TI4_VERSION "0.91.11"
+#define TI4_VERSION "0.91.17"
 #if defined(_WIN32) || defined(TI4_SDL2)
-#define TI4_STAGE "Stage 12: PC edition \xC2\xB7 Pre-Beta"
+#define TI4_STAGE "Stage 12: PC edition \xC2\xB7 Beta"
 #else
-#define TI4_STAGE "Pre-Beta"  // (0.58.0: the Miyoo build again - same game as the PC edition)
+#define TI4_STAGE "Beta"  // (0.58.0: the Miyoo build again - same game as the PC edition)
 #endif
 
 class App;

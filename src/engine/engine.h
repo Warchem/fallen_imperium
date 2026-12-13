@@ -95,7 +95,7 @@ struct Setup {
     // Rule fixes (0.33.0) that change what happened in older games, so they only apply to games started
     // with them: 1 = Lucky Shot destroys the ship that was picked (it misread odd-numbered systems).
     // Saves without the line load as 0.
-    int fixes = 59;  // 1 Lucky Shot target (0.33.0), 2 the 0.43.0 fixes, 3 the Fracture's planets at its ends (0.43.2),
+    int fixes = 61;  // 1 Lucky Shot target (0.33.0), 2 the 0.43.0 fixes, 3 the Fracture's planets at its ends (0.43.2),
                     // 4 a token gained in a tactical action no longer gives another action (0.43.3),
                     // 5 the 0.43.4 fixes (entropic scars at the start of the status phase, ...),
                     // 6 the Veldyr start with all 4 Branch Offices (0.44.1: Tax Haven was missing),
@@ -420,6 +420,15 @@ struct Setup {
                     // 59 (0.91.11, GitHub issues #9 #11 #12): Experimental Battlestation (the "after ships move in" moment) only
                     //    when ships moved into the active system; Transit Diodes can't put units on a Demilitarized Zone planet;
                     //    Destroy Heretical Works: the player chooses the 2 relic fragments to purge
+                    // 60 (0.91.15, GitHub issues #15 #16 #22): Doctor Carrina's infantry only on a planet holding some of the
+                    //    researcher's units (tirules2: nothing to coexist with otherwise; a lone structure counts); produced ground
+                    //    forces may be split between the planets whose units produced them (answer data[kUnitTypes] = -2, then a
+                    //    question per planet); a person playing the Keleres chooses the home (The Tribunii) when 2+ are free and
+                    //    New Game didn't name one
+                    // 61 (0.91.17, GitHub pull request #17 by nellthu) Mitosis: Arborec infantry go only where a unit other than a
+                    //    space dock has PRODUCTION (that planet, or any planet with one in space). (The split itself needs no level: it is
+                    //    its own answer form - the counts, the planet, then [planet, infantry, mech] groups - that older versions never
+                    //    wrote; 0.91.15's split, data[kUnitTypes] = -2 and a question per planet, still replays as it was)
     // 0.54.0: the human players' habits from their earlier games (the bots adapt to them); saved as "habits" when known
     HabitProfile habits;
     // The Council Keleres (0.21.0): per seat, the faction whose home system a
@@ -491,6 +500,10 @@ enum class EventKind : uint8_t {
 constexpr int8_t kActionTactical = 20;
 constexpr int8_t kActionPass = 21;
 
+// (0.91.15, GitHub #20) whether a reported die counts as a hit: need >= 0 - that value or higher; need < 0 - -need or lower
+// (the "1-3" rolls: It Feeds on Carrion captures, gravity rifts lose, on a 1-3)
+inline bool dieHit(int value, int need) { return need < 0 ? value <= -need : value >= need; }
+
 struct Event {
     EventKind kind = EventKind::Log;
     int8_t player = -1;
@@ -500,7 +513,7 @@ struct Event {
     std::string text;
     std::string label;         // Dice: what was rolled ("Combat round 2", "Space cannon", ...)
     std::vector<int8_t> dice;  // rolled values
-    std::vector<int8_t> need;  // value each die needed to hit
+    std::vector<int8_t> need;  // value each die needed to hit (0.91.15: negative = a roll that hits LOW - -3 means 1-3, see dieHit)
     int hits = 0;
     int16_t card = -1;   // strategy card (0..7), action kind, action card or agenda (int16: 0.34.0 - over 127 action cards)
     int8_t unit = -1;    // UnitType for Destroyed / Damaged

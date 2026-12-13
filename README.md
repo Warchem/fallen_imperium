@@ -2,9 +2,9 @@
 
 An unofficial fan-made digital version of **Twilight Imperium 4th Edition** for Windows and the Steam Deck
 (Linux), played against computer opponents (3 to 8 players, or hot-seat with friends). It began on the Miyoo Mini
-Plus handheld, whose last version is 0.91.11.
+Plus handheld, which still gets a build now and then (the latest: 0.91.17).
 
-**Current version: 0.91.11 (Pre-Beta).** Downloads are on the [Releases](../../releases) page.
+**Current version: 0.91.17 (Beta).** Downloads are on the [Releases](../../releases) page.
 
 > Unofficial fan project. Twilight Imperium is a trademark of Fantasy Flight Games; this project is not
 > affiliated with or endorsed by Fantasy Flight Games or Asmodee. It is free and not for sale.
@@ -44,6 +44,19 @@ Plus handheld, whose last version is 0.91.11.
 The full list, version by version, is in `GUIDE.txt` (in the download, and `package/README.txt` here). Games
 started with an older version keep their own rules, so old saves replay exactly as before.
 
+- **0.91.17 - two player contributions, and a new Miyoo Mini build.** Thanks to nellthu's pull requests: new
+  infantry and mechs can be split between planets on the production screen before you confirm (X: Distribute -
+  #17, for issue #16), and changing key bindings no longer reads from a list that was already thrown away (#14).
+  The Argent Flight's agent and Lakoe's Roots take split units from every planet they went to; the Arborec's new
+  infantry go only beside a Letani Warrior (Mitosis). A Miyoo Mini build with every fix since 0.91.11.
+- **0.91.15 - the players' GitHub reports.** Issues #15, #16, #20, #21 and #22: Doctor Carrina only places her
+  infantry where the researcher has units, ground forces may be split between producing planets, It Feeds on Carrion
+  and gravity rifts mark the right dice, the galaxy draft shows both traits of two-trait planets (Olergodt), and a
+  Council Keleres player picks which free home to take.
+- **0.91.13 - Beta.** The testers' bugs (the Personality list no longer scrolls under the mouse, Captain Mendosa's
+  extra move goes to the ship you choose, the Mahact's fleet pool shows Edict's tokens, legendary planets' cards
+  carry their symbol) and sharp new Thunder's Edge emblems from the official art; the game is now in Beta and each
+  update goes up by 0.02.
 - **0.91.11 - the GitHub issues and the testers' bugs, and the Miyoo Mini build is back.** Issues #4, #6, #7, #9, #10, #11 and #12 answered or fixed for every game mode (Thunder's Edge's Warfare named as such, Experimental Battlestation only after ships move in, scoring dots under leaked secrets, Transit Diodes kept off Demilitarized Zones, a choice of relic fragments to purge); the end-of-turn question no longer flashes when the step is off; the Scepter of Emelpar pays a secondary with an empty strategy pool (the Uydai's Starlit Path too); legendary planet cards in the play areas; loans paid back with commodities. A new Miyoo Mini Plus build carries every fix since 0.91.6 (the PC's glow-and-light pass stays off on the handheld).
 - **0.91.10 - the Twilight's Fall strategy cards, checked one by one.** Calamitas' secondary follows the card's current wording (producing at home costs only the strategy token; the 4 resources pay for the splice), splices short of cards give back everything paid, Magus' extra ability is paid in one go, Aeterna draws the paradigm when you don't score, and Civitas' secondary is only offered when a planet can take a structure.
 - **0.91.9 - sharper art for 4K screens, and a Twilight's Fall fix.** The painted tilesets (Voidfall, Cosmic Hatred, Artificial) are painted at twice the size, so skies and planets keep their detail at 1440p and 4K (halved copies keep small tiles clean); sharper faction emblems, icons, card back and backdrops. Twilight's Fall: the starting war sun is now "Warsun (TF)" and gets a gravity rift's +1 (and Crucible's), and Crucible stops rolls for printed rifts too.
@@ -124,9 +137,9 @@ printed text.
 - **Windows:** unzip `TI4-Windows-<version>.zip` and run `TwilightImperium.exe`.
 - **Steam Deck / Linux:** unpack `TI4-SteamDeck-<version>.tar.gz` and run `TwilightImperium.sh` (on the Deck you
   can add it to Steam as a non-Steam game). See `README.txt` inside the download.
-- **Miyoo Mini Plus (OnionOS):** unzip `TI4-Miyoo-0.91.11.zip` onto the SD card (it goes into
-  `App/TwilightImperium`, over the old folder - your saves are kept in it) and start it from the Apps list. 0.91.11
-  (every fix since 0.91.6) is the last Miyoo build; the handheld version is retired again after it.
+- **Miyoo Mini Plus (OnionOS):** unzip `TI4-Miyoo-0.91.17.zip` onto the SD card (it goes into
+  `App/TwilightImperium`, over the old folder - your saves are kept in it) and start it from the Apps list. The
+  handheld gets a build now and then; 0.91.17 has every fix since 0.91.11.
 - `GUIDE.txt` (in the download, and `package/README.txt` here) explains the controls and lists what is new in
   each version.
 
@@ -144,7 +157,7 @@ make windows-toolchain && make windows-package   # dist/TI4-Windows-<version>.zi
 make linux-package                                 # dist/TI4-SteamDeck-<version>.tar.gz
 ```
 
-The Miyoo Mini Plus build (0.91.11, the last one): `git checkout a3c5602 && make toolchain && make package`.
+The Miyoo Mini Plus build: `make toolchain && make package` (dist/TI4-Miyoo-<version>.zip).
 
 `ti4 --simulate N` plays N computer-only games and checks every answer against the rules.
 

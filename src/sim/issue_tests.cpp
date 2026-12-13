@@ -110,6 +110,46 @@ int issueTests(const std::string& outDir) {
             }
         }
     }
+    // (0.91.15, rules 60, GitHub #22) "The Council Keleres not offered a choice of faction components during setup": a person
+    // playing the Keleres with the Mentak in the game (the Xxcha and the Argent free) and no home named in New Game is asked, and
+    // gets the home they pick; at rules 59 nobody is asked
+    for (int fixes : {60, 59}) {
+        Setup s;
+        s.players = 4;
+        s.human = 0;
+        s.seed = 4242;
+        s.draft = 0;
+        s.fixes = fixes;
+        s.factions = {findFaction("keleres"), findFaction("mentak"), findFaction("sol"), findFaction("hacan")};
+        Engine e;
+        e.start(s);
+        Rng rng(7);
+        const int xx = findFaction("xxcha"), ar = findFaction("argent");
+        bool asked = false, both = false;
+        for (int step = 0; step < 60 && e.waiting(); ++step) {
+            const Decision& d = e.decision();
+            if (d.player == 0 && d.prompt.rfind("The Tribunii", 0) == 0) {
+                asked = true;
+                bool hx = false, ha = false;
+                for (const Option& o : d.options) hx = hx || o.id == xx, ha = ha || o.id == ar;
+                both = hx && ha && d.options.size() == 2;
+                Answer a;
+                a.picks = {xx};
+                e.answer(a);
+                continue;
+            }
+            e.answer(aiAnswer(e.game(), d, rng));
+        }
+        const Game& g = e.game();
+        const int t = g.players[0].tribunii;
+        const int h = g.players[0].homeSystem;
+        const bool home = h >= 0 && &g.systems[size_t(h)].d() == &kSystems[size_t(kFactions[size_t(xx)].homeSystem)];
+        std::printf("issue #22 (fixes %d): the Keleres player %s%s; home %s (%s)\n", fixes, asked ? "asked" : "not asked",
+                    asked ? (both ? " (the Xxcha or the Argent Flight)" : " (WRONG CHOICES)") : "", t >= 0 ? kFactions[size_t(t)].name : "?",
+                    home ? "the Xxcha home system" : "another home system");
+        if (fixes >= 60 && !(asked && both && t == xx && home)) ++problems;
+        if (fixes < 60 && asked) ++problems;
+    }
     std::printf("issues: %d problems\n", problems);
     return problems == 0 ? 1 : 0;
 }

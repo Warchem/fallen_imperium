@@ -338,8 +338,16 @@ private:
             const std::string ri = std::to_string(pd.res) + " / " + std::to_string(pd.inf);
             drawTextAligned(c, FONT_SMB, x, y, w, Align::Right, ri, theme::gold);
             y += 15;
+            // (0.91.15, GitHub #21: Olergodt said "Hazardous - red specialty") Thunder's Edge planets with two traits / specialties
             std::string line = traitName(pd.trait);
-            if (pd.skip != TechColor::None) line += std::string(line.empty() ? "" : " \xC2\xB7 ") + skipName(pd.skip) + " specialty";
+            if (pd.trait2 != Trait::None && pd.trait2 != pd.trait) line += std::string(line.empty() ? "" : " / ") + traitName(pd.trait2);
+            if (pd.skip != TechColor::None) {
+                line += std::string(line.empty() ? "" : " \xC2\xB7 ") + skipName(pd.skip);
+                if (pd.skip2 != TechColor::None)
+                    line += pd.skip2 == pd.skip ? std::string(" specialty x2") : std::string(" and ") + skipName(pd.skip2) + " specialties";
+                else
+                    line += " specialty";
+            }
             if (pd.legendary) line += std::string(line.empty() ? "" : " \xC2\xB7 ") + "legendary";
             if (!line.empty()) para(line, theme::dim, FONT_XS);
             y += 2;

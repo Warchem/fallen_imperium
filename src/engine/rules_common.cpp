@@ -698,9 +698,18 @@ std::string fleetOverWarning(const Game& g, int p, int active, const std::vector
                : "More ships than your fleet pool (" + n + ") here: you choose and remove the extra ships right after the move (LRR 37.3).";
 }
 
+// (0.91.15, GitHub #16) the planets - not the space area - new ground forces may go to in this system
+std::vector<int> producePlanets(const Game& g, int p, int sys) {
+    std::vector<int> v;
+    for (int x : groundForceDestinations(g, p, sys))
+        if (x >= 0) v.push_back(x);
+    return v;
+}
+
 std::string checkProducePlan(const Game& g, int p, int sys, const std::vector<int>& data, int capacityLimit, int typeMask, bool fleetStrict,
                              bool reclaim) {
-    if (data.size() != size_t(kUnitTypes) + 1) return "Bad answer.";
+    // (0.91.17, pull request #17) the counts, the planet, then maybe groups of [planet, infantry, mech] splitting the ground forces
+    if (data.size() < size_t(kUnitTypes) + 1 || (data.size() - size_t(kUnitTypes) - 1) % 3) return "Bad answer.";
     int total = 0;
     // LRR 14.1: a blockaded unit can't produce ships (ground forces are fine).
     bool enemyShips = blockaded(g, p, sys) && !g.fx.noBlockade;  // (Primespace Actualization, Discordant Stars)
@@ -741,12 +750,35 @@ std::string checkProducePlan(const Game& g, int p, int sys, const std::vector<in
         if (const int extra = supremacyCapacity(g, p, sys); extra > 0 && gf > std::max(0, capacityLimit - extra))
             return "Supremacy: other players' space docks produce only ships for you - " + std::to_string(std::max(0, capacityLimit - extra)) +
                    " ground forces at most here.";
-    int gfPlanet = data[kUnitTypes];
     const SystemState& s = g.systems[sys];
-    if (gf) {
+    // (0.91.17, pull request #17) the new ground forces may be split between the destinations: after the counts and the planet,
+    // groups of [planet, infantry, mech]
+    if (data.size() > size_t(kUnitTypes) + 1) {
+        int inf = 0, mech = 0;
+        std::vector<int> seen;
+        for (size_t i = size_t(kUnitTypes) + 1; i + 2 < data.size(); i += 3) {
+            if (data[i + 1] < 0 || data[i + 2] < 0) return "Bad count.";
+            if (std::find(seen.begin(), seen.end(), data[i]) != seen.end()) return "Bad answer.";
+            seen.push_back(data[i]);
+            inf += data[i + 1];
+            mech += data[i + 2];
+        }
+        if (inf != data[int(UnitType::Infantry)] || mech != data[int(UnitType::Mech)]) return "Place each new ground force on a planet.";
+    }
+    // (0.91.15, GitHub #16) the earlier split: data[kUnitTypes] = kProduceSplit, then a question per planet. Only games at rules
+    // level 60 can hold one (0.91.17 writes the groups above instead); it still replays as it was.
+    const bool oldSplit = data.size() == size_t(kUnitTypes) + 1 && data[kUnitTypes] == kProduceSplit;
+    const std::vector<GfDrop> drops = oldSplit ? std::vector<GfDrop>{} : producedGroundForces(data);
+    if (gf && oldSplit) {
+        if (g.fixes != 60 || producePlanets(g, p, sys).size() < 2) return "There's only one planet the ground forces can go to.";
+    } else if (gf) {
         std::vector<int> dest = groundForceDestinations(g, p, sys);
-        if (std::find(dest.begin(), dest.end(), gfPlanet) == dest.end())
-            return "Ground forces must be placed on a planet with your space dock.";
+        for (const GfDrop& d : drops) {
+            if (std::find(dest.begin(), dest.end(), d.planet) == dest.end())
+                return "Ground forces go only on planets with your units that have PRODUCTION.";
+            if (d.inf > 0 && !mitosisInfantryOk(g, p, sys, d.planet))
+                return "Arborec space docks can't produce infantry (Mitosis): infantry go only where a Letani has PRODUCTION.";
+        }
     }
     // Mitosis (Arborec): space docks can't produce infantry - only the units with Production of their own
     // (Letani Warriors, Letani Behemoth) can; abilities that produce without docks are exempt.
@@ -762,11 +794,13 @@ std::string checkProducePlan(const Game& g, int p, int sys, const std::vector<in
             return "Arborec space docks can't produce infantry (Mitosis): only " + std::to_string(cap) + " infantry here.";
     }
     Force after = s.space[p];
-    for (int t = 0; t < kUnitTypes; ++t) {
-        UnitType ut = UnitType(t);
-        if (isGroundForce(ut) && gfPlanet >= 0) continue;
-        after.n[t] = uint8_t(after.n[t] + data[t]);
-    }
+    for (int t = 0; t < kUnitTypes; ++t)
+        if (!isGroundForce(UnitType(t))) after.n[t] = uint8_t(after.n[t] + data[t]);
+    for (const GfDrop& d : drops)  // (only the ones placed in the space area; the 0.91.15 split put them on planets only)
+        if (d.planet < 0) {
+            after.n[int(UnitType::Infantry)] = uint8_t(after.n[int(UnitType::Infantry)] + d.inf);
+            after.n[int(UnitType::Mech)] = uint8_t(after.n[int(UnitType::Mech)] + d.mech);
+        }
     int limit = fleetLimit(g, p);
     auto reinforcements = [&]() {
         const Player& pl = g.players[size_t(p)];

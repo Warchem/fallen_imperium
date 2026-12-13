@@ -1,17 +1,83 @@
-FALLEN IMPERIUM - for Windows and the Steam Deck
+FALLEN IMPERIUM - for Windows, the Steam Deck and the Miyoo Mini Plus
 (an unofficial fan project of Twilight Imperium)
 Not affiliated with or endorsed by Asmodee or Fantasy Flight Games.
-Version 0.91.11 - Pre-Beta
+Version 0.91.17 - Beta
+
+NEW IN 0.91.17 - splitting new ground forces, from a player's pull request
+  - The production screen splits new infantry and mechs between planets
+    before you confirm (thanks to nellthu, GitHub pull request #17). When
+    2 or more places can take them, press X ("Distribute"): each planet
+    with units that produce - and the space area, where that's allowed -
+    gets a row for infantry and mechs. The split shows under the wheel
+    before you confirm. It replaces 0.91.15's "Split between planets"
+    questions after paying.
+  - Effects that move new ground forces afterwards (the Argent Flight's
+    agent, Lakoe's Roots in Twilight's Fall) now take them from every
+    planet they were placed on. The log says where each group went.
+  - The Arborec (Mitosis): their space docks can't produce infantry, so new
+    infantry go only to a planet with a unit that produced them (a Letani
+    Warrior) - or anywhere, if that unit is in space.
+  - Changing key bindings in Options no longer reads from a list that had
+    already been thrown away (thanks to nellthu, GitHub pull request #14).
+  - Rules level 61 for new games; saved games keep what they did (0.91.15
+    games that used its split load as they were).
+  - Miyoo Mini Plus: a new Miyoo build with every fix since 0.91.11 (the
+    GitHub reports of 0.91.15, the split above, the key bindings). Copy the
+    "TwilightImperium" folder into "App" on the SD card over the old one
+    (let it replace the files; your saved game and Career are kept in it).
+
+NEW IN 0.91.15 - the players' GitHub reports
+  - Producing ground forces in a system where 2 or more planets have units
+    that produce (space docks, Letani Warriors...): "Ground forces go to"
+    now also offers "Split between planets"; after paying you say how many
+    go to each planet, as the rules allow (GitHub #16).
+  - It Feeds on Carrion (the Vuil'raith hero) and gravity rifts: the dice of
+    1-3 are the ones marked and counted as hits in the log and on the dice
+    tray - they were shown the wrong way round (GitHub #20).
+  - The galaxy draft's tile panel shows both traits and both technology
+    specialties of the Thunder's Edge planets that have two (Olergodt:
+    hazardous / cultural, red and yellow) (GitHub #21).
+  - The Council Keleres: when New Game didn't name their home (Career's
+    drafts, a random faction, the plain "Keleres" choice), the player is
+    asked during setup which free faction's home to take - the Mentak, the
+    Xxcha or the Argent Flight (GitHub #22).
+  - Doctor Carrina (the Deepwrought's agent) only places her infantry on a
+    planet that holds some of the researching player's units - there is
+    nothing to coexist with on an empty planet (GitHub #15).
+  - Rules level 60 for new games; saved games keep what they did.
+
+NEW IN 0.91.13 - Beta, the testers' bugs, sharper Thunder's Edge emblems
+  - The game is now in Beta (the title screen says so). From here on each
+    update goes up by 0.02: 0.91.13, 0.91.15 and so on.
+  - New Game > Factions and seats: the Personality list (with the rival
+    commanders) no longer scrolls by itself under the mouse. It keeps its
+    place and moves only to bring the highlighted choice into view (D-pad,
+    wheel or scroll bar). A new, roomier opponent window comes later.
+  - Captain Mendosa (the Saar's agent): you can now choose which ship gets
+    the extra movement. On the move screen, a system that only the boosted
+    ship can reach says "Mendosa: move N" and lets one ship go there (in
+    Twilight's Fall games: "Genome").
+  - The Mahact: the command sheet on the faction table shows the other
+    players' command tokens in the fleet pool (from Edict), as "+N" under
+    "FLEET (+ EDICT)".
+  - Legendary planets: their ability cards in the play area carry the
+    legendary symbol, so every player can tell them apart.
+  - Thunder's Edge factions: sharp new emblems made from the official art
+    (Crimson Rebellion, Deepwrought Scholarate, Ral Nel Consortium, Last
+    Bastion, the Firmament and the Obsidian). The Firmament has its own
+    emblem now instead of borrowing the Obsidian's.
+  - Frontier tokens on the map and in the system view show the game's
+    frontier symbol instead of a star.
+  - No rule changes: new and saved games play as in 0.91.11.
 
 NEW IN 0.91.11 - the GitHub issues and the testers' bugs (every game mode)
-  - Miyoo Mini Plus: one more Miyoo build, with every fix since 0.91.6 (the
+  - Miyoo Mini Plus: a new Miyoo build, with every fix since 0.91.6 (the
     Twilight's Fall strategy cards, the rift / war sun fix, all of the
     fixes below). The fleets fly across the map here too; the glow-and-light
     pass of the PC battles stays off on the handheld (it draws ~15x slower).
     Copy the "TwilightImperium" folder into "App" on the SD card over the
     old one (let it replace the files; don't delete the old folder first -
-    your saved game and Career are kept in it). The Miyoo build is retired
-    again after this one.
+    your saved game and Career are kept in it).
   - End of your turn: with "End-of-turn step" switched OFF in Options > Game,
     the "End your turn? / Negotiate first" question showed for a moment and
     then vanished. It is now never shown when the step is off (your turn ends
@@ -3897,9 +3963,9 @@ INSTALL
   Windows: unzip the folder anywhere and start TwilightImperium.exe (see
   README.txt next to it). Steam Deck / Linux: unpack the folder and start
   TwilightImperium.sh (README.txt there says how to add it to Steam).
-  (The Miyoo Mini Plus version ended with 0.91.11: copy its
-  "TwilightImperium" folder into the "App" folder on the SD card, over the
-  old one - your saves are kept in that folder.)
+  Miyoo Mini Plus (OnionOS): copy the "TwilightImperium" folder into the
+  "App" folder on the SD card, over the old one (your saves are kept in that
+  folder - don't delete it first). Open Apps > Twilight Imperium.
 
 STARTING A GAME
   New game has five rows; A (or a click) on a row opens its window:

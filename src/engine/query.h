@@ -262,6 +262,15 @@ int galvanizedOnBoard(const Game& g, int p);           // Last Bastion (rules_fa
 // Where newly produced ground forces may go: planets with a producing unit
 // (any controlled planet if the producer is in space), -1 = the space area.
 std::vector<int> groundForceDestinations(const Game& g, int p, int sys);
+// (0.91.17, pull request #17) A Produce answer's ground forces, planet by planet: either the one planet after the counts (all of them there), or
+// after it groups of [planet, infantry, mech] that split them between the destinations (-1 = the space area)
+struct GfDrop {
+    int planet = -1, inf = 0, mech = 0;
+};
+std::vector<GfDrop> producedGroundForces(const std::vector<int>& data);
+// (fixes 61) Mitosis: may p's new infantry go to this destination (a planet, -1 = space)? Arborec space docks can't produce
+// infantry - only where a unit other than a dock has PRODUCTION (on that planet, or in space: any planet)
+bool mitosisInfantryOk(const Game& g, int p, int sys, int planet);
 bool shouldBeEliminated(const Game& g, int p);
 bool controlsHomePlanets(const Game& g, int p);  // needed to score public objectives (LRR 61.16)
 int fleetLimit(const Game& g, int p);
@@ -325,6 +334,10 @@ bool zeroMoveShip(const Game& g, int p, UnitType t);
 std::string unitMoveText(const UnitDef& u);
 // Can a ship of this type move from 'from' into 'to' (the active system)?
 Reach shipReach(const Game& g, int p, int from, int to, UnitType t, int bonus = 0);
+// (0.91.12, the tester: "cannot select with Captain Mendosa which ship gains the extra movement") a ship's reach with Captain
+// Mendosa (Twilight's Fall: Captain's Genome) this activation - as fast as the fastest ship on the board; not ok when he isn't in
+// play for p or doesn't help this ship. The move screen lists the ships that reach the active system only this way.
+Reach mendosaReach(const Game& g, int p, int from, int to, UnitType t);
 Reach shipReachNoColish(const Game& g, int p, int from, int to, UnitType t, int bonus);  // without Hil Colish moving first
 Reach shipReachViaNoColish(const Game& g, int p, int from, const std::vector<int>& via, int to, UnitType t, int bonus);
 Reach shipReachNoRift(const Game& g, int p, int from, int to, UnitType t, int bonus = 0);  // without Rift Engines' +2

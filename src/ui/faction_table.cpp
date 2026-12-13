@@ -197,6 +197,7 @@ struct PlayItem {
     uint32_t col = 0;
     int faction = -1;
     bool dim = false, alliance = false, relic = false;
+    bool legendary = false;  // (0.91.12) a legendary planet ability card: the legendary symbol, not the relic one
     int relicIdx = -1;  // (0.89.93: Mobius's card picture)
     int unit = -1;      // (0.90.02) a captured unit: its picture
 };
@@ -213,6 +214,7 @@ std::vector<PlayItem> playItems(const Game& g, int p, int viewer) {
         pi.dim = it.dim;
         pi.relic = it.kind == playarea::Kind::Relic;
         if (pi.relic) pi.relicIdx = it.value;
+        pi.legendary = it.kind == playarea::Kind::Legendary;
         if (it.kind == playarea::Kind::Captured) pi.unit = it.unit;
         if (it.kind == playarea::Kind::Note && it.note >= 0 && noteType(int16_t(it.note)) == kNoteAlliance)  // an Alliance card: the commander it lends
             for (const AllianceView& a : al)
@@ -694,18 +696,31 @@ void drawTokens(Canvas& c, const Game& g, int p, int viewer, uint32_t pc) {
         int n;
         bool ship;
     } pools[3] = {{"TACTIC", pl.tactic, false}, {"FLEET", pl.fleet, true}, {"STRATEGY", pl.strategy, false}};
+    // (0.91.12, owner 2026-12-08: "Command sheet for Mahact does not show other player tokens in the fleet section (if they have any
+    // from edict)") the fleet pool holds the Edict tokens too - in their owners' colours, faction side up, always shown (own tokens
+    // give way to "+N" first); the number counts them, as the player board and the info screen do
+    std::vector<int> edictOf;
+    for (int q = 0; q < g.numPlayers; ++q)
+        if ((pl.edict >> q) & 1) edictOf.push_back(q);
     int y = r.y + 26;
     for (const Pool& po : pools) {
         const Rect b{r.x + 8, y, r.w - 16, 50};
+        const int extra = po.ship ? int(edictOf.size()) : 0;
         cutPanel(c, b, 6, rgb(12, 16, 29), 245, mix(theme::border, pc, 90), 200);
-        drawText(c, FONT_XS, b.x + 7, b.y + 4, po.name, theme::dim);
-        drawTextAligned(c, FONT_LG, b.x, b.y + 1, b.w - 8, Align::Right, std::to_string(po.n), pcolours::readable(pc));
+        drawText(c, FONT_XS, b.x + 7, b.y + 4, extra ? "FLEET (+ EDICT)" : po.name, theme::dim);
+        drawTextAligned(c, FONT_LG, b.x, b.y + 1, b.w - 8, Align::Right, std::to_string(po.n + extra), pcolours::readable(pc));
         float tx = float(b.x + 14);
-        for (int k = 0; k < po.n && k < 7; ++k) {
+        const int ownShown = std::min(po.n, std::max(0, 7 - std::min(extra, 7)));
+        for (int k = 0; k < ownShown; ++k) {
             cards::commandToken(c, pl.faction, pc, int(tx), b.y + 35, 18, 255, po.ship);
             tx += 20.f;
         }
-        if (po.n > 7) drawText(c, FONT_XS, int(tx), b.y + 29, "+" + std::to_string(po.n - 7), theme::dim);
+        for (int k = 0; k < extra && k < 7; ++k) {
+            const int q = edictOf[size_t(k)];
+            cards::commandToken(c, g.players[size_t(q)].faction, colOf(g, q), int(tx), b.y + 35, 18, 255, false);
+            tx += 20.f;
+        }
+        if (po.n > ownShown) drawText(c, FONT_XS, int(tx), b.y + 29, "+" + std::to_string(po.n - ownShown), theme::dim);
         y += 56;
     }
     drawText(c, FONT_XS, r.x + 12, y + 2, "REINFORCEMENTS", theme::dim);
@@ -769,7 +784,10 @@ void drawPlay(Canvas& c, const Game& g, int p, int viewer, uint32_t pc, uint32_t
                 c.fillCircle(float(cr.x + 23), float(cr.y + ch / 2 + 4), 9.f, it.col);
             if (it.faction >= 0) drawFactionIcon(c, it.faction, cr.x + 4, cr.y + 4, 14, 255);
         } else if (it.faction >= 0) drawFactionIcon(c, it.faction, cr.x + 6, cr.y + 6, 20, it.dim ? 110 : 255);
-        else icons::draw(c, "relic", cr.x + 6, cr.y + 6, 20, it.dim ? 110 : 255);
+        else if (it.legendary) {  // (0.91.12, owner 2026-12-08: "place the legend icon on the card") - it showed the relic mark
+            icons::draw(c, "legendary_complete", cr.x + 4, cr.y + 6, 24, it.dim ? 110 : 255);
+            ix = 34;
+        } else icons::draw(c, "relic", cr.x + 6, cr.y + 6, 20, it.dim ? 110 : 255);
         drawText(c, FONT_XS, cr.x + ix, cr.y + 6, fitText(FONT_XS, it.name, cw - ix - 6), it.dim ? theme::faint : it.alliance ? rgb(170, 225, 250) : rgb(240, 242, 250));
         wrapped(c, FONT_XS, cr.x + ix, cr.y + 20, cw - ix - 6, it.kind, theme::dim, 2);
         x += cw + 8;
@@ -1763,7 +1781,7 @@ private:
             es = std::min(r.h - 10, 56);
             artcard::picture(c, artcard::Kind::Relic, it.relicIdx, Rect{r.x + 5, r.y + 5, es, r.h - 10}, now, 255, it.dim);
         } else if (it.faction >= 0) drawFactionIcon(c, it.faction, r.x + 8, r.y + 8, es, it.dim ? 120 : 255);
-        else icons::draw(c, "relic", r.x + 8, r.y + 8, es, it.dim ? 120 : 255);
+        else icons::draw(c, it.legendary ? "legendary_complete" : "relic", r.x + 8, r.y + 8, es, it.dim ? 120 : 255);  // (0.91.12)
         drawText(c, FONT_SMB, r.x + 16 + es, r.y + 7, fitText(FONT_SMB, it.name, r.w - es - 24), it.dim ? theme::faint : it.alliance ? rgb(170, 225, 250) : theme::text);
         wrapped(c, FONT_XS, r.x + 16 + es, r.y + 25, r.w - es - 24, it.kind, theme::dim, std::max(1, (r.h - 30) / 14));
     }
