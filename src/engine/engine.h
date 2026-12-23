@@ -95,7 +95,7 @@ struct Setup {
     // Rule fixes (0.33.0) that change what happened in older games, so they only apply to games started
     // with them: 1 = Lucky Shot destroys the ship that was picked (it misread odd-numbered systems).
     // Saves without the line load as 0.
-    int fixes = 64;  // 1 Lucky Shot target (0.33.0), 2 the 0.43.0 fixes, 3 the Fracture's planets at its ends (0.43.2),
+    int fixes = 65;  // 1 Lucky Shot target (0.33.0), 2 the 0.43.0 fixes, 3 the Fracture's planets at its ends (0.43.2),
                     // 4 a token gained in a tactical action no longer gives another action (0.43.3),
                     // 5 the 0.43.4 fixes (entropic scars at the start of the status phase, ...),
                     // 6 the Veldyr start with all 4 Branch Offices (0.44.1: Tax Haven was missing),
@@ -439,6 +439,9 @@ struct Setup {
                     // 64 (0.91.55, owner 2026-12-21: deal memory) a computer player's own promissory notes sold to the same
                     //    player again earn less goodwill each time (B-Factor -2 / (1 + the times before)), and its Ceasefire
                     //    played against it stings (B-Factor event 2)
+                    // 65 (0.91.67, GitHub #35 / #36) a war sun produced by Freelancers or Salvage Operations unlocks Magmus (the
+                    //    Muaat commander: "Produce a war sun"); a technology a player purged (Mystic Library, Blessing of the
+                    //    Ancients) can't be researched or gained by them again
     // 0.54.0: the human players' habits from their earlier games (the bots adapt to them); saved as "habits" when known
     HabitProfile habits;
     // The Council Keleres (0.21.0): per seat, the faction whose home system a

@@ -5253,6 +5253,7 @@ int rivalRevealTest(const std::string& outDir);  // sim/rival_reveal_test.cpp (0
 int tutorialTest(const std::string& outDir);     // sim/tutorial_test.cpp (0.91.45)
 int rulesTest(const std::string& outDir);        // sim/rules_test.cpp (0.91.49)
 int dealMemoryTest(const std::string& outDir);   // sim/deal_memory_test.cpp (0.91.55)
+int levelsTest(const std::string& outDir);       // sim/levels_test.cpp (0.91.61)
 int hazardMechTest();                            // sim/hazard_mech_test.cpp (0.91.41)
 int riftRouteTest();                             // sim/rift_route_test.cpp (0.91.39, GitHub #28)
 int warfareSweep(const std::string& outDir);  // sim/warfare_sweep.cpp (0.91.29, GitHub #7)       // sim/online_test.cpp (0.91.19)
@@ -6518,7 +6519,7 @@ int retroScreens(const std::string& outDir) {
     for (int art = 0; art < retro::kTilesets; ++art) {  // (0.32.0: and Voidfall)
         if (!retro::tilesetAvailable(art)) continue;
         retro::setTileset(art);
-        static const char* kTag[retro::kTilesets] = {"simple", "retro", "voidfall", "hatred", "artificial"};  // (0.88.0: the painted two)
+        static const char* kTag[retro::kTilesets] = {"simple", "retro", "voidfall", "hatred", "artificial", "classic"};  // (0.88.0: the painted two)
         const std::string tag = kTag[art];
         {
             Canvas big(1280, 1040);
@@ -6613,7 +6614,7 @@ int retroScreens(const std::string& outDir) {
                 Canvas c(640, 480, testScale());
                 c.clear(rgb(6, 8, 16));
                 tileview::draw(c, g, sys, Rect{20, 68, 600, 380}, 4000);
-                static const char* kSuf[retro::kTilesets] = {"_simple", "_retro", "_voidfall", "_hatred", "_artificial"};
+                static const char* kSuf[retro::kTilesets] = {"_simple", "_retro", "_voidfall", "_hatred", "_artificial", "_classic"};
                 savePpm(c, outDir + "/retro_tile" + std::to_string(k) + kSuf[art] + ".ppm");
                 ++drawn;
             }
@@ -6621,10 +6622,11 @@ int retroScreens(const std::string& outDir) {
         }
         retro::setOn(true);
     }
-    for (int ts : {retro::kRetrowave, retro::kVoidfall, retro::kHatred, retro::kArtificial}) {
+    for (int ts : {retro::kRetrowave, retro::kVoidfall, retro::kHatred, retro::kArtificial, retro::kClassic}) {
     if (!retro::tilesetAvailable(ts)) continue;
     retro::setTileset(ts);
-    const std::string vt = ts == retro::kVoidfall ? "_voidfall" : ts == retro::kHatred ? "_hatred" : ts == retro::kArtificial ? "_artificial" : "";
+    const std::string vt = ts == retro::kVoidfall ? "_voidfall" : ts == retro::kHatred ? "_hatred" : ts == retro::kArtificial ? "_artificial"
+                           : ts == retro::kClassic ? "_classic" : "";
     // every printed tile at 1:1 (corner radius 48) and twice that
     {
         Canvas c(1280, 1260);  // (0.33.0: 11 rows with Uncharted Space)
@@ -53477,6 +53479,238 @@ ActRun actRun(int fixes, int modules, const std::vector<int>& factions, uint32_t
 }
 }  // namespace
 
+// (0.91.67) the GitHub reports #31-#38, checked (TI4_UITEST_ONLY=issues0967): the Naalu's own mech (#31); a war sun from
+// Freelancers unlocks Magmus (#35); a technology purged with the Mystic Library can't come back (#36); the Spy names the card
+// taken, for the two players only (#33); every secret objective's whole text on its card in the setup choice (#38)
+int issues0967Check(const std::string& outDir) {
+    using namespace ti;
+    int bad = 0, done = 0;
+    auto report = [&](const std::string& name, bool ok, const std::string& what) {
+        std::printf("issues0967: %s - %s: %s\n", name.c_str(), what.c_str(), ok ? "OK" : "WRONG");
+        bad += ok ? 0 : 1;
+        ++done;
+    };
+    // #31 "Naluu Mech not in Game": the Naalu's mech is the Iconoclast, not the factionless mech
+    {
+        Setup s;
+        s.players = 3;
+        s.human = -1;
+        s.autoplay = true;
+        s.seed = 31;
+        s.draft = 0;
+        s.factions = {findFaction("naalu"), findFaction("sol"), findFaction("hacan")};
+        Engine e;
+        e.start(s);
+        const UnitDef& m = unitDef(e.game(), 0, UnitType::Mech);
+        report("#31 the Naalu mech", !std::strcmp(m.key, "naalu_mech"), std::string(m.name) + " (" + m.key + ")");
+        int missing = 0;  // every faction with a mech card of its own gets it
+        std::string who;
+        for (int f = 0; f < kFactionCount; ++f) {
+            bool any = false, has = false;  // (the Olradin have three mech cards: one of them)
+            for (int u = 0; u < kUnitCount; ++u)
+                if (kUnits[u].faction == f && kUnits[u].type == UnitType::Mech && kUnits[u].upgradeOf < 0 && kUnits[u].tech < 0) {
+                    any = true;
+                    for (int16_t x : kFactions[f].units) has = has || x == u;
+                }
+            if (!any) continue;
+            if (!has) ++missing, who += std::string(who.empty() ? "" : ", ") + kFactions[f].key;
+        }
+        report("#31 every faction's own mech in its units", missing == 0, missing ? "missing: " + who : "all there");
+    }
+    // #35 "Using Freelancers Action Card does not Unlock Muuat Commander": the Muaat land on an unclaimed cultural planet,
+    // Freelancers is drawn, they produce a war sun with it - Magmus unlocks (rules 65), not before
+    for (int v : {65, 64}) {
+        const std::vector<int> fs = {findFaction("muaat"), findFaction("sol"), findFaction("hacan"), findFaction("jolnar")};
+        bool offered = false, chose = false;
+        g_secDrive = [&](const Game&, const Decision& d, Answer& a) {
+            if (d.player != 0 || d.prompt.find("Freelancers") != 0) return false;
+            offered = true;
+            for (const Option& o : d.options)
+                if (o.id == int(UnitType::WarSun)) chose = true, a = Answer{}, a.picks = {o.id};
+            return chose;
+        };
+        SecRun r;
+        for (uint32_t k = 0; k < 12 && !(r.setUp && r.finished && chose); ++k) {
+            offered = chose = false;
+            r = secRun1(v, 0, fs, 3500 + k * 37, [&](Game& g, int& T, std::vector<int>& moves) {
+                for (size_t sy = 0; sy < g.systems.size() && T < 0; ++sy) {
+                    const SystemState& ss = g.systems[sy];
+                    if (ss.offBoard || ss.isHyperlane() || ss.home >= 0 || int(sy) == g.mecatol() || isAnomaly(g, int(sy)) || ss.planets.size() != 1)
+                        continue;
+                    const int x = ss.planets[0];
+                    if (!hasTraitOf(g, x, Trait::Cultural) || !secEmpty(g, int(sy))) continue;
+                    T = int(sy);
+                }
+                if (T < 0) return false;
+                for (SystemState& sy : g.systems) sy.tokens &= uint16_t(~1u);
+                g.systems[size_t(T)].space[0].add(UnitType::Carrier, 1);
+                g.systems[size_t(T)].space[0].add(UnitType::Infantry, 2);
+                std::vector<int16_t>& deck = g.exploreDeck[size_t(ExploreType::Cultural)];
+                const int16_t fr = int16_t(findExploreCard("frln"));
+                deck.erase(std::remove(deck.begin(), deck.end(), fr), deck.end());
+                deck.push_back(fr);
+                g.players[0].tradeGoods = 8;
+                g.players[0].producedWarSun = false;
+                moves.clear();
+                return fr >= 0;
+            });
+        }
+        g_secDrive = nullptr;
+        bool magmus = false;
+        for (const LeaderState& ls : r.end.players[0].leaders)
+            if (!std::strcmp(kLeaders[ls.leader].key, "muaatcommander")) magmus = ls.status != kLocked;
+        const bool flag = r.end.players[0].producedWarSun;
+        report(std::string("#35 Freelancers' war sun unlocks Magmus (rules ") + std::to_string(v) + ")",
+               r.setUp && chose && (v >= 65 ? flag && magmus : !flag && !magmus),
+               std::string(!r.setUp ? "NOT SET UP" : !offered ? "Freelancers NOT drawn" : !chose ? "no war sun offered" : "a war sun produced") +
+                   ", Magmus " + (magmus ? "unlocked" : "locked") + (r.refused.empty() ? "" : ", REFUSED: " + r.refused[0]));
+    }
+    // #36 "Technology that has been Purged is still researchable": Mystic Library purges Fleet Logistics - at rules 65 it can't be
+    // researched or gained again
+    {
+        const std::vector<int> six = {findFaction("letnev"), findFaction("hacan"), findFaction("sol"), findFaction("jolnar"), findFaction("sardakk"),
+                                      findFaction("l1z1x")};
+        for (int v : {65, 64}) {
+            const int fl = findTech("fl");
+            bool purged = false;
+            g_secDrive = [&](const Game&, const Decision& d, Answer& a) {
+                if (d.player != 0 || d.tag != Tag::LegendaryAbility) return false;
+                if (d.prompt.find("Mystic Library (") == 0) return a = Answer{}, a.picks = {1}, true;
+                if (d.prompt.find("Mystic Library: purge which technology?") == 0) return purged = true, a = Answer{}, a.picks = {fl}, true;
+                return false;
+            };
+            SecRun r;
+            for (uint32_t k = 0; k < 30 && !(r.setUp && r.finished && purged); ++k) {
+                purged = false;
+                r = secRun1(v, kModUncharted | kModCodex, six, 9900 + k * 43, [&](Game& g, int& T, std::vector<int>& moves) {
+                    int L = -1;
+                    for (size_t x = 0; x < g.planets.size(); ++x)
+                        if (!std::strcmp(kPlanets[g.planets[x].def].key, "prism")) L = int(x);
+                    if (L < 0) return false;
+                    int X = -1;
+                    for (size_t s2 = 0; s2 < g.systems.size() && T < 0; ++s2) {
+                        const SystemState& sy = g.systems[s2];
+                        if (sy.offBoard || sy.isHyperlane() || sy.home >= 0 || int(s2) == g.mecatol() || isAnomaly(g, int(s2)) || !secEmpty(g, int(s2))) continue;
+                        X = secPlainNext(g, int(s2), 0);
+                        if (X < 0) X = secPlainNext(g, int(s2), 1);
+                        if (X >= 0) T = int(s2);
+                    }
+                    if (T < 0) return false;
+                    for (SystemState& sy : g.systems) sy.tokens &= uint16_t(~1u);
+                    g.planets[size_t(L)].owner = 0;
+                    g.planets[size_t(L)].abilityExhausted = false;
+                    g.systems[size_t(X)].space[0].add(UnitType::Destroyer, 1);
+                    Player& pl = g.players[0];
+                    for (const char* t : {"gd", "amd", "fl"})
+                        if (!pl.hasTech(findTech(t))) pl.techs.push_back(int16_t(findTech(t)));
+                    moves = {X, -1, int(UnitType::Destroyer), 1};
+                    return true;
+                });
+            }
+            g_secDrive = nullptr;
+            const bool owns = r.end.players[0].hasTech(fl), again = techAvailableToResearch(r.end, 0, fl);
+            report(std::string("#36 Mystic Library's purged technology (rules ") + std::to_string(v) + ")",
+                   r.setUp && purged && !owns && (v >= 65 ? !again : again),
+                   std::string(!r.setUp ? "NOT SET UP" : !purged ? "NOT purged" : "Fleet Logistics purged") + ", " +
+                       (again ? "researchable again" : "not researchable again"));
+        }
+    }
+    // #33 "Suggestion: Playing the spy action card": seat 0 plays Spy on seat 1 - a CardDrawn event (taken: card 2) names the card
+    // that is now the last in seat 0's hand, from seat 1
+    {
+        const std::vector<int> fs = {findFaction("sol"), findFaction("hacan"), findFaction("jolnar")};
+        const int spy = findActionCard("spy");
+        Engine e;
+        Setup s;
+        s.players = 3;
+        s.human = -1;
+        s.seed = 3301;
+        s.draft = 0;
+        s.factions = fs;
+        e.start(s);
+        Rng rng(4);
+        bool set = false, played = false, done33 = false;
+        int named = -1, from = -1, last = -2;
+        for (int steps = 0; e.waiting() && steps < 60000 && !done33; ++steps) {
+            const Game& g = e.game();
+            const Decision& d = e.decision();
+            if (!set && g.phase == Phase::Strategy) {
+                set = true;
+                Game& gm = e.g();
+                for (Player& pq : gm.players) pq.actionCards.clear();
+                gm.players[0].actionCards.push_back(int16_t(spy));
+                gm.players[1].actionCards.push_back(int16_t(findActionCard("sabo")));
+                gm.players[1].actionCards.push_back(int16_t(findActionCard("dh")));
+            }
+            Answer a = aiAnswer(g, d, rng);
+            if (set && !played && g.phase == Phase::Action && d.player == 0 && d.tag == Tag::ActionChoice) {
+                for (const Option& o : d.options)
+                    if (o.id == 1000 + spy) played = true;
+                if (!played) break;
+                a = Answer{};
+                a.picks = {1000 + spy};
+            } else if (played && d.player == 0 && d.prompt.find("Spy: take") == 0) {
+                a = Answer{};
+                a.picks = {1};
+            }
+            if (!e.answer(a)) break;
+            for (const Event& ev : e.takeEvents())
+                if (ev.kind == EventKind::CardDrawn && ev.card == 2) {
+                    named = ev.count, from = ev.other;
+                    const auto& h = e.game().players[0].actionCards;
+                    last = h.empty() ? -1 : h.back();
+                    done33 = true;
+                }
+        }
+        report("#33 Spy names the card taken", played && named >= 0 && named == last && from == 1,
+               !played ? "Spy NOT played" : named < 0 ? "no card named" : std::string(kActionCards[named].name) + " from seat " + std::to_string(from));
+    }
+    // #38 "Full text of Become the Gatekeeper not visible": every pair of secret objectives in the setup choice, at 640 x 480 and at
+    // 1080p - no card's text cut off (and the Gatekeeper's card drawn large, gatekeeper.ppm)
+    {
+        Setup s;
+        s.players = 3;
+        s.human = 0;
+        s.seed = 38;
+        s.draft = 0;
+        s.factions = {findFaction("sol"), findFaction("hacan"), findFaction("jolnar")};
+        Engine e;
+        e.start(s);
+        MapView map;
+        std::vector<int> secrets;
+        for (int o = 0; o < kObjectiveCount; ++o)
+            if (kObjectives[o].kind == 3) secrets.push_back(o);
+        const int gk = findObjective("btgk");
+        g_secretCardCut = 0;
+        int drawn = 0;
+        for (float sc : {1.f, 2.25f}) {
+            for (size_t i = 0; i < secrets.size(); i += 2) {
+                Decision d;
+                d.tag = Tag::SetupSecret;
+                d.kind = DecisionKind::Pick;
+                d.player = 0;
+                d.prompt = "Keep 1 secret objective";
+                for (size_t k = i; k < i + 2 && k < secrets.size(); ++k) d.options.push_back({secrets[k], kObjectives[secrets[k]].name, ""});
+                if (d.options.size() < 2) d.options.push_back({gk, kObjectives[gk].name, ""});
+                std::unique_ptr<DecisionUI> ui = makeDecisionUI(e.game(), d, map);
+                Canvas c(640, 480, sc);
+                c.clear(rgb(6, 8, 16));
+                hits::clear();
+                ui->draw(c, 4000);
+                ++drawn;
+                bool hasGk = false;
+                for (const Option& o : d.options) hasGk = hasGk || o.id == gk;
+                if (hasGk && sc > 1.f) savePpm(c, outDir + "/gatekeeper.ppm");
+            }
+        }
+        report("#38 every secret objective's whole text on its card", drawn > 0 && g_secretCardCut == 0,
+               std::to_string(secrets.size()) + " secret objectives, " + std::to_string(drawn) + " screens, " + std::to_string(g_secretCardCut) +
+                   " cards cut off");
+    }
+    std::printf("issues0967: %d checked, %d wrong\n", done, bad);
+    return bad == 0 ? 1 : 0;
+}
+
 int teCardsCheck(const std::string&) {
     using namespace ti;
     int bad = 0, done = 0;
@@ -61271,6 +61505,7 @@ int runUiTest(const std::string& outDir) {
         if (std::string(only) == "explores") return exploresCheck(outDir) > 0 ? 0 : 1;       // the exploration cards (0.61.0)
         if (std::string(only) == "strategycards") return strategyCardsCheck(outDir) > 0 ? 0 : 1;  // the strategy cards (0.61.0)
         if (std::string(only) == "genericnotes") return genericNotesCheck(outDir) > 0 ? 0 : 1;    // the generic promissory notes (0.61.0)
+        if (std::string(only) == "issues0967") return issues0967Check(outDir) > 0 ? 0 : 1;  // (0.91.67: GitHub #31-#38)
         if (std::string(only) == "legendary") return legendaryCheck(outDir) > 0 ? 0 : 1;          // the legendary planets (0.61.0)
         if (std::string(only) == "tecards") return teCardsCheck(outDir) > 0 ? 0 : 1;              // Thunder's Edge action cards (0.61.0)
         if (std::string(only) == "uscards") return usCardsCheck(outDir) > 0 ? 0 : 1;              // Uncharted Space action cards (0.61.0)
@@ -61435,6 +61670,7 @@ int runUiTest(const std::string& outDir) {
         if (std::string(only) == "tutorial") return tutorialTest(outDir) == 0 ? 0 : 1;  // (0.91.45, sim/tutorial_test.cpp)
         if (std::string(only) == "rules") return rulesTest(outDir) == 0 ? 0 : 1;  // (0.91.49, sim/rules_test.cpp)
         if (std::string(only) == "dealmemory") return dealMemoryTest(outDir) == 0 ? 0 : 1;  // (0.91.55, sim/deal_memory_test.cpp)
+        if (std::string(only) == "levels") return levelsTest(outDir) == 0 ? 0 : 1;  // (0.91.61, sim/levels_test.cpp)
         if (std::string(only) == "hazardmech") return hazardMechTest() == 0 ? 0 : 1;  // (0.91.41, sim/hazard_mech_test.cpp)
         if (std::string(only) == "riftroute") return riftRouteTest() == 0 ? 0 : 1;               // (0.91.39, GitHub #28)
         if (std::string(only) == "tear") return tearScreens(outDir) == 0 ? 0 : 1;                // (0.91.21 the Vuil'raith's tear, sim/tear_test.cpp)

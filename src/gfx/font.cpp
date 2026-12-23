@@ -183,3 +183,23 @@ std::string fitText(const FontData& f, const std::string& s, int maxW) {
     }
     return t;
 }
+
+FitWrap fitWrap(std::initializer_list<const FontData*> fonts, const std::string& s, int maxW, int maxH, int extraGap) {
+    FitWrap r{nullptr, {}, false, 0};
+    for (const FontData* f : fonts) {
+        r.font = f;
+        r.step = f->lineHeight + extraGap;
+        r.lines = wrapText(*f, s, maxW);
+        r.fits = int(r.lines.size()) * r.step - extraGap <= maxH;
+        if (r.fits) break;
+    }
+    return r;
+}
+
+std::string narrowName(const FontData& f, const std::string& name, int maxW) {
+    if (textWidth(f, name) <= maxW) return name;
+    std::string rest = name.compare(0, 4, "The ") == 0 ? name.substr(4) : name;
+    const size_t sp = rest.find(' ');
+    const std::string first = sp == std::string::npos ? rest : rest.substr(0, sp);
+    return textWidth(f, first) <= maxW ? first : fitText(f, first, maxW);
+}

@@ -731,6 +731,8 @@ Plan buildPlan(const Game& g, int p, int sys, bool forActivation) {
     int gfNeeded = 0, freeTargets = 0;
     float prize = 0;
     const Style& S = aiStyle(g, p);
+    // (0.91.61) Easy's reckless rounds: attacks at poor odds, and the last ships leave home
+    const bool reckless = aiSlip(g, p, Slip::Reckless);
     // betrayal timing (0.25.0): at once below Competitive (by personality), Competitive when the economy allows
     const float urge = S.betrayTarget >= 0 ? aiBetrayUrge(g, p) : 1.f;
     // (the Firmament bot review, owner 2026-11-11 "let's make those changes"): Viper EX-23 coexists instead of fighting,
@@ -783,7 +785,7 @@ Plan buildPlan(const Game& g, int p, int sys, bool forActivation) {
             viperDelta += pv - vv;
             pv = vv;
         }
-        prize += pv;
+        prize += pv + aiPunishPlanet(g, p, pl);  // (0.91.61) Hard and up: a planet left open is worth more while it lasts
     }
     const float level = aiLevelScale(g);
     const Goals& G = aiGoals(g, p);
@@ -894,6 +896,13 @@ Plan buildPlan(const Game& g, int p, int sys, bool forActivation) {
             keep = std::max(keep, enemyNear(g, p, int(s), 2) ? 2 : 1);  // Competitive: hold the seat of the empire
         // 0.44.2 (tester: "solidify Mecatol Rex and Styx"): every level above Easy keeps a ship on a seat it holds
         if (level > 0.f && aiTune("seatguard", 1.f) > 0.f && aiSeatHeldIn(g, p, int(s))) keep = std::max(keep, enemyNear(g, p, int(s), 2) ? 2 : 1);
+        // (0.91.63, owner 2026-12-23: the abuse audit - homes went unguarded in 7-17% of rounds with another player's ships 2
+        // systems away) Hard and up: from round 3 one ship, a carrier too, stays home while someone it isn't on good terms with
+        // has ships within 2 systems (test knob homewatch, 0 = off)
+        if (g.systems[s].home == p && level >= 0.99f && g.round >= 3 && keep < 1 && f.nonFighterShips() > 0 && aiTune("homewatch", 1.f) > 0.f &&
+            aiRivalNear(g, p, int(s), 2))
+            keep = 1;
+        if (reckless && g.systems[s].home == p) keep = 0;  // (0.91.61) Easy, a reckless round: home left unguarded
         bool opKept = false;  // Plan Ahead: posted for the operation
         if (opHold && op.tierAt[s] >= 0 && op.tierAt[s] <= 1 && g.systems[s].home != p &&
             !(op.dist[size_t(sys)] >= 1 && op.dist[size_t(sys)] <= op.dist[s])) {
@@ -1061,6 +1070,7 @@ Plan buildPlan(const Game& g, int p, int sys, bool forActivation) {
         if (seatDebug && aiStyxPlanet(g) >= 0 && sys == int(g.planets[size_t(aiStyxPlanet(g))].system))
             std::fprintf(stderr, "seat attack: p%d round %d Styx: ships %d odds %.2f need %.2f (groups %zu, fleet %d)\n", p, int(g.round), total.nonFighterShips(),
                          odds, need, ships.size(), fleetLimit(g, p));
+        if (reckless) need = std::max(0.3f, need - aiTune("sliprashodds", 0.2f));  // (0.91.61) Easy, a reckless round
         if (odds < need) return plan;  // not worth it
         float aggr = 1.f;
         if (S.on) {
@@ -1069,6 +1079,7 @@ Plan buildPlan(const Game& g, int p, int sys, bool forActivation) {
             aggr = std::max(0.4f, std::min(3.f, aggr));
         }
         plan.value += enemyShips.nonFighterShips() * 1.5f * odds * aggr;
+        plan.value += aiPunishFleet(g, p, sys, enemy, odds);  // (0.91.61) Hard and up: a fleet out on its own, far from home
         plan.value += (G.combat + (vsLeader ? G.leaderThreat : 0.f) + secret) * odds * aggr;
         // (the Mahact review, checkpoint 2 - test knob edictval) Edict: a won fight puts one of the loser's tokens in our
         // fleet pool if none is there yet - a fleet token, their commander through Imperia once it is unlocked, and the
@@ -2051,7 +2062,9 @@ Plan buildPlan(const Game& g, int p, int sys, bool forActivation) {
         const float after = aiOpReadinessAfter(g, p, op, sys, move);
         const float delta = after - op.readiness;
         // (0.91.59: an invasion's gathering - the ground forces brought forward - counts for more: opinvgatherv)
-        const float gatherW = op.kind == kOpInvade ? aiTune("opinvgatherv", 2.5f) : aiTune("opgatherv", 1.6f);
+        // (0.91.61, self-play tuning: the other operations' gathering 1.6 -> 0.8 - in 900 head-to-head games over 4 seed sets
+        // the 0.8 seats won 52.8% (0.567 / 0.544 / 0.530 / 0.500), points never behind; the habits unchanged)
+        const float gatherW = op.kind == kOpInvade ? aiTune("opinvgatherv", 2.5f) : aiTune("opgatherv", 0.8f);
         plan.value += op.value * (delta >= 0.f ? gatherW : aiTune("oplossv", 1.f)) * delta;
         static const bool opDebug = std::getenv("TI4_OPDEBUG") != nullptr;  // (test only)
         if (opDebug && std::fabs(delta) > 0.01f)
@@ -4345,7 +4358,10 @@ Answer aiPick(const Game& g, const Decision& d, Rng& rng) {
                 if (enRoute) std::fprintf(stderr, "GROUND r%d %s en route %d into %s\n", g.round, playerName(g, p).c_str(), enRoute,
                                           kSystems[g.systems[best.system].def].name);
             }
-            if (best.system >= 0 && hasOption(d, best.system)) return pickOne(best.system);
+            if (best.system >= 0 && hasOption(d, best.system)) {
+                if (aiPunishTarget(g, p, best.system)) aiCountPunish();  // (0.91.61 statistics)
+                return pickOne(best.system);
+            }
             static const bool loopDebug = std::getenv("TI4_LOOPDEBUG") != nullptr;  // (0.91.57 debugging: why a tactical action went back)
             if (loopDebug)
                 std::fprintf(stderr, "LOOP %s r%d Activate: best system %d value %.2f, offered %d, back %d\n", playerName(g, p).c_str(), g.round,
@@ -4869,6 +4885,12 @@ Answer aiPick(const Game& g, const Decision& d, Rng& rng) {
                     best = o.id;
                 }
             }
+            // (0.91.61) Easy now and then overlooks a public objective it has done (never the winning point)
+            if (best >= 0 && d.tag == Tag::ScorePublic && g.phase == Phase::Status && hasOption(d, -1) &&
+                aiSlip(g, p, Slip::ForgetPublic, uint32_t(best)) && !aiWinningPoints(g, p, kObjectives[best].points)) {
+                aiCountSlip(Slip::ForgetPublic);
+                return pickOne(-1);
+            }
             return pickOne(best);
         }
         case Tag::ScoreSecret: {
@@ -4891,7 +4913,15 @@ Answer aiPick(const Game& g, const Decision& d, Rng& rng) {
                 return pickOne(best);
             }
             for (const Option& o : d.options)
-                if (o.id >= 0) return pickOne(o.id);
+                if (o.id >= 0) {
+                    // (0.91.61) Easy forgets now and then that it has done one (not the winning point): a round later, if it still holds
+                    if (g.phase == Phase::Status && aiSlip(g, p, Slip::ForgetSecret, uint32_t(o.id)) &&
+                        !aiWinningPoints(g, p, kObjectives[o.id].points)) {
+                        aiCountSlip(Slip::ForgetSecret);
+                        return pickOne(-1);
+                    }
+                    return pickOne(o.id);
+                }
             return pickOne(-1);
         }
         case Tag::Research: {

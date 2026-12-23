@@ -19,7 +19,7 @@
 namespace voidfall {
 
 bool available();          // the pack of the painted tileset in use was found and read (Voidfall's under Retrowave)
-bool available(int look);  // (0.88.0) 0 Voidfall, 1 Cosmic Hatred, 2 Artificial
+bool available(int look);  // (0.88.0) 0 Voidfall, 1 Cosmic Hatred, 2 Artificial, (0.91.65) 3 Classic
 int look();                // the look of the painted tileset in use (its battles, New Game): 0 Voidfall, 1 Cosmic Hatred, 2 Artificial
 // Draws the tile centred at (cx, cy) with corner radius `size` (game units).
 void draw(Canvas& c, const retro::Tile& t, float cx, float cy, float size, uint32_t now, int alpha = 255);
@@ -30,6 +30,15 @@ void draw(Canvas& c, const retro::Tile& t, float cx, float cy, float size, uint3
 const char* skyOf(const retro::Tile& t);
 // A picture from the pack ("newgame", or a sky) fitted to w x h real pixels; false if it isn't there.
 bool picture(const std::string& name, int w, int h, Image& out);
+// (0.91.65) the same at its own size (w, h = 0: as stored)
+bool pictureRaw(const std::string& name, Image& out);
+// (0.91.65) let go of a picture's decoded copy (a caller that keeps its own - the Classic title - saves the Miyoo's memory)
+void forget(const std::string& name);
+// (0.91.65, Classic) a planet printed big on its tile (Mecatol Rex, Hope's End, Primor): drawn at Mecatol Rex's size - only
+// while the Classic tileset is in use
+bool bigPlanet(int planet);
+// (0.91.65, Classic) the title's Mecatol Rex: its atmosphere's colour (0 = none given)
+uint32_t titleRim();
 // The same, covering w x h without stretching (widescreen, 0.46.0): enlarged until it fills both ways,
 // the overflow trimmed equally from both sides.
 bool pictureCover(const std::string& name, int w, int h, Image& out);

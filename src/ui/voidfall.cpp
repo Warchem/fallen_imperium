@@ -81,12 +81,16 @@ struct Style {
 
 struct Pack {
     bool tried = false, ok = false;
+    bool small = false;  // (0.91.65) the Miyoo's pack (the small pictures): skies are let go once their tiles are built
     Style st;
     std::vector<uint8_t> blob;
     std::unordered_map<std::string, std::pair<uint32_t, uint32_t>> toc;
     std::unordered_map<std::string, Sky> skies;
     std::vector<PlanetRec> planets;
     std::vector<int> planetOf;  // kPlanets index -> planets
+    std::vector<uint8_t> big;   // (0.91.65, Classic) kPlanets index -> printed big (drawn at Mecatol Rex's size)
+    std::string wormholePic[5];  // (0.91.65, Classic) the printed swirl for each wormhole ("" = drawn as Voidfall's)
+    uint32_t titleRim = 0;       // (0.91.65, Classic) the title's Mecatol Rex: its atmosphere's colour
     std::unordered_map<std::string, Tex> rgb;
     std::unordered_map<std::string, Grey> grey;
 };
@@ -96,17 +100,18 @@ uint32_t parseRgb(const std::string& s) {
     return uint32_t(std::strtoul(s.c_str(), nullptr, 16));
 }
 
-// (0.88.0) the painted tilesets share this engine, each with a pack of its own: 0 Voidfall, 1 Cosmic Hatred, 2 Artificial.
-// The look in use follows the tileset chosen (Retrowave borrows Voidfall's skies).
+// (0.88.0) the painted tilesets share this engine, each with a pack of its own: 0 Voidfall, 1 Cosmic Hatred, 2 Artificial,
+// (0.91.65) 3 Classic. The look in use follows the tileset chosen (Retrowave borrows Voidfall's skies).
 int curLook() {
     const int t = retro::tileset();
-    return t == retro::kHatred ? 1 : t == retro::kArtificial ? 2 : 0;
+    return t == retro::kHatred ? 1 : t == retro::kArtificial ? 2 : t == retro::kClassic ? 3 : 0;
 }
-const char* kStem[3] = {"voidfall", "hatred", "artificial"};
+constexpr int kLooks = 4;
+const char* kStem[kLooks] = {"voidfall", "hatred", "artificial", "classic"};
 
 Pack& packOf(int look) {
-    static Pack packs[3];
-    look = look < 0 || look > 2 ? 0 : look;
+    static Pack packs[kLooks];
+    look = look < 0 || look >= kLooks ? 0 : look;
     Pack& p = packs[look];
     if (p.tried) return p;
     p.tried = true;
@@ -135,6 +140,7 @@ Pack& packOf(int look) {
                 continue;
             }
             LOG("voidfall: %s (%u bytes)", path.c_str(), unsigned(p.blob.size()));
+            p.small = std::string(n) == miName;
             break;
         }
         if (!p.blob.empty()) break;
@@ -164,6 +170,7 @@ Pack& packOf(int look) {
     std::istringstream in(std::string(reinterpret_cast<const char*>(b + it->second.first), it->second.second));
     std::string line;
     std::unordered_map<std::string, int> byKey;
+    std::vector<std::string> bigKeys;  // (0.91.65)
     while (std::getline(in, line)) {
         if (line.empty() || line[0] == '#') continue;
         std::istringstream ls(line);
@@ -208,6 +215,19 @@ Pack& packOf(int look) {
             r.hasC = hc != 0;
             byKey[r.key] = int(p.planets.size());
             p.planets.push_back(r);
+        } else if (kind == "big") {  // (0.91.65, Classic) big KEY: a planet printed big - drawn at Mecatol Rex's size
+            std::string key;
+            ls >> key;
+            bigKeys.push_back(key);
+        } else if (kind == "wormhole") {  // (0.91.65, Classic) wormhole KIND PICTURE: the printed swirl for that wormhole
+            int wk = -1;
+            std::string pic;
+            ls >> wk >> pic;
+            if (wk >= 0 && wk < 5) p.wormholePic[size_t(wk)] = pic;
+        } else if (kind == "title") {  // (0.91.65, Classic) title rim RRGGBB
+            std::string what, v;
+            ls >> what >> v;
+            if (what == "rim") p.titleRim = parseRgb(v);
         } else if (kind == "style") {  // (0.88.0) style KEY VALUE... (colours as RRGGBB)
             std::string key, v[3];
             ls >> key >> v[0] >> v[1] >> v[2];
@@ -233,9 +253,11 @@ Pack& packOf(int look) {
         }
     }
     p.planetOf.assign(size_t(ti::kPlanetCount), -1);
+    p.big.assign(size_t(ti::kPlanetCount), 0);
     for (int i = 0; i < ti::kPlanetCount; ++i) {
         auto k = byKey.find(ti::kPlanets[i].key);
         if (k != byKey.end()) p.planetOf[size_t(i)] = k->second;
+        if (std::find(bigKeys.begin(), bigKeys.end(), std::string(ti::kPlanets[i].key)) != bigKeys.end()) p.big[size_t(i)] = 1;
     }
     p.ok = !p.skies.empty();
     return p;
@@ -566,6 +588,11 @@ const char* skyName(const retro::Tile& t) {
     const ti::SystemDef& d = ti::kSystems[t.def];
     if (d.back == ti::Back::Hyperlane) return "hyper";
     std::string k = d.key;
+    // (0.91.65) Classic: every system has its own sky, painted from its printed tile (Mallice: as it is now)
+    if (curLook() == 3) {
+        if ((k == "82" || k == "82a" || k == "82b") && pack().skies.count(t.nexusActive ? "82b" : "82a")) return t.nexusActive ? "82b" : "82a";
+        if (pack().skies.count(k)) return d.key;
+    }
     if (k == "82" || k == "82a" || k == "82b") return t.nexusActive ? "82b" : "82a";
     // Uncharted Space (0.33.0): its anomaly tiles borrow the matching skies
     static const char* usMap[][2] = {{"d104", "68"}, {"d119", "42"}, {"d122", "41"}, {"d123", "80"}};
@@ -1391,6 +1418,37 @@ void drawWormhole(Built& b, float wx, float wy, float rv, int kind, uint32_t now
                                         {rgb(110, 8, 20), rgb(245, 60, 70), rgb(255, 210, 200)}};      // epsilon (Thunder's Edge)
     const uint32_t* cc = cols[std::max(0, std::min(4, kind))];
     const float t = float(now % 1000000u) / 1000.f;
+    // (0.91.65) Classic: the printed tile's swirl and token for alpha and beta (the others as Voidfall's), the swirl breathing
+    if (!storm && curLook() == 3 && kind >= 0 && kind < 5 && !pack().wormholePic[size_t(kind)].empty()) {
+        const Tex* tx = texRgb(pack().wormholePic[size_t(kind)]);
+        if (tx && tx->w > 4) {
+            const float rr = rv * 1.25f;
+            const float breathe = 1.f + 0.04f * std::sin(t * 1.7f);
+            const float k = float(tx->w) / (2.f * rr * breathe);
+            const int x0 = std::max(0, int(wx - rr * 1.1f)), x1 = std::min(b.W, int(wx + rr * 1.1f) + 1);
+            const int y0 = std::max(0, int(wy - rr * 1.1f)), y1 = std::min(b.H, int(wy + rr * 1.1f) + 1);
+            uint32_t* px = f.pixels();
+            for (int y = y0; y < y1; ++y)
+                for (int x = x0; x < x1; ++x) {
+                    const size_t i = size_t(y) * size_t(b.W) + size_t(x);
+                    if (!b.mask[i]) continue;
+                    const int fu = int(((float(x) + 0.5f - wx) * k + float(tx->w) * 0.5f - 0.5f) * 256.f);
+                    const int fv = int(((float(y) + 0.5f - wy) * k + float(tx->h) * 0.5f - 0.5f) * 256.f);
+                    if (fu < 0 || fv < 0 || (fu >> 8) >= tx->w - 1 || (fv >> 8) >= tx->h - 1) continue;
+                    const uint32_t q = sampleClamp(*tx, fu, fv);
+                    const int a = int(q >> 24);
+                    if (a < 4) continue;
+                    // premultiplied: dst * (1 - a) + src
+                    const uint32_t d = px[i];
+                    const int ia = 255 - a;
+                    const int r = std::min(255, int((d >> 16) & 255) * ia / 255 + int((q >> 16) & 255));
+                    const int g = std::min(255, int((d >> 8) & 255) * ia / 255 + int((q >> 8) & 255));
+                    const int bb = std::min(255, int(d & 255) * ia / 255 + int(q & 255));
+                    px[i] = (d & 0xFF000000u) | (uint32_t(r) << 16) | (uint32_t(g) << 8) | uint32_t(bb);
+                }
+            return;
+        }
+    }
     if (pack().st.look == 1) {  // (0.88.1) Cosmic Hatred: the wormhole is an eye - an almond lid, an iris engraved in its colour
         // (turning slowly), a black pupil under its letter; an ion storm's eye is ringed with crackling red
         const float reach2 = rv * 1.3f;
@@ -1879,7 +1937,7 @@ static void drawCore(Canvas& c, const retro::Tile& t, float cx, float cy, float 
     if (look != lastLook) {  // (0.88.0) another painted tileset: its own pictures; the others' let go (memory on the Miyoo)
         if (lastLook >= 0) {
             cache().clear();
-            for (int k = 0; k < 3; ++k)
+            for (int k = 0; k < kLooks; ++k)
                 if (k != look) {
                     Pack& o = packOf(k);
                     o.rgb.clear();
@@ -1943,6 +2001,12 @@ static void drawCore(Canvas& c, const retro::Tile& t, float cx, float cy, float 
         budgetPx += px;
         Built& nb = C[key];
         buildBase(nb, t, R, pk);
+        // (0.91.65) on the Miyoo a built tile keeps its own copy of the sky: the decoded sky (and its halved copies) go, read
+        // again only for a tile at a new size - about 8 MB less in a six-player game (Classic became the default)
+        if (pk.small && nb.sky && nb.sky->flow != nb.sky->name && nb.sky->flow2 != nb.sky->name) {
+            pk.rgb.erase(nb.sky->name);
+            for (int lv = 1; lv <= 6; ++lv) pk.rgb.erase(nb.sky->name + "@" + std::to_string(lv));
+        }
         it = C.find(key);
     }
     lastOf[content] = key;
@@ -2001,6 +2065,30 @@ bool picture(const std::string& name, int w, int h, Image& out) {
     out = resizeImage(src, w, h);
     return !out.empty();
 }
+
+void forget(const std::string& name) {
+    Pack& p = pack();
+    p.rgb.erase(name);
+    p.grey.erase(name);
+}
+
+bool pictureRaw(const std::string& name, Image& out) {
+    out = Image();
+    const Tex* t = texRgb(name);
+    if (!t) return false;
+    out.w = t->w;
+    out.h = t->h;
+    out.px = t->px;
+    return true;
+}
+
+bool bigPlanet(int planet) {
+    if (curLook() != 3 || planet < 0 || planet >= ti::kPlanetCount) return false;
+    const Pack& p = pack();
+    return p.ok && size_t(planet) < p.big.size() && p.big[size_t(planet)] != 0;
+}
+
+uint32_t titleRim() { return pack().ok ? pack().titleRim : 0u; }
 
 bool pictureCover(const std::string& name, int w, int h, Image& out) {
     out = Image();

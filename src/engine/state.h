@@ -381,6 +381,7 @@ struct Player {
     int16_t heroRound = -1;            // hero "placed near the board" until the end of this round (Darktalon)
     bool usedFactionAbility = false;   // Yin commander unlock (later batch)
     bool producedWarSun = false;       // Magmus (Muaat commander) unlock
+    std::vector<int16_t> purgedOwn;    // (fixes 65, GitHub #36) technologies this player purged: not to be gained again
     bool mecatolCombat = false;        // Rickar Rickani (Winnu commander) unlock
     int16_t assimX = -1, assimY = -1;  // Valefar Assimilator X / Y: the technology the token is on
     // batch 4

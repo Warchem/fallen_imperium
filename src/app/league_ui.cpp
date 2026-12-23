@@ -574,8 +574,9 @@ void drawDraft(Canvas& c, const DraftView& v, uint32_t now) {
         drawText(c, FONT_XS, r.x + 6, r.y + 4, std::to_string(i + 1) + (i == n - 1 ? (cw < 80 ? "  spkr" : "  speaker") : ""), i == n - 1 ? theme::gold : theme::faint);
         factionChip(c, s.faction, r.x + r.w - 26, r.y + 4, 20);
         drawText(c, FONT_SMB, r.x + 6, r.y + 22, fitText(FONT_SMB, s.you ? "You" : s.name, r.w - 10), s.you ? theme::gold : theme::text);
+        // (0.91.67, GitHub #37: eight seats cut the long names off) a long faction name by its first word
         drawText(c, FONT_XS, r.x + 6, r.y + 39,
-                 fitText(FONT_XS, s.faction >= 0 ? ti::factionShortName(s.faction) : now_ ? "picking..." : "waiting", r.w - 10),
+                 s.faction >= 0 ? narrowName(FONT_XS, ti::factionShortName(s.faction), r.w - 10) : now_ ? "picking..." : "waiting",
                  s.faction >= 0 ? theme::dim : now_ ? theme::gold : theme::faint);
         if (i + 1 < n) drawText(c, FONT_XS, r.x + r.w - 1, r.y + 24, "\xE2\x96\xB6", theme::faint);  // (0.91.35: ▶ - the fonts have no ▸, it showed "?")
         x += cw + 4;
@@ -614,7 +615,7 @@ void drawDraft(Canvas& c, const DraftView& v, uint32_t now) {
         pickHit(r, int(k));
         const bool lockedF = std::find(v.locked.begin(), v.locked.end(), f) != v.locked.end();
         drawFactionIcon(c, f, r.x + (r.w - icon) / 2, r.y + 6, icon, taker >= 0 ? 60 : lockedF || blockedF ? 120 : 255);
-        drawTextAligned(c, FONT_SMB, r.x, r.y + icon + 10, r.w, Align::Center, fitText(FONT_SMB, ti::factionShortName(f), r.w - 6),
+        drawTextAligned(c, FONT_SMB, r.x, r.y + icon + 10, r.w, Align::Center, narrowName(FONT_SMB, ti::factionShortName(f), r.w - 6),  // (#34)
                         taker >= 0 || lockedF || blockedF ? theme::faint : theme::text);
         const GuideBlurb* b = blurbOf(f);
         if (blockedF)  // (0.91.35) the Keleres need one of the Mentak, the Xxcha and the Argent Flight left out of the game
@@ -627,7 +628,9 @@ void drawDraft(Canvas& c, const DraftView& v, uint32_t now) {
                             theme::faint);
         else if (b) {
             const bool fav = d && league::listHas(d->favoured, ti::kFactions[f].key);
-            drawTextAligned(c, FONT_XS, r.x, r.y + icon + 27, r.w, Align::Center, fav ? std::string("\xE2\x98\x85 favoured") : std::string(b->difficulty),
+            std::string dif = b->difficulty;  // (0.91.67, #34: "BEGINNER-FRIENDLY" ran into the next card) its first part if need be
+            if (textWidth(FONT_XS, dif) > r.w - 6 && dif.find('-') != std::string::npos) dif.resize(dif.find('-'));
+            drawTextAligned(c, FONT_XS, r.x, r.y + icon + 27, r.w, Align::Center, fav ? std::string("\xE2\x98\x85 favoured") : fitText(FONT_XS, dif, r.w - 6),
                             fav ? theme::gold : theme::faint);
         }
     }
@@ -637,29 +640,42 @@ void drawDraft(Canvas& c, const DraftView& v, uint32_t now) {
     if (v.sel >= 0 && v.sel < int(v.offer.size())) {
         const int f = v.offer[size_t(v.sel)];
         drawFactionIcon(c, f, I.x + 10, I.y + 10, 40);
-        drawText(c, FONT_MDB, I.x + 56, I.y + 10, fitText(FONT_MDB, ti::kFactions[f].name, I.w - 62), theme::text);
+        // (0.91.67, GitHub #34: long names and long summaries were cut off) the name on two lines if need be, a size smaller if
+        // even that is too long; the summary in the largest size that fits what is left
+        std::vector<std::string> nameL = wrapText(FONT_MDB, ti::kFactions[f].name, I.w - 62);
+        const FontData* nf = &FONT_MDB;
+        if (nameL.size() > 2) nf = &FONT_SMB, nameL = wrapText(FONT_SMB, ti::kFactions[f].name, I.w - 62);
+        if (nameL.size() > 2) nameL.resize(2), nameL[1] = fitText(FONT_SMB, nameL[1] + "...", I.w - 62);
+        int ny = I.y + (nameL.size() > 1 ? 6 : 10);
+        for (const std::string& l : nameL) {
+            drawText(c, *nf, I.x + 56, ny, l, theme::text);
+            ny += nf->lineHeight;
+        }
+        int bottom = I.y + I.h - 10;  // (the summary ends above the locked note)
         if (std::find(v.locked.begin(), v.locked.end(), f) != v.locked.end()) {  // (0.85.2) how to earn it
             const league::LeagueDef* by = league::find(profile::factionLeague(ti::kFactions[f].key));
             const std::string how = "Locked for you: finish the " + std::string(by ? by->name : "its league") +
                                     " in the Career to play as them. The bots may draft them.";
             int yy = I.y + I.h - 16 - 13 * int(wrapText(FONT_XS, how, I.w - 20).size());
+            bottom = yy - 6;
             for (const std::string& l : wrapText(FONT_XS, how, I.w - 20)) {
                 drawText(c, FONT_XS, I.x + 10, yy, l, theme::red);
                 yy += 13;
             }
         }
         if (const GuideBlurb* b = blurbOf(f)) {
-            drawText(c, FONT_XS, I.x + 56, I.y + 30, b->difficulty, theme::gold);
-            int yy = I.y + 58;
+            drawText(c, FONT_XS, I.x + 56, std::max(I.y + 30, ny + 1), b->difficulty, theme::gold);
+            int yy = std::max(I.y + 58, ny + 18);
             for (const std::string& l : wrapText(FONT_XS, b->tags, I.w - 20)) {
                 drawText(c, FONT_XS, I.x + 10, yy, l, kGoing);
                 yy += 13;
             }
             yy += 4;
-            for (const std::string& l : wrapText(FONT_SM, b->text, I.w - 20)) {
-                if (yy > I.y + I.h - 18) break;
-                drawText(c, FONT_SM, I.x + 10, yy, l, rgb(200, 206, 222));
-                yy += 15;
+            const FitWrap fw = fitWrap({&FONT_SM, &FONT_XS}, b->text, I.w - 20, bottom - yy, -2);  // (15 and 12 apart, as before)
+            for (const std::string& l : fw.lines) {
+                if (yy + fw.font->lineHeight > bottom + 2) break;
+                drawText(c, *fw.font, I.x + 10, yy, l, rgb(200, 206, 222));
+                yy += fw.step;
             }
         }
     }

@@ -1,11 +1,14 @@
-# Voidfall (0.32.0): Tilesets on the title screen, right once from Retrowave (0.57.2: the order Retrowave, Voidfall,
-# Simplistic) - the painted, animated tileset; a game in it - the map at several zooms, the expanded tile, a while of play; then on to Simplistic.
+# Voidfall (0.32.0): Tilesets on the title screen, right twice from Classic (0.91.65: the order Classic, Retrowave,
+# Voidfall, Artificial, Cosmic Hatred) - the painted, animated tileset; a game in it - the map at several zooms, the expanded tile, a while of play; then on to Simplistic.
 wait 5
 press DOWN
 wait 2
 press DOWN
 wait 3
 press DOWN
+wait 3
+# (0.91.65: from Classic, the default now, right to Retrowave first)
+press RIGHT
 wait 3
 shot vf_title_retrowave
 press RIGHT

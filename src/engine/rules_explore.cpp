@@ -291,6 +291,7 @@ void Rules::resolveExplore(int p, int c, int sys, int planet) {
                     // influence may be spent as if it were resources: each planet pays its higher value
                     if (pay(p, cost, false, "Freelancers", false, 0, 0, true)) {
                         addUnits(p, ut, 1, sys, isGroundForce(ut) ? planet : -1);
+                        if (G.fixes >= 65 && ut == UnitType::WarSun) G.players[p].producedWarSun = true;  // (GitHub #35) Magmus's unlock
                         say(p, pn(p) + " produces 1 " + unitTypeName(ut) + " (Freelancers).", sys);
                         if ((G.modules & kModThundersEdge) || (tfOn() && G.fixes >= 46)) phantomProducedOne(p, sys, ut, 1);  // Homesick Phantom (fixes 24)
                         // (fixes 49, owner 2026-11-29: "lakoes roots allow me to lay the mech down at any planet. When an exploration card
@@ -1031,6 +1032,7 @@ bool Rules::legendaryResolve(int p, int x, int c) {
         Player& pl = G.players[p];
         pl.techs.erase(std::remove(pl.techs.begin(), pl.techs.end(), int16_t(from)), pl.techs.end());
         pl.exhaustedTechs.erase(std::remove(pl.exhaustedTechs.begin(), pl.exhaustedTechs.end(), int16_t(from)), pl.exhaustedTechs.end());
+        if (G.fixes >= 65) pl.purgedOwn.push_back(int16_t(from));  // (GitHub #36) purged: gone from the game for them
         researchTech(p, gain, false);
         say(p, pn(p) + " purges " + kTechs[from].name + " and gains " + kTechs[gain].name + " (" + legendaryName(ps.def) + ").");
         purged(p);

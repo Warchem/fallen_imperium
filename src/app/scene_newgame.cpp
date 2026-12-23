@@ -45,7 +45,9 @@ const char* kSpeedNames[4] = {"Slow", "Normal", "Fast", "Instant"};
 // (0.74.0) A.I. = kAiLevelAI: experimental, no personality, plays only to win
 constexpr int kLevelCount = 5;
 const char* kLevels[kLevelCount] = {"Easy", "Normal", "Hard", "Competitive", "A.I."};
-const char* kLevelInfo[kLevelCount] = {"Relaxed opponents.", "They plan for objectives.", "They play to win by rounds 6-8.",
+// (0.91.61) levels that think differently: Easy makes a person's mistakes, Hard and up punish them (ai_levels.cpp)
+const char* kLevelInfo[kLevelCount] = {"Relaxed opponents who make a person's mistakes.", "They plan for objectives.",
+                                       "They play to win by rounds 6-8 and punish mistakes.",
                                        "Sharpest play; personality habits toned down.",
                                        "Experimental: no personality; it plays only to win."};
 uint32_t levelColour(int l) { return l >= kAiLevelAI ? rgb(255, 112, 140) : l == kAiLevelCompetitive ? theme::gold : theme::text; }
@@ -1430,17 +1432,22 @@ public:
         const std::string text = !pickMsg_.empty()       ? pickMsg_
                                  : e.soonKey && shown < 0 ? std::string("Coming soon.")
                                                           : std::string(blurbOf(shown));
-        int ly = dy + 26;
-        auto lines = wrapText(FONT_SM, text, r.w - 110);
-        if (lines.size() > 3) {  // the box holds three lines (0.43.0: the guide summaries are longer)
-            lines.resize(3);
-            std::string& last = lines[2];
-            while (!last.empty() && textWidth(FONT_SM, last + "...") > r.w - 110) last.resize(last.rfind(' ') == std::string::npos ? 0 : last.rfind(' '));
+        // the box holds three lines (0.43.0: the guide summaries are longer); (0.91.67, GitHub #34: the summaries are whole now)
+        // a longer one in the small font, four lines
+        const FitWrap fw = fitWrap({&FONT_SM, &FONT_XS}, text, r.w - 110, 47, -2);
+        const bool small = fw.font == &FONT_XS;
+        int ly = dy + (small ? 24 : 26);
+        std::vector<std::string> lines = fw.lines;
+        const size_t maxL = small ? 4 : 3;
+        if (lines.size() > maxL) {
+            lines.resize(maxL);
+            std::string& last = lines.back();
+            while (!last.empty() && textWidth(*fw.font, last + "...") > r.w - 110) last.resize(last.rfind(' ') == std::string::npos ? 0 : last.rfind(' '));
             last += "...";
         }
         for (const std::string& l : lines) {
-            drawText(c, FONT_SM, tx, ly, l, !pickMsg_.empty() ? theme::red : e.soonKey ? theme::dim : theme::text);
-            ly += 15;
+            drawText(c, *fw.font, tx, ly, l, !pickMsg_.empty() ? theme::red : e.soonKey ? theme::dim : theme::text);
+            ly += small ? 11 : 15;
         }
         drawHintBar(c, {{"D-PAD", "Choose"}, {"A", "Take it"}, {"L1/R1", "Page"}, {"B", "Back"}});
     }

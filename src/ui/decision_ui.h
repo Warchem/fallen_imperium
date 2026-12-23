@@ -86,3 +86,5 @@ int& gameLayoutW();
 int& gameLayoutH();
 
 std::unique_ptr<DecisionUI> makeDecisionUI(const ti::Game& g, const ti::Decision& d, MapView& map);
+// (0.91.67) secret objective cards drawn whose text didn't fit even in the smallest size (the screen tests read it)
+extern int g_secretCardCut;

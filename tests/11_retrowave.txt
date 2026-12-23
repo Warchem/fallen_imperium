@@ -1,4 +1,4 @@
-# Retrowave (0.26.0; the default since 0.57.2): the title screen starts in the animated pixel art;
+# Retrowave (0.26.0; the default from 0.57.2 to 0.91.65 - Classic since): right once from Classic to the animated pixel art;
 # a game in it - the map at several zooms, the expanded tile, a while of play; then round to Voidfall.
 wait 5
 press DOWN
@@ -7,7 +7,10 @@ press DOWN
 wait 3
 press DOWN
 wait 3
-shot rw_title_default
+shot rw_title_default_classic
+# (0.91.65: Classic is the default now - right once to Retrowave)
+press RIGHT
+wait 5
 wait 1
 wait 6
 shot rw_title_retro

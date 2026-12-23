@@ -254,6 +254,9 @@ float aiTfComponentValue(const Game& g, int p, int option) {
     for (const auto& h : kHero)
         if (h.par == x) {
             const float v = aiFactionComponentValue(g, p, 6000 + int(h.ab));
+            // (0.91.63) Flock Migration with no ship away from home to move does nothing - it was chosen, cancelled and chosen
+            // again for ever (the held-seat test, round 7)
+            if (h.ab == Ab::ArgentHero && v <= 0.f) return 0.f;
             // (a paradigm unused at the end is worth nothing: from round 5 any positive use)
             return v > 0.f ? v : (g.round >= 6 ? 0.6f : 0.f);
         }

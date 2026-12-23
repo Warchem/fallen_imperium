@@ -742,6 +742,10 @@ int heldSeatSims(const std::string& outDir) {
         for (; e.waiting() && steps < cap; ++steps) {
             const Decision d = e.decision();
             Answer a = aiAnswer(e.game(), d, rng);
+            static const bool heldDebug = std::getenv("TI4_HELDDEBUG") != nullptr;  // (test only: the last answers of a game that runs on)
+            if (heldDebug && steps >= cap - 60)
+                std::printf("heldsims debug: step %d round %d seat %d tag %d \"%.60s\" pick %d\n", steps, int(e.game().round), d.player, int(d.tag),
+                            d.prompt.c_str(), a.picks.empty() ? -99 : a.picks[0]);
             std::string err;
             if (e.answer(a, &err)) {
                 e.takeEvents();

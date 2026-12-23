@@ -82,7 +82,7 @@ int tearScreens(const std::string& outDir) {
 #else
     if (frames > 0) mkdir((outDir + "/frames").c_str(), 0755);
 #endif
-    static const char* kTag[retro::kTilesets] = {"simple", "retro", "voidfall", "hatred", "artificial"};
+    static const char* kTag[retro::kTilesets] = {"simple", "retro", "voidfall", "hatred", "artificial", "classic"};
     int bad = 0, drawn = 0;
     for (int art = 0; art < retro::kTilesets; ++art) {
         if (!retro::tilesetAvailable(art)) continue;

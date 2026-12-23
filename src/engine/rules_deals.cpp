@@ -140,6 +140,12 @@ int Rules::askResponse(int q, const Deal& deal, bool allowCounter) {
         return "Not one of the options.";
     };
     const Answer a = E.ask(std::move(d));
+    // (0.91.63, owner 2026-12-23: the abuse audit) a computer player's answer to a person's offer can't be undone, like dice:
+    // offering, seeing the answer and its counter, undoing and offering again would get round the 2-offer limit and find
+    // the most it takes
+    if (q >= 0 && q < G.numPlayers && !G.players[size_t(q)].human && deal.from >= 0 && deal.from < G.numPlayers &&
+        G.players[size_t(deal.from)].human)
+        E.revealed();
     if (a.picks[0] == 0 && a.data.size() == 1 && a.data[0] == kDealTakeBack) return 3;  // (0.91.27) the sender took it back
     return a.picks[0];
 }

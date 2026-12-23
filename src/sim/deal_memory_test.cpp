@@ -13,6 +13,7 @@
 //  6. the same at Normal, where the bot does walk in: the abuser plays the Ceasefire and the bot remembers it.
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -303,6 +304,7 @@ void unitChecks() {
 struct AbuseResult {
     int buys = 0, prices[16] = {}, gaveBack = 0, demands = 0, demandsPaid = 0, demandsRefused = 0, refusedAfterPaying = 0;
     int trapWalks = 0, cfPlays = 0, lines = 0, rounds = 0, winner = -1;
+    int answered = 0, undoable = 0;  // (0.91.63) the bot's answers to the person's offers, and how many could still be undone
     std::vector<std::string> said;
     std::string stopped;  // (an answer the game refused)
     Personality end;
@@ -323,6 +325,7 @@ AbuseResult abuse(int level, uint32_t seed, bool keep) {
     Rng rng(11);
     bool placed = false;
     int lastTurn = -1, scriptedTurn = -1, price = 2, offered = 0;  // offered: 1 buy, 2 give back, 3 demand
+    int offerAt = -1;                                                // (0.91.63) the answer index of the last offer
     bool scripted = false;
     int holdDemands = 0;  // demands made since the last Ceasefire bought
     const int16_t cf = makeNote(b, kNoteCeasefire);
@@ -371,6 +374,7 @@ AbuseResult abuse(int level, uint32_t seed, bool keep) {
             }
             a = Answer{};
             a.data = encodeDeal(dl);
+            offerAt = e.answerCount();  // (0.91.63) the answer index of the offer
         } else if (d.player == 0 && d.tag == Tag::DealResponse && offered) {  // their counter: no
             a = Answer{};
             a.picks = {0};
@@ -401,6 +405,15 @@ AbuseResult abuse(int level, uint32_t seed, bool keep) {
         // what came of the offer (once the answers are in: back at seat 0's own questions or someone else's turn)
         if (offered && (g2.activePlayer != 0 || (e.waiting() && e.decision().player == 0 && (e.decision().tag == Tag::ActionChoice ||
                                                                                                 e.decision().tag == Tag::Negotiate)))) {
+            if (e.waiting() && e.decision().player == 0) {  // (0.91.63) back at seat 0's own questions: can it undo past the answer?
+                ++r.answered;
+                if (offerAt >= 0 && e.answerCount() - e.undoDepth([](int q) { return q != 0; }) <= offerAt) {
+                    ++r.undoable;
+                    if (std::getenv("TI4_DMDEBUG"))
+                        std::fprintf(stderr, "undoable after offer %d: round %d, last deal %s result %d\n", offered, int(g2.round),
+                                     g2.deals.empty() ? "-" : g2.deals.back().text.c_str(), g2.deals.empty() ? -1 : int(g2.deals.back().result));
+                }
+            }
             if (offered == 1) {
                 if (holds(g2, 0, cf) && !heldBefore) {
                     if (r.buys < 16) r.prices[r.buys] = price;
@@ -455,6 +468,8 @@ void gameChecks() {
         for (const std::string& l : r.said) said += (said.empty() ? "\"" : " / \"") + l + "\"";
         report("5e the bot says why", r.lines >= 1, std::to_string(r.lines) + " line(s): " + said);
         report("5f no move into the holder's systems", r.trapWalks == 0, std::to_string(r.trapWalks) + " walk(s) in, " + std::to_string(r.cfPlays) + " Ceasefire(s) played");
+        report("5g (0.91.63) a bot's answer to the person's offer can't be undone", r.answered >= 2 && r.undoable == 0,
+               std::to_string(r.undoable) + " of " + std::to_string(r.answered) + " answers could be undone");
     }
     {
         const AbuseResult r = abuse(1, 7707, true);

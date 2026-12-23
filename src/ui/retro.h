@@ -20,16 +20,19 @@ constexpr float kArtR = 48.f;  // corner radius of the art
 // (0.32.0, src/ui/voidfall.*: high definition, animated). A tileset whose art is missing falls back
 // to Simplistic.
 // 0.88.0: 3 Cosmic Hatred and 4 Artificial - painted like Voidfall (the same engine, a pack of their own each).
-enum { kSimplistic = 0, kRetrowave = 1, kVoidfall = 2, kHatred = 3, kArtificial = 4, kTilesets = 5 };
+// 0.91.65: 5 Classic - the printed tiles, painted (the same engine, classic-*.dat; owner 2026-12-23: the main tileset, in the
+// list Classic, Retrowave, Voidfall, Artificial, Cosmic Hatred; Simplistic leaves the list but stays, for the tests and as the
+// fallback when no art is found).
+enum { kSimplistic = 0, kRetrowave = 1, kVoidfall = 2, kHatred = 3, kArtificial = 4, kClassic = 5, kTilesets = 6 };
 bool available();  // retro.dat found and read
 bool on();         // Retrowave chosen and available (the pixel look: chunky battles, whole-number scales)
 bool art();        // an art tileset (Retrowave or Voidfall): tiles are drawn by draw()
-bool hd();         // a painted tileset chosen and available (Voidfall, Cosmic Hatred, Artificial)
+bool hd();         // a painted tileset chosen and available (Voidfall, Cosmic Hatred, Artificial, Classic)
 int tileset();     // the one in use
 void setTileset(int t);
 bool tilesetAvailable(int t);
 void setOn(bool on);  // Retrowave on / Simplistic (tests)
-const char* tilesetName(int t);  // "Simplistic" / "Retrowave" / "Voidfall" / "Cosmic Hatred" / "Artificial"
+const char* tilesetName(int t);  // "Simplistic" / "Retrowave" / "Voidfall" / "Cosmic Hatred" / "Artificial" / "Classic"
 
 // One thing on a tile, in art units from the tile's centre (corner radius 48).
 struct Piece {

@@ -56,6 +56,7 @@
 #include "ui/pcolors.h"
 #include "ui/tf_cards.h"
 #include "ui/art_card.h"
+#include "ui/title_classic.h"
 
 using namespace ti;
 
@@ -441,7 +442,7 @@ public:
         if (session_->holding()) {
             browseMap(in, now);
             if (in.pressed(Btn::A)) {
-                session_->release();
+                session_->releaseNow(now);  // (0.91.67, GitHub #32: and no wait for the rest of its time)
                 card_.until = now;
                 if (combat_.ended) combat_.closeAt = now + 350;  // the aftermath was admired: on with the game
             }
@@ -6598,6 +6599,7 @@ private:
 }  // namespace
 
 std::unique_ptr<Scene> makeGameScene(std::unique_ptr<GameSession> session) {
+    titleclassic::release();  // (0.91.65: the Classic title's pictures aren't needed in a game - the Miyoo's memory)
     return std::unique_ptr<Scene>(new GameScene(std::move(session)));
 }
 // (tests, 0.91.25: open system sys's close-up on a game screen, as A on the map does)

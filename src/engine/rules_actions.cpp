@@ -1500,6 +1500,15 @@ void Rules::resolveCard(int p, int card, const WinCtx* c) {
         pl.actionCards.push_back(int16_t(taken));
         E.revealed();
         say(p, pn(p) + " takes an action card from " + pn(q) + ".");
+        {  // (0.91.67, GitHub #33) which card: for the two of them only (display, not the log) - the taker sees it large, both read it
+            Event e;
+            e.kind = EventKind::CardDrawn;
+            e.card = 2;  // (taken from e.other)
+            e.player = int8_t(p);
+            e.other = int8_t(q);
+            e.count = taken;
+            E.emit(std::move(e));
+        }
         enforceHandLimit(p);
         return;
     }

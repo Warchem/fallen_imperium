@@ -307,9 +307,13 @@ int runSimulation(int games, int players, uint32_t seed, bool verbose) {
     double galHomes = 0, galNearValue = 0, galNearAnom = 0, galSpread = 0, galLeg = 0, galLegNear = 0, galGames = 0;  // galaxy
     double carriersAt[12] = {}, gfAt[12] = {}, actsIn[12] = {};
     int winsBySeat[8] = {};
+    double vpBySeat[8] = {};  // (0.91.61, self-play tuning: points by seat - steadier than wins alone)
     // (0.91.57) game plans: player-rounds on each road, each player's main road and its wins, re-plans; planets taken from another
     // player by round (the late game: did anyone still fight for planets?)
     double planRounds[int(GamePlan::Count)] = {};
+    int recklessRounds = 0, easyRounds = 0;  // (0.91.61) Easy's reckless rounds / Easy player-rounds
+    double openHome[5] = {}, homeRounds[5] = {};  // (0.91.63, the abuse audit) rounds a player's home had no ships with an enemy ship 2 systems away
+    double capLv[5][5] = {}, homeCapLv[5][5] = {};  // (0.91.61) planets taken, by taker's level x the loser's level (all / home)
     double planByRound[10][int(GamePlan::Count)] = {};
     int planSeats[int(GamePlan::Count)] = {}, planWins[int(GamePlan::Count)] = {}, planChanges = 0, planPlayers = 0;
     double capturedIn[12] = {};
@@ -578,6 +582,25 @@ int runSimulation(int games, int players, uint32_t seed, bool verbose) {
                 {  // (0.91.57) the plans this round; planets that changed hands between players last round
                     const Game& gg = e.game();
                     for (int q = 0; q < gg.numPlayers && q < 8; ++q) {
+                        if (!gg.players[size_t(q)].human && gg.round >= 2 && gg.players[size_t(q)].homeSystem >= 0) {
+                            AiSeat seat(q);
+                            const int lv = std::min(4, aiLevelOf(gg)), hs = gg.players[size_t(q)].homeSystem;
+                            homeRounds[lv] += 1;
+                            if (gg.systems[size_t(hs)].space[size_t(q)].nonFighterShips() == 0) {
+                                bool near = false;
+                                for (int a : systemsWithin(gg, hs, 2))
+                                    for (int o = 0; o < gg.numPlayers && !near; ++o)
+                                        if (o != q && gg.systems[size_t(a)].space[size_t(o)].nonFighterShips() > 0) near = true;
+                                if (near) openHome[lv] += 1;
+                            }
+                        }
+                        if (!gg.players[size_t(q)].human && gg.round >= 1) {
+                            AiSeat seat(q);
+                            if (aiLevelOf(gg) == 0) {
+                                ++easyRounds;
+                                if (aiSlip(gg, q, Slip::Reckless)) ++recklessRounds;
+                            }
+                        }
                         const PlanInfo pi = aiPlan(gg, q);
                         if (pi.plan == GamePlan::None) continue;
                         const int k = int(pi.plan);
@@ -589,8 +612,20 @@ int runSimulation(int games, int players, uint32_t seed, bool verbose) {
                     }
                     if (!ownerBefore.empty() && lastRound - 2 >= 0 && lastRound - 2 < 12) {
                         int n = 0;
+                        auto lvOf = [&](int q) {
+                            if (q < 0 || q >= gg.numPlayers || gg.players[size_t(q)].human) return -1;
+                            AiSeat seat(q);
+                            return std::min(4, aiLevelOf(gg));
+                        };
                         for (size_t x = 0; x < gg.planets.size() && x < ownerBefore.size(); ++x)
-                            if (ownerBefore[x] >= 0 && gg.planets[x].owner >= 0 && gg.planets[x].owner != ownerBefore[x]) ++n;
+                            if (ownerBefore[x] >= 0 && gg.planets[x].owner >= 0 && gg.planets[x].owner != ownerBefore[x]) {
+                                ++n;
+                                const int a = lvOf(gg.planets[x].owner), b = lvOf(ownerBefore[x]);
+                                if (a >= 0 && b >= 0) {
+                                    capLv[a][b] += 1.0;
+                                    if (gg.systems[size_t(gg.planets[x].system)].home == ownerBefore[x]) homeCapLv[a][b] += 1.0;
+                                }
+                            }
                         capturedIn[lastRound - 2] += n;
                     }
                     ownerBefore.resize(gg.planets.size());
@@ -1302,6 +1337,8 @@ int runSimulation(int games, int players, uint32_t seed, bool verbose) {
         for (const DealRecord& d : g.deals) {
             ++dealStats[d.result == 1 ? "made" : d.result == 2 ? "declined" : "fell through"];
             if (d.result == 1) ++dealStats[d.contract ? "  with components" : "  promises only"];
+            if (d.text.find("If not, ") != std::string::npos)  // (0.91.63) demands backed by a threat
+                ++dealStats[d.result == 1 ? "  threats paid" : d.result == 2 ? "  threats refused" : "  threats fell through"];
         }
         for (const Promise& p : g.promises) {
             static const char* kState[4] = {"promise in force at the end", "promise kept", "promise broken", "promise expired"};
@@ -1384,6 +1421,7 @@ int runSimulation(int games, int players, uint32_t seed, bool verbose) {
         // where the victory points came from
         ++vpGames;
         if (g.winner >= 0 && g.winner < 8) ++winsBySeat[g.winner];
+        for (int q = 0; q < g.numPlayers && q < 8; ++q) vpBySeat[q] += g.players[size_t(q)].vp;
         ++capGames;
         for (int q = 0; q < g.numPlayers && q < 8; ++q) {  // (0.91.57) each player's main plan
             int main = -1, most = 0;
@@ -1507,6 +1545,36 @@ int runSimulation(int games, int players, uint32_t seed, bool verbose) {
         std::printf("wins by seat:");
         for (int q = 0; q < 8; ++q) std::printf(" s%d:%d", q, winsBySeat[q]);
         std::printf("\n");
+        std::printf("points by seat (average):");
+        for (int q = 0; q < 8; ++q) std::printf(" s%d:%.2f", q, vpGames ? vpBySeat[q] / vpGames : 0.0);
+        std::printf("\n");
+        if (easyRounds > 0 || aiPunishCount() > 0)  // (0.91.61) levels that think differently
+            std::printf("levels: Easy's mistakes - secrets forgotten %d, publics forgotten %d, reckless rounds %d of %d, bad trades %d; "
+                        "openings punished (Hard and up) %d\n",
+                        aiSlipCount(Slip::ForgetSecret), aiSlipCount(Slip::ForgetPublic), recklessRounds, easyRounds, aiSlipCount(Slip::BadTrade),
+                        aiPunishCount());
+        {  // (0.91.63) homes left open: no ships at home with someone else's ships 2 systems away, share of player-rounds from round 2
+            bool any = false;
+            for (int l = 0; l < 5; ++l) any = any || homeRounds[l] > 0;
+            if (any) {
+                std::printf("home left open (no ships, another player's 2 systems away) by level:");
+                for (int l = 0; l < 5; ++l)
+                    if (homeRounds[l] > 0) std::printf("  L%d %.1f%%", l, 100.0 * openHome[l] / homeRounds[l]);
+                std::printf("\n");
+            }
+        }
+        {  // (0.91.61) planets taken, by the taker's level and the loser's, per game
+            bool any = false;
+            for (int a = 0; a < 5; ++a)
+                for (int b = 0; b < 5; ++b) any = any || capLv[a][b] > 0;
+            if (any && capGames > 0) {
+                std::printf("planets taken by level per game (taker>loser all/home):");
+                for (int a = 0; a < 5; ++a)
+                    for (int b = 0; b < 5; ++b)
+                        if (capLv[a][b] > 0) std::printf("  %d>%d %.2f/%.2f", a, b, capLv[a][b] / capGames, homeCapLv[a][b] / capGames);
+                std::printf("\n");
+            }
+        }
         if (planPlayers > 0) {  // (0.91.57)
             double total = 0;
             for (double v : planRounds) total += v;

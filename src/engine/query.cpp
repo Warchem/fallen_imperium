@@ -3242,6 +3242,8 @@ bool techAvailableToResearch(const Game& g, int p, int t) {
     // Latvinia, Dangerous Wilds or any other way either)
     if (g.fixes >= 9 && (!std::strcmp(d.key, "planesplitter-obs") || !std::strcmp(d.key, "parasite-obs"))) return false;
     if (!g.purgedTechs.empty() && std::find(g.purgedTechs.begin(), g.purgedTechs.end(), int16_t(t)) != g.purgedTechs.end()) return false;  // Ta Zern
+    // (fixes 65, GitHub #36 "Technology that has been Purged is still researchable") a technology this player purged
+    if (g.fixes >= 65 && std::find(pl.purgedOwn.begin(), pl.purgedOwn.end(), int16_t(t)) != pl.purgedOwn.end()) return false;
     if (d.faction < 0) {
         // a faction upgrade replaces the generic one
         for (int i = 0; i < kTechCount; ++i)

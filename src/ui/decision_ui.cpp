@@ -2944,6 +2944,7 @@ private:
 // objective cards and have them be side-to-side. Then do the click again recommendation. Let's keep the focus of this bug only on
 // secret objectives"): the secret objectives to choose from as cards side by side. The D-pad turns to a card and A keeps it; with
 // the mouse the first click on a card picks it out and a second click on it keeps it (a stray click can't keep the wrong one).
+int g_secretCardCut = 0;  // (0.91.67) secret objective cards whose text didn't fit (the screen tests read it)
 class SecretPickUI : public DecisionUI {
 public:
     SecretPickUI(const Game& g, const Decision& d) : DecisionUI(g, d) {
@@ -3047,10 +3048,13 @@ private:
         y += 4;
         c.hline(r.x + 30, r.x + r.w - 30, y, shade(base, 1.2f), a);
         y += 10;
-        for (const std::string& l : wrapText(FONT_MD, objectiveSummary(obj), r.w - 28)) {
-            if (y > r.y + r.h - 92) break;
-            drawTextAligned(c, FONT_MD, r.x, y, r.w, Align::Center, l, rgb(236, 230, 214), a);
-            y += FONT_MD.lineHeight + 2;
+        // (0.91.67, GitHub #38: Become the Gatekeeper's text was cut off) the largest size the whole text fits in
+        const FitWrap fw = fitWrap({&FONT_MD, &FONT_SM, &FONT_XS}, objectiveSummary(obj), r.w - 28, r.y + r.h - 88 - y, 2);
+        if (!fw.fits) ++g_secretCardCut;
+        for (const std::string& l : fw.lines) {
+            if (y + fw.font->lineHeight > r.y + r.h - 86) break;
+            drawTextAligned(c, *fw.font, r.x, y, r.w, Align::Center, l, rgb(236, 230, 214), a);
+            y += fw.step;
         }
         // when it is scored, and its points
         const char* when = od.phase == ObjPhase::Action ? "Scored in the action phase"

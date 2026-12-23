@@ -534,6 +534,9 @@ for f in factions:
     ft += [-1] * (2 - len(ft))
     funits = [unit_index[u] for u in f.get("units", []) if u in unit_index and units[unit_index[u]].get("faction") and u not in BT_UNITS
               and u not in LATE_UNITS]
+    # (0.91.67, GitHub #31 "Naluu Mech not in Game") the data set's Naalu leave out their mech (Iconoclast): put it in
+    if f["alias"] == "naalu" and "naalu_mech" in unit_index and unit_index["naalu_mech"] not in funits:
+        funits.append(unit_index["naalu_mech"])
     funits += [-1] * (6 - len(funits))
     emit(f"  {{{cstr(f['alias'])}, {cstr(f['factionName'])}, {system_index[home] if home else -1}, {f.get('commodities', 0)}, "
          f"{len(fleet)}, {{{fleet_s}}}, {{{', '.join(map(str, st))}}}, {{{', '.join(map(str, ft))}}}, "

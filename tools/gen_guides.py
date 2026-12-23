@@ -224,8 +224,10 @@ def blurb(intro, name):
         out = (out + ' ' + s).strip()
         if len(out) >= 235:
             break
-    if len(out) > 245:  # three lines on the picker: cut at a word
-        out = out[:240].rsplit(' ', 1)[0].rstrip(',;:') + '...'
+    # (0.91.67, GitHub #34: twelve summaries ended "..." in the faction draft) the last sentence is kept whole - the pickers
+    # wrap and fit it; only a runaway one is cut
+    if len(out) > 420:
+        out = out[:400].rsplit(' ', 1)[0].rstrip(',;:') + '...'
     return out
 
 

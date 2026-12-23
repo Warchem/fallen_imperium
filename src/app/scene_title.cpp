@@ -17,6 +17,7 @@
 #include "audio/audio.h"
 #include "audio/library.h"
 #include "ui/backdrops.h"
+#include "ui/title_classic.h"
 #include "ui/title_hatred.h"
 #include "ui/title_synth.h"
 #include "gfx/picture.h"
@@ -66,9 +67,13 @@ bool voidTitle() { return retro::tileset() == retro::kVoidfall; }
 bool hatredTitle() { return retro::tileset() == retro::kHatred; }
 // (0.88.0) Artificial: the owner's race into the sunset behind the title (ui/title_synth), menus in sunset colours
 bool synthTitle() { return retro::tileset() == retro::kArtificial; }
-bool artTitle() { return retroTitle() || voidTitle() || hatredTitle() || synthTitle(); }
+// (0.91.65) Classic: Mecatol Rex rising under the menu, painted from its printed tile (ui/title_classic), menus in the printed
+// tiles' navy, gold and cyan; without its pack (classic-*.dat) the Simplistic title
+bool classicTitle() { return retro::tileset() == retro::kClassic && titleclassic::ready(); }
+bool artTitle() { return retroTitle() || voidTitle() || hatredTitle() || synthTitle() || classicTitle(); }
 void titleBackdrop(Canvas& c, uint32_t now) {
-    if (retroTitle()) titlebg::draw(c, now, 1.f, 1.f);
+    if (classicTitle()) titleclassic::draw(c, now, 1.f, 1.f);
+    else if (retroTitle()) titlebg::draw(c, now, 1.f, 1.f);
     else if (voidTitle()) titlewar::draw(c, now, 1.f, 1.f);
     else if (hatredTitle()) titlehate::draw(c, now, 1.f, 1.f);
     else if (synthTitle()) titlesynth::draw(c, now, 1.f, 1.f);
@@ -86,7 +91,9 @@ const TitlePal& titlePal() {
                                 rgb(255, 130, 100), rgb(255, 90, 60), rgb(222, 192, 188), rgb(255, 240, 236), rgb(150, 112, 112), rgb(236, 180, 170)};
     static const TitlePal sunset{rgb(18, 6, 36),    rgb(255, 92, 170), rgb(255, 138, 190), rgb(255, 214, 120), rgb(96, 24, 92),  rgb(230, 70, 140),
                                  rgb(255, 196, 110), rgb(255, 214, 120), rgb(228, 202, 238), rgb(255, 246, 236), rgb(152, 118, 170), rgb(255, 204, 172)};
-    return hatredTitle() ? blood : voidTitle() ? ember : synthTitle() ? sunset : neon;
+    static const TitlePal plate{rgb(6, 12, 34),    rgb(236, 190, 92), rgb(236, 190, 92),  rgb(150, 205, 255), rgb(18, 70, 110), rgb(60, 140, 190),
+                                rgb(120, 220, 255), rgb(120, 220, 255), rgb(222, 218, 244), rgb(255, 236, 196), rgb(132, 144, 186), rgb(160, 208, 250)};
+    return classicTitle() ? plate : hatredTitle() ? blood : voidTitle() ? ember : synthTitle() ? sunset : neon;
 }
 // a see-through panel with glowing edges (fade 0..255 for the intro)
 void neonPanel(Canvas& c, Rect r, int radius, int fade = 255) {
@@ -216,8 +223,8 @@ public:
         if (audio::musicTrack() != audio::kTrackTitle && audio::musicTrack() != -1) audio::musicTo(audio::kTrackTitle, 1200, 2000);
         if (!tilesetRead_) {  // the tileset chosen last time (0.26.0)
             tilesetRead_ = true;
-            // 0.32.0: 2 = Voidfall; 0.57.2 (owner): Retrowave is the default
-            retro::setTileset(app.settings().getInt("tileset", retro::kRetrowave));
+            // 0.32.0: 2 = Voidfall; 0.57.2 (owner): Retrowave is the default; 0.91.65 (owner): Classic is
+            retro::setTileset(savedTileset(app));
             gunits::setFactionUnits(app.settings().getInt("ground_units", 1) != 0);  // 0.44.0
             motion::setReduced(app.settings().getInt("motion", 0) != 0);           // 0.91.8
             items_.clear();
@@ -264,22 +271,24 @@ public:
         // Tilesets (0.26.0, owner): Simplistic (the drawn shapes), Retrowave (animated pixel art) and
         // Voidfall (0.32.0: high definition, animated); left / right go round them, missing art is skipped.
         // 0.57.2 (owner): in the order Retrowave, Voidfall, Simplistic
+        // 0.91.65 (owner 2026-12-23: "Remove the simplistic tileset and replace it with the Classic tileset ... have the classic
+        // tileset be the main one, followed by retrowave, then voidfall, then artifical, then cosmic hatred"). (The game still
+        // draws the Simplistic shapes when no tileset's art can be found.)
         if (ids_[sel_] == "tileset" && (in.pressed(Btn::Left) || in.pressed(Btn::Right) || in.pressed(Btn::A))) {
             error_.clear();
-            // (0.88.0) Cosmic Hatred and Artificial after Voidfall
-            static const int kOrder[retro::kTilesets] = {retro::kRetrowave, retro::kVoidfall, retro::kHatred, retro::kArtificial, retro::kSimplistic};
             const int dir = in.pressed(Btn::Left) ? -1 : 1;
             int pos = 0;
-            for (int k = 0; k < retro::kTilesets; ++k)
-                if (kOrder[k] == retro::tileset()) pos = k;
+            for (int k = 0; k < kCycle; ++k)
+                if (kTilesetOrder[k] == retro::tileset()) pos = k;
             int t = retro::tileset();
-            for (int k = 0; k < retro::kTilesets; ++k) {
-                pos = (pos + dir + retro::kTilesets) % retro::kTilesets;
-                t = kOrder[pos];
+            for (int k = 0; k < kCycle; ++k) {
+                pos = (pos + dir + kCycle) % kCycle;
+                t = kTilesetOrder[pos];
                 if (retro::tilesetAvailable(t)) break;
                 error_ = t == retro::kRetrowave ? "The Retrowave art (retro.dat) is missing - copy it next to the game."
                          : t == retro::kHatred  ? "The Cosmic Hatred art (hatred-*.dat) is missing - copy it next to the game."
                          : t == retro::kArtificial ? "The Artificial art (artificial-*.dat) is missing - copy it next to the game."
+                         : t == retro::kClassic ? "The Classic art (classic-*.dat) is missing - copy it next to the game."
                                                 : "The Voidfall art (voidfall-*.dat) is missing - copy it next to the game.";
             }
             if (retro::tilesetAvailable(t)) error_.clear();
@@ -331,7 +340,8 @@ public:
         const float pan = !opening ? 1.f : t < 0 ? 0.f : intro::span(uint32_t(t), panStart, panLen);
         const float sky = !opening ? 1.f : t < 0 ? 0.f : intro::span(uint32_t(t), intro::kSkyStart, intro::kSky);
         const int fade = !opening ? 255 : t < 0 ? 0 : int(255.f * intro::span(uint32_t(t), menuStart, intro::kMenu));
-        if (retroTitle()) titlebg::draw(c, now, pan, sky);  // (with its own stars)
+        if (classicTitle()) titleclassic::draw(c, now, pan, sky);  // (0.91.65) Mecatol Rex at dawn
+        else if (retroTitle()) titlebg::draw(c, now, pan, sky);  // (with its own stars)
         else if (vt) titlewar::draw(c, now, pan, sky);
         else if (hatredTitle()) titlehate::draw(c, now, pan, sky);  // (0.88.0) the station, and what comes for it
         else if (synthTitle()) titlesynth::draw(c, now, pan, sky);  // (0.88.0) the owner's race into the sunset
@@ -438,7 +448,7 @@ private:
         if (introState_ >= 0) return;
         if (!tilesetRead_) {  // (the tileset decides the backdrop)
             tilesetRead_ = true;
-            retro::setTileset(app.settings().getInt("tileset", retro::kRetrowave));
+            retro::setTileset(savedTileset(app));
             gunits::setFactionUnits(app.settings().getInt("ground_units", 1) != 0);
             motion::setReduced(app.settings().getInt("motion", 0) != 0);  // 0.91.8
             items_.clear();
@@ -494,7 +504,7 @@ public:  // (0.89.90: the trailer draws the opening name too - drawTitleOpeningN
         const std::string name = kName;
         const int y = 34, x0 = (c.width() - textWidth(FONT_XL, name)) / 2;
         const bool neon = artTitle();
-        const uint32_t glowC = hatredTitle() ? rgb(255, 40, 30) : voidTitle() ? rgb(255, 110, 50) : synthTitle() ? rgb(255, 120, 90) : rgb(255, 60, 200);
+        const uint32_t glowC = classicTitle() ? rgb(90, 170, 255) : hatredTitle() ? rgb(255, 40, 30) : voidTitle() ? rgb(255, 110, 50) : synthTitle() ? rgb(255, 120, 90) : rgb(255, 60, 200);
         auto english = [&](int x, const std::string& s, uint32_t col, int a) {
             if (neon)  // a neon glow round the gold (magenta; embers in Voidfall)
                 for (int k = 0; k < 4; ++k) drawText(c, FONT_XL, x + (k == 0 ? -1 : k == 1 ? 1 : 0), y + (k == 2 ? -1 : k == 3 ? 1 : 0), s, glowC, 55 * a / 255);
@@ -504,7 +514,7 @@ public:  // (0.89.90: the trailer draws the opening name too - drawTitleOpeningN
         const float deco = t == -2 ? 1.f : t < 0 ? 0.f : span(uint32_t(t), revealAt(), 700);
         if (deco > 0.f) {
             const int half = int(150.f * deco);
-            c.fillRect(320 - half, 80, 2 * half, 1, neon ? (hatredTitle() ? rgb(255, 60, 40) : voidTitle() ? rgb(255, 140, 70) : synthTitle() ? rgb(255, 160, 110) : rgb(255, 90, 210)) : theme::goldDim);
+            c.fillRect(320 - half, 80, 2 * half, 1, neon ? (classicTitle() ? rgb(236, 190, 92) : hatredTitle() ? rgb(255, 60, 40) : voidTitle() ? rgb(255, 140, 70) : synthTitle() ? rgb(255, 160, 110) : rgb(255, 90, 210)) : theme::goldDim);
             icons::draw(c, "pok", 140, 70, 22, int(255.f * deco), theme::gold);
             icons::draw(c, "pok", 478, 70, 22, int(255.f * deco), theme::gold);
         }
@@ -595,7 +605,7 @@ private:
 #endif
         items_.push_back({"Modules", "Expansions and add-ons in your next game"});
         ids_.push_back("modules");
-        items_.push_back({tilesetLabel(), "\xE2\x97\x80 \xE2\x96\xB6 Simplistic, Retrowave, Voidfall, Cosmic Hatred or Artificial"});
+        items_.push_back({tilesetLabel(), "\xE2\x97\x80 \xE2\x96\xB6 Classic, Retrowave, Voidfall, Artificial or Cosmic Hatred"});
         ids_.push_back("tileset");
 #if defined(_WIN32) || defined(TI4_SDL2)
         items_.push_back({"Options", "Music, sounds, controls and screen"});
@@ -615,6 +625,14 @@ private:
     }
 
     static std::string tilesetLabel() { return std::string("Tilesets: ") + retro::tilesetName(retro::tileset()); }
+    // (0.91.65) the tilesets the menu goes round, and the one chosen last time: Classic unless another was chosen (a saved
+    // Simplistic - no longer on the list - becomes Classic too)
+    static constexpr int kCycle = 5;
+    static constexpr int kTilesetOrder[kCycle] = {retro::kClassic, retro::kRetrowave, retro::kVoidfall, retro::kArtificial, retro::kHatred};
+    static int savedTileset(App& app) {
+        const int t = app.settings().getInt("tileset", retro::kClassic);
+        return t == retro::kSimplistic ? retro::kClassic : t;
+    }
 
     // A rolling marquee of stars (0.28.0, owner): three layers drifting left at their own speeds.
     // 0.58.4 (owner: "cut off where the aspect ratio for the miyoo mini was"): on a widescreen PC the title is laid
@@ -837,6 +855,10 @@ private:
              {{"Absol197", "Absol's Agendas"},
               {"Cacotopos & Blarknob", "Monuments+: by Cacotopos, after Blarknob's original Monuments"},
               {"TacticBlue", "Blue Reverie - faction portraits by Cacotopos"}}},
+            // (0.91.65, owner 2026-12-23: "Move the 'Classic Tileset Art Copyright by Fantasy flight games' to credits with
+            // 'supplied by Async, redesigned by Warchem'")
+            {"CLASSIC TILESET",
+             {{"Fantasy Flight Games", "Classic tileset art \xC2\xA9 Fantasy Flight Games \xC2\xB7 supplied by Async \xC2\xB7 redesigned by Warchem"}}},
         };
         auto column = [&](const Section* secs, int n, int x, int w) {
             int y = 84;

@@ -102,6 +102,12 @@ public:
     bool holding() const { return holding_; }
     ti::EventKind heldKind() const { return heldKind_; }  // what kind of card is held
     void release() { holding_ = false; }
+    // (0.91.67, GitHub #32 "Skipping Cutscenes still requires waiting") A pressed on what was held: the game goes on now - the
+    // rest of its time on screen (the custodians' 6.5 s, the War Sun scene's 17.5 s) isn't waited out behind a closed scene
+    void releaseNow(uint32_t now) {
+        holding_ = false;
+        if (int32_t(showUntil_ - now) > 0) showUntil_ = now;
+    }
     const std::deque<FeedLine>& feed() const { return feed_; }
     bool presenting(uint32_t now) const { return holding_ || !queue_.empty() || int32_t(now - showUntil_) < 0; }
     // How long an event stays on screen at the current speed (ms).

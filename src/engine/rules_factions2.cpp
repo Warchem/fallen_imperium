@@ -895,6 +895,7 @@ void Rules::spaceCombatEnded(int att, int def, int sys, int winner) {
         int t = fpick(p, Ab::SalvageOps, "Salvage Operations: produce 1 ship here?", opts, techSummary(findTech("so")), false);
         if (t < 0 || !pay(p, unitCost(G, p, UnitType(t)), false, "Salvage Operations", false)) continue;
         addUnits(p, UnitType(t), 1, sys, -1);
+        if (G.fixes >= 65 && UnitType(t) == UnitType::WarSun) G.players[p].producedWarSun = true;  // (GitHub #35) Magmus's unlock
         say(p, pn(p) + " produces a " + unitTypeName(UnitType(t)) + " (Salvage Operations).", sys);
         if ((G.modules & kModThundersEdge) || (tfOn() && G.fixes >= 46)) phantomProducedOne(p, sys, UnitType(t), 1);  // Homesick Phantom (fixes 24)
         removeExcessCapacity(p, sys);

@@ -482,10 +482,18 @@ float aiDealNet(const Game& g, int p, const Deal& d) {
     const DealSide& theirs = proposer ? d.get : d.give;
     float net = sideReceived(g, p, theirs) - sideGiven(g, p, q, mine);
     // (0.74.0) the A.I. difficulty prices the other side's promises by their record: every promise they have broken (a
-    // public count) takes a third off what their word is worth, down to a fifth
-    const float trust = aiIsAISeat(g, p) && q >= 0 && q < g.numPlayers
-                            ? std::max(0.2f, 1.f - aiTune("aitrust", 0.33f) * float(g.players[size_t(q)].promisesBroken))
-                            : 1.f;
+    // public count) takes a third off what their word is worth, down to a fifth. (0.91.63, owner 2026-12-23: the abuse audit -
+    // a person with broken promises could still sell their word at full price to Hard and Competitive) Hard and up do the
+    // same, Normal half as much; a promise they broke to this computer player halves it again (Normal and up). Test knobs
+    // hdtrust, nmtrust, owntrust (0 = off)
+    float trust = 1.f;
+    if (q >= 0 && q < g.numPlayers) {
+        AiSeat seat(p);
+        const int lv = aiLevelOf(g);
+        const float per = aiIsAISeat(g, p) ? aiTune("aitrust", 0.33f) : lv >= 2 ? aiTune("hdtrust", 0.33f) : lv == 1 ? aiTune("nmtrust", 0.17f) : 0.f;
+        trust = std::max(0.2f, 1.f - per * float(g.players[size_t(q)].promisesBroken));
+        if (lv >= 1 && q < 8 && g.players[size_t(p)].pers.broke[size_t(q)] > 0) trust *= std::max(0.f, 1.f - 0.5f * aiTune("owntrust", 1.f));
+    }
     for (const Promise& pr : d.promises) {
         if (pr.by == p) net -= promiseCost(g, p, q, pr);
         else net += promiseValue(g, p, pr) * trust;
@@ -1009,7 +1017,8 @@ std::vector<Deal> candidates(const Game& g, int p, int q) {
             out.push_back(d);
         }
         // a lender (Merchant, War Bankers)
-        if (S.lend > 0 && tx && friendly && me.tradeGoods - G.keepTg >= 4 && them.tradeGoods <= 1) {
+        // (0.91.63, the abuse audit) never again to someone who didn't pay it back (or broke another promise to it)
+        if (S.lend > 0 && tx && friendly && me.tradeGoods - G.keepTg >= 4 && them.tradeGoods <= 1 && (q >= 8 || me.pers.broke[size_t(q)] == 0)) {
             Deal d = base();
             d.give.tg = 2;
             d.promises = {promiseOf(PromiseKind::Repay, q, 2, -1, 3)};
@@ -1034,6 +1043,22 @@ std::vector<Deal> candidates(const Game& g, int p, int q) {
             d.give.actionCards = {worst};
             d.get.tg = 2;
             out.push_back(d);
+        }
+        // (0.91.63, owner 2026-12-23 09:46: "They should at least threaten it if they aren't in good standing") Hard and up:
+        // an opening of a player it isn't on good terms with backs a demand - pay, or we take it (once a round to each)
+        if (q < 8 && tx && them.tradeGoods >= 1 && aiStanding(g, p, q) != Standing::Good) {
+            const int os = aiOpeningToThreaten(g, p, q);
+            bool already = false;  // (asked this round already, or threatened them last round: not every round)
+            for (const DealRecord& r : g.deals)
+                if (r.from == p && r.to == q &&
+                    (r.round == g.round || (r.round == g.round - 1 && r.text.find("If not, ") != std::string::npos)))
+                    already = true;
+            if (os >= 0 && !already) {
+                Deal d = base();
+                d.threat = os;
+                d.get.tg = std::min<int>(them.tradeGoods, them.tradeGoods >= 4 ? 2 : 1);
+                out.push_back(d);
+            }
         }
         // tribute: Warlords, bullies (once a round to each player, and not to a stronger one)
         if (S.threat > 0 && q < 8) {
@@ -1552,6 +1577,11 @@ bool aiDealAnswer(const Game& g, const Decision& d, Rng& rng, Answer& out) {
             for (const Option& o : d.options)
                 if (o.id == 2) counterOk = true;
             Deal c;
+            // (0.91.61) Easy now and then takes a bad trade (never a ruinous one): the same answer to the same player all round
+            if (net < need && net >= -aiTune("sliptrademax", 3.f) && aiSlip(g, p, Slip::BadTrade, uint32_t(deal.from))) {
+                need = net;
+                aiCountSlip(Slip::BadTrade);
+            }
             bool yes = net >= need;
             // Warlord: takes only ~30% of the deals that aren't clearly in its favour
             if (yes && S.acceptChance < 1.f && net < need + 1.f &&

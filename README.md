@@ -2,9 +2,9 @@
 
 An unofficial fan-made digital version of **Twilight Imperium 4th Edition** for Windows and the Steam Deck
 (Linux), played against computer opponents (3 to 8 players, or hot-seat with friends). It began on the Miyoo Mini
-Plus handheld, which still gets a build now and then (the latest: **0.91.59**).
+Plus handheld, which still gets a build now and then (the latest: **0.91.67**).
 
-**Current version: 0.91.59 (Beta).** Downloads are on the [Releases](../../releases) page.
+**Current version: 0.91.67 (Beta).** Downloads are on the [Releases](../../releases) page.
 
 > Unofficial fan project. Twilight Imperium is a trademark of Fantasy Flight Games; this project is not
 > affiliated with or endorsed by Fantasy Flight Games or Asmodee. It is free and not for sale.
@@ -44,14 +44,15 @@ Plus handheld, which still gets a build now and then (the latest: **0.91.59**).
   finds.
 - Negotiations: trades, promises, loans, threats and vote deals - offered over a Metal Gear-style comms codec,
   with an animated portrait and a voice for every faction.
-- Five tilesets: **Retrowave** (animated pixel art, the default), **Voidfall** (painted, high definition),
-  **Simplistic** (clean drawn shapes), **Cosmic Hatred** (a blood-red engraving) and **Artificial** (the galaxy as a
-  machine maps it, in vector light); animated space and ground battles; galaxy drafting; mouse, keyboard and
-  controller support.
+- Five tilesets: **Classic** (the real tiles redrawn in high definition, with turning planets - the default),
+  **Retrowave** (animated pixel art), **Voidfall** (painted, high definition), **Artificial** (the galaxy as a machine
+  maps it, in vector light) and **Cosmic Hatred** (a blood-red engraving); animated space and ground battles; galaxy
+  drafting; mouse, keyboard and controller support. Classic tileset art (c) Fantasy Flight Games, supplied by Async,
+  redesigned by Warchem.
 - **Fog of war** (Game options): a handicap for the people at the table - you see only what your units can see.
 - Animated pixel cards for every public objective and relic, by Mobiusuchronic.
-- An animated opening: the name written in the Lazaxian alphabet, then a living world behind the title
-  (Retrowave) or a battlefield at twilight (Voidfall).
+- An animated opening: the name written in the Lazaxian alphabet, then Mecatol Rex at dawn behind the title
+  (Classic), a living world (Retrowave) or a battlefield at twilight (Voidfall).
 - Sound: the soundtrack, synthesised battle and map sounds, a voice for every faction over the comms, and a music
   player for your own MP3s.
 
@@ -59,6 +60,18 @@ Plus handheld, which still gets a build now and then (the latest: **0.91.59**).
 The full list, version by version, is in `GUIDE.txt` (in the download, and `package/README.txt` here). Games
 started with an older version keep their own rules, so old saves replay exactly as before.
 
+- **0.91.67 - the GitHub reports #31-#38.** The Naalu have their own mech (#31). A skipped cutscene hands the game
+  straight back (#32). Spy names the card taken, in the logs of the two players (#33). The faction draft shows every
+  faction's whole name and description, also with eight players (#34, #37). A war sun from Freelancers unlocks the
+  Muaat commander (#35). A purged technology can't be researched again (#36). The secret objective cards show their
+  whole text (#38).
+- **0.91.65 - the Classic tileset.** The real Twilight Imperium tiles, redrawn in high definition: each system's
+  background painted from its printed tile, each planet a turning globe painted from its printed picture, the big
+  printed planets drawn at Mecatol Rex's size, and a title screen of its own. Classic is now the main tileset.
+- **0.91.63 - fairer computer players.** Hard and up no longer pounce on every opening: on good terms they leave it
+  alone, on neutral terms they may demand a trade good or two first. A computer player's answer to your offer can't be
+  undone, promises are valued by your record, and a bot won't lend to you again if you didn't pay it back.
+- **0.91.61 - difficulty levels that play differently.** Easy makes a person's mistakes; Hard and up punish yours.
 - **0.91.59 - invasions planned over several turns.** From round 3 the computer players run invasion campaigns
   against other players' planets: they pick a target near their fleets, build the infantry and a carrier for it,
   bring loaded carriers forward and go in once the landing force is ready.

@@ -520,7 +520,15 @@ std::vector<ti::Event> GameSession::step(uint32_t now, bool hurry) {
             const bool drawnMine = (e.kind == ti::EventKind::CardDrawn && e.player == human() && e.count >= 0) ||
                                    // (0.89.1) Twilight's Fall: a spliced card you gain (or reveal), large - your own only
                                    (e.kind == ti::EventKind::Ability && e.tfCard >= 0 && e.player >= 0 && e.player == human());
-            if (e.kind == ti::EventKind::CardDrawn && !drawnMine) {
+            // (0.91.67, GitHub #33 "Playing the spy action card") an action card taken from a hand (Spy): a line in the log for the
+            // taker and for the one it was taken from, naming the card - nobody else's log has it
+            const bool taken = e.kind == ti::EventKind::CardDrawn && e.card == 2 && e.count >= 0 && e.count < ti::kActionCardCount;
+            if (taken && e.player >= 0 && e.other >= 0 && (e.player == human() || e.other == human())) {
+                const std::string card = ti::kActionCards[e.count].name;
+                e.text = e.player == human() ? "You take " + card + " from " + ti::playerName(engine_.game(), e.other) + " (Spy)."
+                                             : ti::playerName(engine_.game(), e.player) + " takes " + card + " from you (Spy).";
+            }
+            if (e.kind == ti::EventKind::CardDrawn && !drawnMine && !(taken && e.other == human() && e.other >= 0)) {
                 started.push_back(std::move(e));  // someone else's card stays hidden: nothing to show
                 continue;
             }

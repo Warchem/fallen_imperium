@@ -1183,11 +1183,13 @@ private:
             }
             const std::string text = !winMsg_.empty() ? winMsg_ : !ok ? why : sel == 0 ? "A faction picked at random when the game starts."
                                                                           : gb ? std::string(gb->text) : std::string();
-            int ly = dy + 27;
-            for (const std::string& l : wrapText(FONT_SM, text, tw)) {
-                if (ly > dy + 60) break;
-                drawText(c, FONT_SM, tx, ly, l, !winMsg_.empty() || !ok ? rgb(240, 150, 110) : theme::dim);
-                ly += 15;
+            // (0.91.67, GitHub #34: the summaries are whole now) three lines, or four in the small font
+            const FitWrap fw = fitWrap({&FONT_SM, &FONT_XS}, text, tw, 47, -2);
+            const bool small = fw.font == &FONT_XS;
+            int ly = dy + (small ? 25 : 27);
+            for (size_t k = 0; k < fw.lines.size() && k < (small ? 4u : 3u); ++k) {
+                drawText(c, *fw.font, tx, ly, fw.lines[k], !winMsg_.empty() || !ok ? rgb(240, 150, 110) : theme::dim);
+                ly += small ? 11 : 15;
             }
         } else {
             const bool ok = colourFree(sel, &why);

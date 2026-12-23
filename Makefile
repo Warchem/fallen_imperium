@@ -18,6 +18,8 @@
 #   make voidfall    paint the Voidfall tileset -> assets/voidfall-pc.dat (4K: twice the size, 0.91.9) / -miyoo.dat (numpy + scipy)
 #   make hatred      paint the Cosmic Hatred tileset -> assets/hatred-pc.dat / -miyoo.dat
 #   make artificial  draw the Artificial tileset -> assets/artificial-pc.dat / -miyoo.dat
+#   make classic     paint the Classic tileset from the printed tiles -> assets/classic-pc.dat / -miyoo.dat
+#                    (needs AsyncTI4's tile scans: ASYNC_RES=.../TI4_map_generator_bot/src/main/resources; OpenCV; ~1 h)
 #   make art         campaign backdrops -> assets/art/ (Python + numpy + Pillow; in git)
 #   make monuments   Monuments+ monument pictures -> assets/monuments/ (Python + numpy + scipy + Pillow; in git)
 #   make cards       Mobius's objective / relic cards -> assets/cards/ (the same tools; in git)
@@ -54,7 +56,7 @@ APPDIR    := TwilightImperium
 PKGROOT   := build/package
 ZIP       := dist/TI4-Miyoo-$(VERSION).zip
 
-.PHONY: art monuments cards portraits lines rules habits all host miyoo package windows windows-package windows-toolchain test font icons retro voidfall hatred artificial music linux linux-package toolchain clean
+.PHONY: art monuments cards portraits lines rules habits all host miyoo package windows windows-package windows-toolchain test font icons retro voidfall hatred artificial classic music linux linux-package toolchain clean
 
 all: host
 
@@ -79,7 +81,7 @@ package: build/miyoo/ti4
 	  if [ "$$max" != "GLIBC_2.4" ]; then echo "ERROR: Miyoo build needs $$max (must be GLIBC_2.4 only)"; exit 1; fi
 	rm -rf $(PKGROOT) && mkdir -p $(PKGROOT)/App/$(APPDIR) dist
 	cp build/miyoo/ti4 package/launch.sh package/config.json package/icon.png $(PKGROOT)/App/$(APPDIR)/
-	cp package/README.txt package/RULES-CHECK.txt assets/icons.dat assets/retro.dat assets/voidfall-miyoo.dat assets/hatred-miyoo.dat assets/artificial-miyoo.dat $(PKGROOT)/App/$(APPDIR)/
+	cp package/README.txt package/RULES-CHECK.txt assets/icons.dat assets/retro.dat assets/voidfall-miyoo.dat assets/hatred-miyoo.dat assets/artificial-miyoo.dat assets/classic-miyoo.dat $(PKGROOT)/App/$(APPDIR)/
 	@$(call COPY_MUSIC,miyoo,$(PKGROOT)/App/$(APPDIR))
 	mkdir -p $(PKGROOT)/App/$(APPDIR)/art && cp assets/art/eve_of_the_fall-miyoo.jpg assets/art/fated_expedition-miyoo.jpg assets/art/trade_wars-miyoo.jpg assets/art/twilights_fall-miyoo.jpg assets/art/action_back-miyoo.png assets/art/codec_space-miyoo.jpg assets/art/codec_alert-miyoo.jpg assets/art/superweapon_fortress.png assets/art/superweapon_spheres.png $(PKGROOT)/App/$(APPDIR)/art/
 	python3 tools/portraits/split_strips.py assets/art/portraits-pc.png src/ui/gen/portrait_keys.inc $(PKGROOT)/App/$(APPDIR)/art/portraits  # (0.58.0: one strip per faction)
@@ -106,7 +108,7 @@ linux-package: build/linux/ti4
 	@bad=$$(objdump -T build/linux/ti4 | grep -oE 'GLIBC_2\.(3[6-9]|[4-9][0-9])' | sort -u); \
 	  if [ -n "$$bad" ]; then echo "build/linux/ti4 needs $$bad:"; objdump -T build/linux/ti4 | grep -E 'GLIBC_2\.(3[6-9]|[4-9][0-9])'; exit 1; fi
 	rm -rf build/linuxpkg && mkdir -p build/linuxpkg/TwilightImperium dist
-	cp build/linux/ti4 assets/icons.dat assets/retro.dat assets/retro-pc.dat assets/voidfall-pc.dat assets/hatred-pc.dat assets/artificial-pc.dat package/linux/TwilightImperium.sh build/linuxpkg/TwilightImperium/
+	cp build/linux/ti4 assets/icons.dat assets/retro.dat assets/retro-pc.dat assets/voidfall-pc.dat assets/hatred-pc.dat assets/artificial-pc.dat assets/classic-pc.dat package/linux/TwilightImperium.sh build/linuxpkg/TwilightImperium/
 	@$(call COPY_MUSIC,pc,build/linuxpkg/TwilightImperium)
 	mkdir -p build/linuxpkg/TwilightImperium/art && cp assets/art/eve_of_the_fall-pc.jpg assets/art/fated_expedition-pc.jpg assets/art/trade_wars-pc.jpg assets/art/twilights_fall-pc.jpg assets/art/action_back-pc.png assets/art/portraits-pc.png assets/art/codec_space-pc.jpg assets/art/codec_alert-pc.jpg assets/art/superweapon_fortress.png assets/art/superweapon_spheres.png build/linuxpkg/TwilightImperium/art/
 	mkdir -p build/linuxpkg/TwilightImperium/monuments && cp assets/monuments/*.png build/linuxpkg/TwilightImperium/monuments/
@@ -137,7 +139,7 @@ build/win/obj/resources.o: package/windows/ti4.rc package/windows/ti4.ico src/ap
 
 windows-package: build/win/TwilightImperium.exe
 	rm -rf build/winpkg && mkdir -p build/winpkg/TwilightImperium dist
-	cp build/win/TwilightImperium.exe assets/icons.dat assets/retro.dat assets/retro-pc.dat assets/voidfall-pc.dat assets/hatred-pc.dat assets/artificial-pc.dat build/winpkg/TwilightImperium/
+	cp build/win/TwilightImperium.exe assets/icons.dat assets/retro.dat assets/retro-pc.dat assets/voidfall-pc.dat assets/hatred-pc.dat assets/artificial-pc.dat assets/classic-pc.dat build/winpkg/TwilightImperium/
 	@$(call COPY_MUSIC,pc,build/winpkg/TwilightImperium)
 	mkdir -p build/winpkg/TwilightImperium/art && cp assets/art/eve_of_the_fall-pc.jpg assets/art/fated_expedition-pc.jpg assets/art/trade_wars-pc.jpg assets/art/twilights_fall-pc.jpg assets/art/action_back-pc.png assets/art/portraits-pc.png assets/art/codec_space-pc.jpg assets/art/codec_alert-pc.jpg assets/art/superweapon_fortress.png assets/art/superweapon_spheres.png build/winpkg/TwilightImperium/art/
 	mkdir -p build/winpkg/TwilightImperium/monuments && cp assets/monuments/*.png build/winpkg/TwilightImperium/monuments/
@@ -181,6 +183,9 @@ test: build/host/ti4
 	  && grep -q "issues: 0 problems" build/test/issues0915/stdout.txt && grep -q "cabal: [0-9]* cases, 0 wrong" build/test/issues0915/stdout.txt \
 	  && grep -q "deepwrought: [0-9]* cases, 0 wrong" build/test/issues0915/stdout.txt \
 	  || { echo "FAILED: the 0.91.15 issues"; grep -E "WRONG|problems" build/test/issues0915/stdout.txt | tail -8; exit 1; }; echo "ok   the 0.91.15 issues (Keleres home, Carrina, ground forces split, It Feeds on Carrion's log, Olergodt's panel)"
+	@mkdir -p build/test/issues0967 && TI4_UITEST_ONLY=issues0967 ./build/host/ti4 --uitest build/test/issues0967 > build/test/issues0967/stdout.txt 2>&1 \
+	  && grep -q "issues0967: [0-9]* checked, 0 wrong" build/test/issues0967/stdout.txt \
+	  || { echo "FAILED: the 0.91.67 GitHub reports"; grep -E "WRONG|checked" build/test/issues0967/stdout.txt | tail -8; exit 1; }; echo "ok   the 0.91.67 GitHub reports (#31 the Naalu mech, #33 Spy, #35 Freelancers' war sun, #36 a purged technology, #38 secret cards)"
 	@mkdir -p build/test/wide && TI4_SCREENW=854 ./build/host/ti4 --headless tests/wide/screen_buttons.txt build/test/wide > build/test/wide/stdout.txt 2>&1 \
 	  || { echo "FAILED: screen buttons"; tail -5 build/test/wide/stdout.txt; exit 1; }; echo "ok   screen buttons in the top banner (16:9)"
 	@mkdir -p build/test/intro && TI4_TITLEINTRO=1 ./build/host/ti4 --headless tests/intro/opening.txt build/test/intro > build/test/intro/stdout.txt 2>&1 \
@@ -232,7 +237,7 @@ test: build/host/ti4
 	  && grep -q "interface size 2 - the game screen 1068x600" build/test/uisize/stdout.txt \
 	  || { echo "FAILED: interface size"; tail -5 build/test/uisize/stdout.txt; exit 1; }; echo "ok   interface size (Normal at 1080p: the game screen, cards beside the questions, the menus over it)"
 	@mkdir -p build/test/drawlist && TI4_UITEST_ONLY=drawlist ./build/host/ti4 --uitest build/test/drawlist > build/test/drawlist/stdout.txt 2>&1 \
-	  && grep -q "drawlist: 180 pictures (.*), 0 differ" build/test/drawlist/stdout.txt \
+	  && grep -q "drawlist: 206 pictures (.*), 0 differ" build/test/drawlist/stdout.txt \
 	  || { echo "FAILED: the map recorded for the graphics card"; grep "drawlist" build/test/drawlist/stdout.txt | tail -6; exit 1; }; echo "ok   the map and the battles recorded for the graphics card (drawn back: the same pixels, every tileset and zoom)"
 	@mkdir -p build/test/layered && TI4_UITEST_ONLY=layered ./build/host/ti4 --uitest build/test/layered > build/test/layered/stdout.txt 2>&1 \
 	  || { echo "FAILED: the map under the interface"; grep "layered" build/test/layered/stdout.txt | tail -6; exit 1; }; echo "ok   the map under the interface, and the whole game screen recorded for the card (= drawn the old way)"
@@ -246,7 +251,7 @@ test: build/host/ti4
 	  && grep -q "warsweep: 0 wrong" build/test/warsweep/stdout.txt \
 	  || { echo "FAILED: Warfare taking its token back"; grep "warsweep" build/test/warsweep/stdout.txt | tail -8; exit 1; }; echo "ok   Warfare takes its command token back every time (GitHub #7: 8 whole games, every seat a person's)"
 	@mkdir -p build/test/tear && TI4_UITEST_ONLY=tear ./build/host/ti4 --uitest build/test/tear > build/test/tear/stdout.txt 2>&1 \
-	  && grep -q "tear: 10 pictures, 0 wrong" build/test/tear/stdout.txt \
+	  && grep -q "tear: 12 pictures, 0 wrong" build/test/tear/stdout.txt \
 	  || { echo "FAILED: the Vuil'raith's tear"; grep "tear:" build/test/tear/stdout.txt | tail -8; exit 1; }; echo "ok   the Vuil'raith's tear in every tileset (Reaching Dark, round the dock's planet)"
 	@mkdir -p build/test/onlineui && TI4_UITEST_ONLY=onlineui ./build/host/ti4 --uitest build/test/onlineui > build/test/onlineui/stdout.txt 2>&1 \
 	  && grep -q "onlineui: 0 wrong" build/test/onlineui/stdout.txt \
@@ -269,6 +274,9 @@ test: build/host/ti4
 	@mkdir -p build/test/dealmemory && TI4_UITEST_ONLY=dealmemory ./build/host/ti4 --uitest build/test/dealmemory > build/test/dealmemory/stdout.txt 2>&1 \
 	  && grep -q "dealmemory: [0-9]* cases, 0 wrong" build/test/dealmemory/stdout.txt \
 	  || { echo "FAILED: the bots' deal memory"; grep "dealmemory:" build/test/dealmemory/stdout.txt | grep -v ": OK" | tail -8; exit 1; }; echo "ok   the bots' deal memory: Ceasefires dearer each time and refused after one is used on them, demands resisted and bluffs called, no walking into a Ceasefire, the reasons said (0.91.55)"
+	@mkdir -p build/test/levels && TI4_UITEST_ONLY=levels ./build/host/ti4 --uitest build/test/levels > build/test/levels/stdout.txt 2>&1 \
+	  && grep -q "levels: [0-9]* cases, 0 wrong" build/test/levels/stdout.txt \
+	  || { echo "FAILED: levels that think differently"; grep "levels:" build/test/levels/stdout.txt | grep -v ": OK" | tail -8; exit 1; }; echo "ok   levels that think differently: Easy's mistakes as often as set, never on the winning point, nobody else makes them; Hard and up see open planets, open homes, lone fleets (0.91.61)"
 	@mkdir -p build/test/tfnoevents && TI4_UITEST_ONLY=tfdebug ./build/host/ti4 --uitest build/test/tfnoevents > build/test/tfnoevents/stdout.txt 2>&1 \
 	  && grep -q "20c no galactic events in Twilight's Fall, even when ticked.*: OK" build/test/tfnoevents/stdout.txt \
 	  || { echo "FAILED: galactic events in Twilight's Fall"; grep "20c" build/test/tfnoevents/stdout.txt; exit 1; }; echo "ok   no galactic events in a Twilight's Fall game (0.91.55)"
@@ -359,6 +367,12 @@ artificial: build/host/ti4
 	./build/host/ti4 --dumpdata > build/retro_data.json
 	python3 tools/gen_artificial.py build/retro_data.json assets
 	VF_SCALE=2 python3 tools/gen_artificial.py build/retro_data.json assets
+
+# (0.91.65) the Classic tileset (the printed tiles, painted again; art (c) Fantasy Flight Games, supplied by Async) ->
+# assets/classic-pc.dat / -miyoo.dat (both from one run)
+classic: build/host/ti4
+	./build/host/ti4 --dumpdata > build/retro_data.json
+	python3 tools/gen_classic_pack.py build/retro_data.json assets --jobs 2
 
 toolchain:
 	sh tools/get-toolchain.sh

@@ -322,7 +322,13 @@ const AiOp& aiOp(const Game& g, int p) {
         const auto& play = g.players[size_t(p)].notesInPlay;
         for (size_t s = 0; s < g.systems.size(); ++s) {
             const SystemState& ss = g.systems[s];
-            if (ss.home >= 0 || int(s) == g.mecatol() || ss.isHyperlane() || ss.offBoard) continue;
+            // (0.91.61, levels that think differently) Hard and up punish a home left with none of its owner's ships: an invasion
+            // of it while it lasts (test knob punishophome, 0 = off)
+            const bool openHome = ss.home >= 0 && ss.home != p && ss.home < g.numPlayers && level >= 0.99f && aiTune("punish", 1.f) > 0.f &&
+                                  aiTune("punishophome", 0.4f) > 0.f && ss.space[size_t(ss.home)].nonFighterShips() == 0 &&
+                                  !isFaction(g, ss.home, "crimson") && !aiIsAI(g) &&
+                                  aiStanding(g, p, ss.home) == Standing::Hostile;  // (0.91.63: only a player it stands badly with)
+            if ((ss.home >= 0 && !openHome) || int(s) == g.mecatol() || ss.isHyperlane() || ss.offBoard) continue;
             int q = -1;
             float v = 0.f;
             for (int16_t pl : ss.planets) {
@@ -339,6 +345,11 @@ const AiOp& aiOp(const Game& g, int p) {
             for (const Promise* pr : activePromises(g, p, q))
                 if (pr->kind == PromiseKind::NoAttack || (pr->kind == PromiseKind::LetPass && pr->target == int(s))) pact = true;
             if (pact || groundNeed(g, p, int(s)) > int(aiTune("opinvgf", 7.f))) continue;
+            if (openHome) v += kVP * aiTune("punishophome", 0.4f) * aiTune("punish", 1.f);
+            static const bool punDebug = std::getenv("TI4_PUNISHDEBUG") != nullptr;  // (test only)
+            if (punDebug && openHome)
+                std::fprintf(stderr, "open home p%d r%d: %s (player %d) ground need %d value %.1f\n", p, int(g.round), kSystems[ss.def].name, int(ss.home),
+                             groundNeed(g, p, int(s)), v);
             v *= aiTune("opinvade", 1.f);
             if (plan.plan == GamePlan::Conquest && plan.target == q) v *= 1.f + 0.6f * plan.strength;  // (its plan's target)
             if (q == leader && g.players[size_t(q)].vp > g.players[size_t(p)].vp) v *= 1.2f;   // (the leader: worth slowing)

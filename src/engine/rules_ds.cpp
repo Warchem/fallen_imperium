@@ -1556,6 +1556,7 @@ void Rules::dsStrategyStart() {
             if (t != keep) {
                 pl.techs.erase(std::remove(pl.techs.begin(), pl.techs.end(), t), pl.techs.end());
                 pl.exhaustedTechs.erase(std::remove(pl.exhaustedTechs.begin(), pl.exhaustedTechs.end(), t), pl.exhaustedTechs.end());
+                if (G.fixes >= 65) pl.purgedOwn.push_back(t);  // ("purge all but 1 of those technologies": GitHub #36)
             }
         pl.dsTempTechs.clear();
         refreshUnits(p);

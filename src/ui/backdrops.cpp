@@ -8,9 +8,11 @@
 #include "gfx/canvas.h"
 #include "gfx/image.h"
 #include "ui/icons.h"
+#include "ui/title_classic.h"
 #include "ui/title_hatred.h"
 #include "ui/title_synth.h"
 #include "ui/voidfall.h"
+#include "ui/retro.h"
 
 namespace backdrops {
 namespace {
@@ -517,6 +519,11 @@ void drawRetroNewGame(Canvas& c, uint32_t now) {
 }
 
 bool drawVoidfallNewGame(Canvas& c, uint32_t now) {
+    if (retro::tileset() == retro::kClassic && titleclassic::ready()) {  // (0.91.65) Classic: the title's Mecatol Rex at dawn, live and sharp
+        WholeClip whole(c);
+        titleclassic::draw(c, now, 1.f, 1.f);
+        return true;
+    }
     if (voidfall::look() == 2) {  // (0.88.0) Artificial: the owner's sunset, live - calm, in high definition (ui/title_synth)
         WholeClip whole(c);
         titlesynth::drawCalm(c, now);

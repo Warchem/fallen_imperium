@@ -394,9 +394,17 @@ float aiFactionComponentValue(const Game& g, int p, int option) {
                 if (g.systems[s].home != p) movable += g.systems[s].space[p].nonFighterShips();
                 most = std::max(most, g.systems[s].space[p].nonFighterShips());
             }
+            // (0.91.63) the ships it moves are the ones away from home (the answer below keeps home's): none away, nothing to
+            // do - it was chosen, moved nothing and was chosen again for ever (a game in the held-seat test, once Hard and up
+            // kept a ship at home)
+            if (movable == 0) return 0.f;
+            bool canMove = false;  // (and a destination with ships away from home elsewhere - not all of them already there)
             for (size_t s = 0; s < g.systems.size(); ++s)
-                if (g.systems[s].hasToken(p) && !otherShipsIn(g, p, int(s)))
+                if (g.systems[s].hasToken(p) && !otherShipsIn(g, p, int(s))) {
                     best = std::max(best, movable + (g.systems[s].home == p ? g.systems[s].space[p].nonFighterShips() : 0));
+                    if (movable - (g.systems[s].home != p ? g.systems[s].space[p].nonFighterShips() : 0) > 0) canMove = true;
+                }
+            if (!canMove) return 0.f;
             if (aiLevelScale(g) > 0.f) {
                 const Goals& G = aiGoals(g, p);
                 if (G.fleetTarget > 0 && best >= G.fleetTarget && most < G.fleetTarget) return 1.5f;
@@ -1992,9 +2000,16 @@ bool aiFactionAnswer(const Game& g, const Decision& d, Rng& rng, Answer& out) {
                 }
             // (0.43.0: for Raise a Fleet / Command an Armada - where most of the fleet already is)
             const bool fleetGoal = aiLevelScale(g) > 0.f && aiGoals(g, p).fleetTarget > 0;
-            int s = bestBy(d, [&](int id) { return fleetGoal ? float(g.systems[id].space[p].nonFighterShips()) + targetValue(g, p, id) * 0.01f
-                                                             : targetValue(g, p, id); });
-            out = one(s >= 0 ? s : -1);
+            // (0.91.63) only a destination some ship away from home would come to (the ships answer keeps home's)
+            int awayShips = 0;
+            for (size_t x = 0; x < g.systems.size(); ++x)
+                if (g.systems[x].home != p) awayShips += g.systems[x].space[p].nonFighterShips();
+            auto comes = [&](int id) { return awayShips - (g.systems[id].home != p ? g.systems[id].space[p].nonFighterShips() : 0) > 0; };
+            int s = bestBy(d, [&](int id) {
+                if (!comes(id)) return -1e9f;
+                return fleetGoal ? float(g.systems[id].space[p].nonFighterShips()) + targetValue(g, p, id) * 0.01f : targetValue(g, p, id);
+            });
+            out = one(s >= 0 && comes(s) ? s : -1);
             return true;
         }
         case Ab::MahactAgent: {

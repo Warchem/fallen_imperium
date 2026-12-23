@@ -1,7 +1,99 @@
 FALLEN IMPERIUM - for Windows, the Steam Deck and the Miyoo Mini Plus
 (an unofficial fan project of Twilight Imperium)
 Not affiliated with or endorsed by Asmodee or Fantasy Flight Games.
-Version 0.91.53 - Beta
+Version 0.91.67 - Beta
+
+NEW IN 0.91.67 - fixes from the GitHub reports
+  - The Naalu have their own mech, the Iconoclast. It showed as the
+    factionless mech (GitHub #31).
+  - Skipping a cutscene hands the game straight back. After the
+    custodians scene or the War Sun scene was skipped, the game
+    waited out the rest of the scene's time (GitHub #32).
+  - When you play Spy, your log names the card you took; when Spy is
+    played on you, your log names the card you lost. Nobody else's
+    log shows it (GitHub #33).
+  - The faction draft shows every faction's whole description and
+    full name. Long names are shortened to their first word where
+    space is tight, and twelve faction summaries that ended in "..."
+    are complete again. The New Game and online faction pickers use a
+    smaller size for the longer ones (GitHub #34 and #37).
+  - A war sun produced with Freelancers or Salvage Operations unlocks
+    Magmus, the Muaat commander (GitHub #35).
+  - A technology purged with the Mystic Library (or let go by
+    Blessing of the Ancients) can't be researched or gained again
+    (GitHub #36).
+  - The secret objective choice at the start shows each card's whole
+    text, in a smaller size when it is long. Become the Gatekeeper
+    was cut off (GitHub #38).
+  - The two rule fixes (#35, #36) apply to games started in 0.91.67;
+    saved games carry on as they were.
+
+NEW IN 0.91.65 - the Classic tileset
+  - A new tileset, Classic: the real Twilight Imperium tiles, redrawn in
+    high definition. Every system's background is painted from its
+    printed tile - the same clouds, colours and stars, sharp at any
+    size - and drifts slowly. Every planet is a turning globe painted
+    from its printed picture: Mecatol Rex grey, Hope's End wrapped in
+    its red-orange cloud. The planets sit where they do in the other
+    tilesets.
+  - Planets printed large on their tiles (Mecatol Rex, Hope's End,
+    Primor, Elysium and others) are drawn at Mecatol Rex's size.
+  - Gravity rifts and supernovas turn, nebulas and asteroid fields
+    drift, and the alpha and beta wormholes show their printed swirls.
+  - Classic is now the main tileset. The Tilesets menu goes Classic,
+    Retrowave, Voidfall, Artificial, Cosmic Hatred. Simplistic is gone
+    from the list; if you had chosen it, you start in Classic. (The
+    simple drawn tiles still show if the art files are missing.)
+  - A title screen of its own: Mecatol Rex rising under the menu at
+    dawn, turning slowly, its cities glowing gold on the night side,
+    the printed tiles' cyan half-rings turning round it. The menus take
+    the tiles' navy, gold and cyan. The New Game screen has it too.
+  - Credits: Classic tileset art (c) Fantasy Flight Games, supplied by
+    Async, redesigned by Warchem.
+
+NEW IN 0.91.63 - fairer bots, and fewer ways to game them
+  - Hard and up no longer pounce on every opening. Against a player
+    they're on good terms with (a promise or a promissory note between
+    them, or friendly), they leave it alone. Against a player they're on
+    neutral terms with, they may make a demand instead: pay a trade good
+    or two, or they take the open planet or attack the lone fleet. If
+    you refuse, they may well follow through. They attack straight
+    away only if that player attacked them, broke a promise to them,
+    made them pay under a threat, or is close to winning. The A.I.
+    level doesn't do any of this: it plays only to win.
+  - A computer player's answer to your offer can't be undone any more,
+    the same as dice. Offering, undoing and offering again got round the
+    two-offer limit and showed exactly what it would accept.
+  - Normal and up now value your promises by your record, as the A.I.
+    level already did: every promise you've broken makes your word
+    worth less (Normal half as much), and one broken to that player
+    halves it again.
+  - A computer player won't lend to you again if you didn't pay it back.
+  - Hard and up keep a ship at home, from round 3, while someone
+    they aren't on good terms with has ships within two systems. In
+    test games, homes left open fell from 13-17% of rounds to about 9%.
+  - In head-to-head test games none of these changes made the bots
+    win more or less often: they play as well, but are harder to game.
+  - Fixed: in Twilight's Fall, a computer player with no ships away
+    from home could pick Flock Migration over and over and never move
+    on.
+
+NEW IN 0.91.61 - difficulty levels that play differently
+  - Easy now makes the mistakes a person makes. Now and then it forgets
+    to score an objective it has done (it scores it a round later if it
+    still can), has a reckless round - it attacks at poor odds and takes
+    its last ships out of its home system - or takes a bad trade. It
+    never forgets the point that would win it the game, and the
+    tutorial's first three rounds stay as they were. In test games Easy
+    wins about as often as before.
+  - Hard and up now punish mistakes: a fleet left on its own far from
+    home, a planet left with no ground forces and no ships, a home system
+    with none of its owner's ships in it. Each is worth more to them
+    while it lasts, and an open home is a target for an invasion.
+  - Normal plans, as before. The New Game menu says what each level does.
+  - Computer players now spend fewer turns bringing ships together for
+    a planned attack, and more on everything else. In 900 test games
+    between the old and new settings, the new one won 52.8% of them.
 
 NEW IN 0.91.59 - invasions planned over several turns
   - From round 3, computer players run invasion campaigns against other

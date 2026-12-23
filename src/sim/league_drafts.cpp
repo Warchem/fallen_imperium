@@ -231,6 +231,33 @@ int leagueDraftScreens(const std::string& outDir) {
     dv.sel = 3;
     shot("league_draft", [&](Canvas& c, uint32_t now) { drawDraft(c, dv, now); });
 
+    // (0.91.67, GitHub #34 / #37) an eight-seat draft with the long names and the long descriptions: every faction the report
+    // named, highlighted in turn (league_draft8_<key>)
+    {
+        DraftView d8;
+        d8.def = gold;
+        d8.game = 2;
+        const char* picked8[] = {"kjalengard", "rohdhna", "vaylerian", "nivyn"};
+        for (int i = 0; i < 8; ++i) {
+            DraftSeat s;
+            if (i == 4) s.you = true, s.name = "You";
+            else s.name = gr[size_t(i) % gr.size()]->name;
+            if (i < 4) s.faction = ti::findFaction(picked8[i]);
+            d8.order.push_back(s);
+        }
+        d8.current = 4;
+        const char* offer8[] = {"kjalengard", "rohdhna", "vaylerian", "nivyn", "winnu", "edyn", "zelian", "xxcha", "berserkers",
+                                "mirveda", "kortali", "ghemina"};
+        for (const char* k : offer8)
+            if (ti::findFaction(k) >= 0) d8.offer.push_back(ti::findFaction(k));
+        for (const char* k : {"winnu", "nivyn", "edyn", "zelian", "vaylerian", "rohdhna", "xxcha", "kjalengard"}) {
+            const int f = ti::findFaction(k);
+            for (size_t i = 0; i < d8.offer.size(); ++i)
+                if (d8.offer[i] == f) d8.sel = int(i);
+            shot((std::string("league_draft8_") + k).c_str(), [&](Canvas& c, uint32_t now) { drawDraft(c, d8, now); });
+        }
+    }
+
     // the results of game 5
     ResultView rv;
     rv.def = gold;

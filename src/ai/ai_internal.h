@@ -372,6 +372,24 @@ float aiPlanStrength(const Game& g, int p);
 void aiPlanApply(Style& st, const Game& g, int p);
 const char* aiPlanName(GamePlan k);  // "Mecatol Rex and Imperial", ...
 const char* aiPlanKey(GamePlan k);   // "throne", ... (TI4_PLANFORCE)
+// (0.91.61, ai_levels.cpp) Levels that think differently: Easy's mistakes (a person's - the same on every replay) and the
+// value Hard and up see in punishing them
+enum class Slip : int8_t { ForgetSecret, ForgetPublic, Reckless, BadTrade, Count };
+bool aiSlip(const Game& g, int p, Slip kind, uint32_t key = 0);  // does p (an Easy seat) make this mistake now?
+bool aiWinningPoints(const Game& g, int p, int points);           // would these points win p the game?
+void aiCountSlip(Slip kind);                                      // (statistics for the simulator)
+int aiSlipCount(Slip kind);
+void aiCountPunish();
+int aiPunishCount();
+float aiPunishPlanet(const Game& g, int p, int pl);                         // another player's planet left open (Hard+)
+float aiPunishFleet(const Game& g, int p, int sys, int enemy, float odds);  // a fleet out on its own, far from home (Hard+)
+bool aiPunishTarget(const Game& g, int p, int sys);                         // (statistics) sys holds such an opening
+// (0.91.63, owner 2026-12-23) Hard and up punish only a player they stand badly with; neutral: a demand backed by the opening
+enum class Standing : int8_t { Good, Neutral, Hostile };
+Standing aiStanding(const Game& g, int p, int q);
+bool aiPunishFleetCutOff(const Game& g, int sys, int enemy);  // enemy's ships there are out on their own, far from home
+int aiOpeningToThreaten(const Game& g, int p, int q);         // a system of q's open to p, to back a demand; -1 = none
+bool aiRivalNear(const Game& g, int p, int sys, int steps); // ships near sys of someone p isn't on good terms with
 bool aiCoreWarSuns(const Game& g, int p);               // build war suns when it can
 float aiCoreSliceBias(const Game& g, int p, int slice);  // 0.43.0: the expedition slices the guide pays with
 bool aiCoreExpeditionLater(const Game& g, int p);         // the guide starts the expedition in a later round

@@ -474,8 +474,9 @@ retro::Tile retroTile(const Game* g, int sys, int def) {
         retro::Piece p;
         p.kind = retro::Piece::Planet;
         p.id = pdef;
-        const bool mec = !std::strcmp(kPlanets[pdef].key, "mr");
-        planetSpot(np, i, mec, (s ? s->home >= 0 : d.back == Back::Home) && np == 1, R, p.x, p.y, p.r);
+        // (0.91.65) Classic: a planet printed big (Hope's End, Primor) at Mecatol Rex's size, as on its tile
+        const bool mec = !std::strcmp(kPlanets[pdef].key, "mr") || voidfall::bigPlanet(pdef);
+        planetSpot(np, i, mec, (s ? s->home >= 0 : d.back == Back::Home) && np == 1 && !mec, R, p.x, p.y, p.r);
         p.dim = s && g->planets[size_t(s->planets[size_t(i)])].exhausted;
         t.pieces.push_back(p);
         // (0.91.21, owner's pick 2026-12-13) the tear under the space dock's planet, as the printed token under the dock
@@ -1818,7 +1819,8 @@ void MapView::drawTile(Canvas& c, int def, float cx, float cy, float size, uint3
         for (int i = 0; i < np; ++i) {
             const PlanetDef& pd = kPlanets[d.planets[i]];
             float px, py, pr;
-            planetSpot(np, i, !std::strcmp(pd.key, "mr"), d.back == Back::Home && np == 1, size, px, py, pr);
+            const bool big = !std::strcmp(pd.key, "mr") || voidfall::bigPlanet(d.planets[i]);  // (0.91.65, Classic)
+            planetSpot(np, i, big, d.back == Back::Home && np == 1 && !big, size, px, py, pr);
             const bool vr = size >= kValuesFrom && valuesRight(np, px);
             px += cx;
             py += cy;
@@ -1934,8 +1936,9 @@ static void planetFlag(Canvas& c, uint32_t col, float bx, float by, float size) 
 static void simplePlanetSpot(const Game& g, const SystemState& s, int i, float cx, float cy, float size, float& px, float& py, float& pr) {
     const int np = int(s.planets.size());
     const PlanetDef& pd = kPlanets[g.planets[size_t(s.planets[size_t(i)])].def];
-    pr = !std::strcmp(pd.key, "mr") ? size * 0.34f : (np >= 3 ? size * 0.16f : size * 0.2f);
-    if (s.home >= 0 && np == 1) pr = size * 0.28f;
+    const bool big = !std::strcmp(pd.key, "mr") || voidfall::bigPlanet(g.planets[size_t(s.planets[size_t(i)])].def);  // (0.91.65, Classic)
+    pr = big ? size * 0.34f : (np >= 3 ? size * 0.16f : size * 0.2f);
+    if (s.home >= 0 && np == 1 && !big) pr = size * 0.28f;
     px = cx;
     py = cy;
     if (np == 2) {

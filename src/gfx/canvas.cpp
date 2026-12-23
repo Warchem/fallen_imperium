@@ -655,6 +655,10 @@ void Canvas::pxBlitPx(const uint32_t* src, int iw, int ih, int x, int y, int a) 
             uint32_t p = *s;
             uint32_t sa = p >> 24;
             if (!sa) continue;
+            if (sa == 255 && fade == 256) {  // (0.91.65) an opaque pixel: the same as the sum below, without it
+                *d = p & 0x00FFFFFFu;
+                continue;
+            }
             uint32_t sr = (p >> 16) & 255, sg = (p >> 8) & 255, sb = p & 255;
             if (fade < 256) {
                 sa = (sa * fade) >> 8;
