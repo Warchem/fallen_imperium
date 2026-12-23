@@ -83,6 +83,8 @@ struct Api {
     void (*GL_SwapWindow)(SDL_Window*);
     void* (*GL_GetProcAddress)(const char*);
     void (*GL_GetDrawableSize)(SDL_Window*, int*, int*);
+    void (*StartTextInput)();  // (0.91.35) typed chat
+    void (*StopTextInput)();
 };
 void* (*g_glProc)(const char*) = nullptr;  // (for glp::Presenter's look-ups)
 void* glProc(const char* name) { return g_glProc ? g_glProc(name) : nullptr; }
@@ -216,6 +218,8 @@ public:
         if (!ok) return false;
         // (0.91.3) OpenGL - optional: without it the picture goes through SDL's renderer as before
         auto opt = [&](auto& fn, const char* name) { fn = reinterpret_cast<std::remove_reference_t<decltype(fn)>>(dlsym(lib_, name)); };
+        opt(api_.StartTextInput, "SDL_StartTextInput");  // (0.91.35)
+        opt(api_.StopTextInput, "SDL_StopTextInput");
         opt(api_.GL_SetAttribute, "SDL_GL_SetAttribute");
         opt(api_.GL_ResetAttributes, "SDL_GL_ResetAttributes");
         opt(api_.GL_CreateContext, "SDL_GL_CreateContext");
@@ -419,16 +423,50 @@ public:
         // the library stays loaded (unloading SDL at exit can crash some drivers)
     }
 
+    void textEntry(bool on) override {
+        if (on == textOn_) return;
+        textOn_ = on;
+        keyMapped_.clear();  // (keys held across the change: let go as they were pressed)
+        if (on && api_.StartTextInput) api_.StartTextInput();
+        if (!on && api_.StopTextInput) api_.StopTextInput();
+    }
+
     void poll(std::vector<KeyEvent>& out, bool& quit) override {
         SDL_Event e;
         while (api_.PollEvent(&e)) {
             switch (e.type) {
                 case SDL_QUIT: quit = true; break;
+                case SDL_TEXTINPUT:  // (0.91.35) typed into an open text field
+                    if (textOn_)
+                        for (const char* t = e.text.text; *t; ++t)
+                            if (static_cast<unsigned char>(*t) >= 32 && static_cast<unsigned char>(*t) < 127)
+                                out.push_back({Btn::None, true, kRawText, float(static_cast<unsigned char>(*t)), 0});
+                    break;
                 case SDL_KEYDOWN:
                 case SDL_KEYUP: {
-                    if (e.key.repeat) break;  // the game repeats by itself
+                    if (e.key.repeat && !(textOn_ && e.key.keysym.sym == SDLK_BACKSPACE)) break;  // the game repeats by itself
                     const SDL_Keycode k = e.key.keysym.sym;
                     const bool down = e.type == SDL_KEYDOWN;
+                    if (textOn_ && !(down && (k == SDLK_F11 || (k == SDLK_RETURN && (e.key.keysym.mod & KMOD_ALT))))) {
+                        // (0.91.35) a text field: the text comes as SDL_TEXTINPUT; these keys still work it
+                        Btn b = Btn::None;
+                        if (k == SDLK_RETURN || k == SDLK_KP_ENTER) b = Btn::Start;
+                        else if (k == SDLK_BACKSPACE) b = Btn::B;
+                        else if (k == SDLK_ESCAPE) b = Btn::Menu;
+                        else if (k == SDLK_UP) b = Btn::Up;
+                        else if (k == SDLK_DOWN) b = Btn::Down;
+                        else if (k == SDLK_LEFT) b = Btn::Left;
+                        else if (k == SDLK_RIGHT) b = Btn::Right;
+                        if (e.key.repeat && b == Btn::B) {  // (holding Backspace deletes on)
+                            press(out, b, false, int(k));
+                            press(out, b, true, int(k));
+                            break;
+                        }
+                        const int m = down ? int(b) : (keyMapped_.count(k) ? keyMapped_[k] : int(b));
+                        if (down) keyMapped_[k] = m;
+                        if (Btn(m) != Btn::None) press(out, Btn(m), down, int(k));
+                        break;
+                    }
                     if (down && (k == SDLK_F11 || (k == SDLK_RETURN && (e.key.keysym.mod & KMOD_ALT)))) {
                         fullscreenKey();
                         break;
@@ -769,6 +807,7 @@ private:
     int unitsW_ = kW;  // the presented picture's width in game units (widescreen)
     int unitsH_ = kH;  // ... and height (0.91.0: the interface size)
     std::map<SDL_Keycode, int> keyMapped_;
+    bool textOn_ = false;  // (0.91.35) a text field open
     int dispW_ = 1280, dispH_ = 800, winW_ = kW, winH_ = kH;
     Settings* settings_ = nullptr;
 };

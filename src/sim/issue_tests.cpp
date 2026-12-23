@@ -96,6 +96,23 @@ int issueTests(const std::string& outDir) {
                         unitDef(g, p, UnitType::SpaceDock).name, productionCapacity(g, p, home),
                         planetResources(g, g.systems[size_t(home)].planets[0]));
             if (productionCapacity(g, p, home) != 5) ++problems;
+            // (0.91.19, fixes 62, owner 2026-12-13: "up to 9" through Warfare's secondary) one dock in the home system: 5, not 4 + 5;
+            // Dimensional Tear II: 7; an older game (fixes 61) as it was
+            {
+                const int acheron = g.systems[size_t(home)].planets[0];
+                const int dt1 = dockProduction(g, p, acheron);
+                const int16_t keep = g.players[p].unit[int(UnitType::SpaceDock)];
+                for (int u = 0; u < kUnitCount; ++u)
+                    if (std::string(kUnits[u].key) == "cabal_spacedock2") g.players[p].unit[int(UnitType::SpaceDock)] = int16_t(u);
+                const int dt2 = dockProduction(g, p, acheron);
+                g.players[p].unit[int(UnitType::SpaceDock)] = keep;
+                const uint8_t f = g.fixes;
+                g.fixes = 61;
+                const int old61 = dockProduction(g, p, acheron);
+                g.fixes = f;
+                std::printf("; Warfare's secondary at home: Dimensional Tear I %d, II %d (rules 61: %d)", dt1, dt2, old61);
+                if (dt1 != 5 || dt2 != 7 || old61 != planetResources(g, acheron) + 5) ++problems;
+            }
             // a planet with resources elsewhere, theirs, with a Dimensional Tear on it
             for (size_t sy = 0; sy < g.systems.size(); ++sy) {
                 if (int(sy) == home || g.systems[sy].home >= 0 || g.systems[sy].planets.empty()) continue;

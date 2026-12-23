@@ -33,6 +33,7 @@ struct TfCase {
     int scCard = -1;  // (0.91.10) the actor picks this strategy card (the others leave it) - act = 10 + scCard plays it
     int scRound = 1;  // (in this round)
     std::function<void(Game&)> atAct;  // (0.91.10) changes made when the actor acts (after the strategy phase)
+    int events = 0;  // (0.91.55) galactic events asked for in the setup
 };
 struct TfResult {
     bool setUp = false, acted = false, finished = false;
@@ -50,6 +51,7 @@ TfResult tfRun1(const TfCase& c, uint32_t seed) {
     s.draft = 0;
     s.fixes = c.fixes;
     s.modules = c.modules;
+    s.events = c.events;
     e.start(s);
     Rng rng(5);
     bool set = false;
@@ -873,6 +875,28 @@ int tfDebugCheck(const std::string&) {
         report(fx == 49 ? "20a no Thunder's Edge expedition in Twilight's Fall (rules 49)" : "20b the expedition (rules 47)",
                r.setUp && r.acted && (fx == 49 ? !asked && !logHas(r, "joins the expedition") : asked),
                std::string(asked ? "offered" : "not offered") + (r.refused.empty() ? "" : ", REFUSED: " + r.refused[0]));
+    }
+
+    // ---- 20c. (0.91.55, owner 2026-12-21: "Twilights Fall shouldn't have galactic events") every playable event asked for with
+    // Thunder's Edge ticked: the Twilight's Fall game plays with none (no minor factions, no event status steps)
+    {
+        TfCase c;
+        c.name = "no events";
+        c.fixes = 49;
+        c.modules = kModTwilight | kModCodex | kModThundersEdge;
+        c.seed = 8150;
+        for (int k = 0; k < kEventCount; ++k)
+            if (galacticEvent(k).done) c.events |= 1 << k;
+        int seen = 0;
+        c.setup = [&](Game& g) {
+            seen = int(g.events);
+            return true;
+        };
+        c.watch = [&](const Game& g, const Decision&) { seen |= int(g.events); };
+        c.until = [&](const Game& g) { return g.round >= 2; };
+        TfResult r = tfRun(c);
+        report("20c no galactic events in Twilight's Fall, even when ticked", r.setUp && c.events != 0 && seen == 0 && r.end.events == 0,
+               "asked " + std::to_string(c.events) + ", the game has " + std::to_string(seen | int(r.end.events)));
     }
 
     // ---- 21. Captain's Genome (Captain Mendosa): the boosted ship still gets to move (49) - f's only ship is a cruiser (move 2) 3

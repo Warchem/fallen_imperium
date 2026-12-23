@@ -60,6 +60,10 @@ public:
 
     int cursor() const { return cursor_; }
     void setCursor(const ti::Game& g, int sys, bool keepCamera = false);
+    // (0.91.37, the recap's replay) the camera centred on a system (a free camera), and after it the camera that follows the
+    // cursor again - when that's what it was
+    void lookAt(const ti::Game& g, int sys);
+    void followCursor() { free_ = false; }
     // Faction info tiles (0.20.0, owner): three joined tiles beside each home -
     // command tokens; faction, VP, secrets, strategy card; trade goods,
     // commodities, action cards. The cursor can stand on them: cursor() is

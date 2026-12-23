@@ -113,6 +113,7 @@ std::vector<std::string> seatNames(const std::string& id);
 bool recordGame(GameSession& s);
 // the last recorded game's outcome, for the results screen (false: none waiting)
 bool takeOutcome(Outcome& o);
+bool peekOutcome(Outcome& o);  // (0.91.37) the same, left waiting (the game's summary reads it before the results screen)
 // a league won: its finish is recorded (emblem, colour, the leagues it opens) and the run cleared; lost: back to game 1
 void settle(const Outcome& o, uint32_t seed);
 

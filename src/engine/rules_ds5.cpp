@@ -2469,7 +2469,7 @@ bool Rules::ds5Action(int p, Ab ab) {
                 std::vector<Option> notes;
                 // (fixes 28, the Axis review) "1 promissory note from their hand" - one of the Axis's own too
                 for (int16_t n : ql.notes)
-                    if (noteOwner(n) != p || G.fixes >= 28) notes.push_back({n, noteNameOf(G, n), ""});
+                    if (noteOwner(n) != p || G.fixes >= 28) notes.push_back({n, noteNameWhose(G, n), ""});
                 if (notes.empty()) continue;
                 const int n = notes.size() == 1 ? notes[0].id : fpick(q, Ab::DsDemiQueen, "Aggressive Marketing: which promissory note do you give " + pn(p) + "?", notes);
                 giveNote(q, p, n);

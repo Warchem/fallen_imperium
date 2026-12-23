@@ -1,6 +1,8 @@
 # (0.91.13, owner: "the mouse acts weird and scrolls by itself when I am trying to pick the rivals") New Game > Factions
 # and seats > seat 5 > Personality: the pointer rests on a rival commander low in the list and twitches - the list must
-# hold still (it used to re-centre on the highlighted row, which slid the next row under the pointer).
+# hold still (it used to re-centre on the highlighted row, which slid the next row under the pointer). (0.91.37: the Opponent
+# window - R1 its Rival commanders tab; nothing in it scrolls, and the highlighted rival - the box at the bottom - stays the same
+# under a twitching pointer; R2 the next league.)
 wait 5
 press A
 wait 5
@@ -24,17 +26,19 @@ press RIGHT
 wait 2
 press A
 wait 3
+press R1
+wait 3
 shot rv_open
-mouse 400 372
+mouse 400 240
 wait 2
 shot rv_m1
-mouse 401 373
+mouse 401 241
 wait 2
-mouse 402 372
+mouse 402 240
 wait 2
-mouse 401 374
+mouse 401 242
 wait 2
-mouse 400 371
+mouse 400 239
 wait 2
 shot rv_m2
 press DOWN
@@ -44,7 +48,26 @@ wait 2
 press DOWN
 wait 2
 shot rv_keys
-wheel -3
+press R2
 wait 2
-shot rv_wheel
+shot rv_league
+press A
+wait 3
+shot rv_taken_table
+press A
+wait 3
+shot rv_reopened
+press L1
+wait 2
+shot rv_locked
+press UP
+wait 2
+press UP
+wait 2
+press RIGHT
+wait 2
+shot rv_ai
+press B
+wait 3
+shot rv_ai_table
 quit

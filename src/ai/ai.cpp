@@ -710,6 +710,7 @@ Plan buildPlan(const Game& g, int p, int sys, bool forActivation) {
     // (fixes 26, the Mahact review) Il Na Viroset now ends the turn at the activation: nothing to plan in such a system
     if (forActivation && g.fixes >= 26 && g.systems[size_t(sys)].hasToken(p)) return plan;
     if (aiPromiseForbids(g, p, sys)) return plan;  // we promised to stay out
+    if (forActivation && aiCeasefireStops(g, p, sys)) return plan;  // (0.91.55) they'd play our Ceasefire: no move in
     if (target.home >= 0 && target.home != p && isFaction(g, target.home, "crimson")) return plan;  // Sundered: units die there
     const bool gd = moveBoost(g, p);  // Gravity Drive / Ionian Fuel Refinery
 
@@ -905,6 +906,13 @@ Plan buildPlan(const Game& g, int p, int sys, bool forActivation) {
             if (flagOnly && t != int(UnitType::Flagship)) continue;
             Reach r = shipReach(g, p, int(s), sys, UnitType(t), gd ? 1 : 0);
             if (!r.ok) continue;
+            // (fixes 63, GitHub #28) a rift-free way with the +1 - when the +1 is short for these ships, the rift way as before (the
+            // move check falls back to it too)
+            if (r.needsBonus && g.fixes >= 63 && boostLeft < std::min<int>(f.n[t], std::max(0, left - keep))) {
+                RiftOldWayScope oldWay;
+                const Reach o = shipReach(g, p, int(s), sys, UnitType(t), gd ? 1 : 0);
+                if (o.ok && !o.needsBonus) r = o;
+            }
             if (r.viaRift && aiCompetitive(g) && (unitDef(g, p, UnitType(t)).capacity > 0 || enemy < 0)) continue;
             // Lightning Drives (Gledge): ships moving 1 further can't carry - transports stay out of that
             if (r.needsBonus && lightningDrives(g, p) && unitDef(g, p, UnitType(t)).capacity > 0) continue;
@@ -2042,7 +2050,9 @@ Plan buildPlan(const Game& g, int p, int sys, bool forActivation) {
     if (opOn && !opHere && !move.empty() && aiTune("opgather", 1.f) > 0.f && !aiEndgame(g, p).lastRound) {  // (nothing to gather for in the last round)
         const float after = aiOpReadinessAfter(g, p, op, sys, move);
         const float delta = after - op.readiness;
-        plan.value += op.value * aiTune(delta >= 0.f ? "opgatherv" : "oplossv", delta >= 0.f ? 1.6f : 1.f) * delta;
+        // (0.91.59: an invasion's gathering - the ground forces brought forward - counts for more: opinvgatherv)
+        const float gatherW = op.kind == kOpInvade ? aiTune("opinvgatherv", 2.5f) : aiTune("opgatherv", 1.6f);
+        plan.value += op.value * (delta >= 0.f ? gatherW : aiTune("oplossv", 1.f)) * delta;
         static const bool opDebug = std::getenv("TI4_OPDEBUG") != nullptr;  // (test only)
         if (opDebug && std::fabs(delta) > 0.01f)
             std::fprintf(stderr, "op move: p%d r%d into %s (%d away): readiness %.2f -> %.2f value %.1f\n", p, int(g.round), kSystems[target.def].name,
@@ -2293,7 +2303,152 @@ static Plan bestPlanCore(const Game& g, int p);
 // turn and a tactic token when the best plan with that token gone uses the system (its ships or its production) -
 // at a discount for the turn it waits. OFF (90 games, ilna=0.7: used 108 times, the freed ships moved on the next turn
 // in 93; 13 wins / 6.66 VP against 14 / 6.84 - no gain).
+// (0.91.59 debugging, TI4_ATTACKDEBUG=1) the late game: at each computer player's action choice from round 4, every system
+// with another player's planet (not a home) is sorted into why it isn't attacked - totals printed when the program ends
+namespace {
+struct AttackDiag {
+    long looks = 0, cand = 0, reach = 0, promise = 0, cease = 0, sft = 0, token = 0, noGf = 0, zero = 0, positive = 0, beaten = 0, taken = 0;
+    long byRound[12] = {}, takenByRound[12] = {};
+    double posValue = 0, bestValue = 0;
+    double gfHome = 0, gfPlanets = 0, gfSpace = 0, carHome = 0, carAway = 0, carLoaded = 0, carEmptyAway = 0, warAway = 0;
+    long bestKind[8] = {};  // the plan taken: none, home, Mecatol Rex, another player's planet or fleet, a free planet, our own planet, empty
+    ~AttackDiag() {
+        if (!looks) return;
+        std::fprintf(stderr,
+                     "ATTACKDIAG looks %ld; candidate systems %ld: out of reach %ld, promised away %ld, our Ceasefire %ld, their Support for the "
+                     "Throne held %ld, our token %ld, no ground forces in reach %ld, plan worth nothing %ld, worth something %ld (avg %.2f; "
+                     "beaten by a better plan %ld, taken %ld; best plans avg %.2f)\n",
+                     looks, cand, reach, promise, cease, sft, token, noGf, zero, positive, positive ? posValue / positive : 0.0, beaten, taken,
+                     looks ? bestValue / looks : 0.0);
+        std::fprintf(stderr,
+                     "ATTACKDIAG per look: ground forces at home %.1f, on other planets %.1f, aboard ships %.1f; carriers at home %.1f, away "
+                     "%.1f (loaded %.1f, empty away %.1f); warships away from home %.1f\n",
+                     gfHome / looks, gfPlanets / looks, gfSpace / looks, carHome / looks, carAway / looks, carLoaded / looks, carEmptyAway / looks,
+                     warAway / looks);
+        std::fprintf(stderr, "ATTACKDIAG plans taken: no tactical %ld, home %ld, Mecatol Rex %ld, another player's planet or ships %ld, a free planet %ld, "
+                     "our own planets %ld, an empty system %ld\n", bestKind[0], bestKind[1], bestKind[2], bestKind[3], bestKind[4], bestKind[5], bestKind[6]);
+    }
+} g_attackDiag;
+}  // namespace
+Plan buildPlan(const Game& g, int p, int sys, bool forActivation);
+static void attackDiag(const Game& g, int p, const Plan& best) {
+    if (g.round < 4 || g.phase != Phase::Action || aiInLookAhead()) return;
+    AttackDiag& D = g_attackDiag;
+    ++D.looks;
+    D.bestValue += best.value;
+    {
+        int k = 0;
+        const int b = best.system;
+        if (b >= 0 && best.value > 0.f) {
+            const SystemState& bs = g.systems[size_t(b)];
+            bool theirs = false, freeP = false, own = false;
+            for (int q = 0; q < g.numPlayers; ++q)
+                if (q != p && bs.space[size_t(q)].ships() > 0) theirs = true;
+            for (int16_t x : bs.planets) {
+                const int o = g.planets[size_t(x)].owner;
+                if (o >= 0 && o != p) theirs = true;
+                else if (o < 0) freeP = true;
+                else own = true;
+            }
+            k = bs.home == p ? 1 : b == g.mecatol() ? 2 : theirs ? 3 : freeP ? 4 : own ? 5 : 6;
+        }
+        ++D.bestKind[k];
+    }
+    {
+        const int home = g.players[size_t(p)].homeSystem;
+        for (size_t s = 0; s < g.systems.size(); ++s) {
+            const Force& f = g.systems[s].space[size_t(p)];
+            for (int16_t x : g.systems[s].planets) (int(s) == home ? D.gfHome : D.gfPlanets) += g.planets[size_t(x)].units[size_t(p)].groundForces();
+            D.gfSpace += f.groundForces();
+            const int car = f.count(UnitType::Carrier);
+            if (int(s) == home) D.carHome += car;
+            else {
+                D.carAway += car;
+                D.warAway += f.nonFighterShips() - car;
+                if (car && !f.groundForces()) D.carEmptyAway += car;
+            }
+            if (car && f.groundForces()) D.carLoaded += car;
+        }
+    }
+    const bool gd = moveBoost(g, p);
+    for (size_t s = 0; s < g.systems.size(); ++s) {
+        const SystemState& ss = g.systems[s];
+        int owner = -1;
+        for (int16_t x : ss.planets)
+            if (g.planets[size_t(x)].owner >= 0 && g.planets[size_t(x)].owner != p) owner = g.planets[size_t(x)].owner;
+        if (owner < 0 || ss.home >= 0) continue;
+        // within reach of any of our ships (2 moves) at all?
+        bool reach = false, gfReach = false;
+        for (size_t f = 0; f < g.systems.size() && !gfReach; ++f) {
+            const Force& fs = g.systems[f].space[size_t(p)];
+            if (!fs.nonFighterShips() || g.systems[f].hasToken(p)) continue;
+            for (int t : kShipIdx)
+                if (fs.n[t] && t != int(UnitType::Fighter) && shipReach(g, p, int(f), int(s), UnitType(t), gd ? 1 : 0).ok) {
+                    reach = true;
+                    if (fs.groundForces() > 0 || (t == int(UnitType::Carrier) && [&] {
+                            for (int16_t x : g.systems[f].planets)
+                                if (g.planets[size_t(x)].units[size_t(p)].groundForces() > 0) return true;
+                            return false;
+                        }()))
+                        gfReach = true;
+                }
+        }
+        ++D.cand;
+        if (!reach) {
+            ++D.reach;
+            continue;
+        }
+        if (ss.hasToken(p)) {
+            ++D.token;
+            continue;
+        }
+        if (aiPromiseForbids(g, p, int(s))) {
+            ++D.promise;
+            continue;
+        }
+        if (aiCeasefireStops(g, p, int(s))) {
+            ++D.cease;
+            continue;
+        }
+        const auto& play = g.players[size_t(p)].notesInPlay;
+        if (std::find(play.begin(), play.end(), int16_t(makeNote(owner, kNoteSupportThrone))) != play.end()) {
+            ++D.sft;
+            continue;
+        }
+        if (!gfReach) {
+            ++D.noGf;
+            continue;
+        }
+        const Plan pl = buildPlan(g, p, int(s), true);
+        if (pl.value <= 0.f) {
+            ++D.zero;
+            continue;
+        }
+        ++D.positive;
+        D.posValue += pl.value;
+        if (best.system == int(s)) ++D.taken;
+        else ++D.beaten;
+    }
+}
+
 Plan bestPlan(const Game& g, int p) {
+    if (g.tutorial && aiTutorialBot(g, p)) {  // (0.91.47) the tutorial, rounds 1-3: the set move first, never a system of yours
+        const int want = aiTutorialWanted(g, p);
+        if (want >= 0 && canActivate(g, p, want) && aiTutorialSystemOk(g, p, want)) {
+            Plan pl = buildPlan(g, p, want, true);  // (the set move's own Movement answer may change what moves: aiTutorialAnswer)
+            aiTutorialFixMove(g, p, pl.move);
+            pl.system = want;
+            pl.value = std::max(pl.value, 1.f);
+            return pl;
+        }
+        Plan best;
+        for (size_t s = 0; s < g.systems.size(); ++s) {
+            if (!canActivate(g, p, int(s)) || !aiTutorialSystemOk(g, p, int(s))) continue;
+            Plan pl = buildPlan(g, p, int(s), true);
+            if (pl.value > best.value && aiTutorialMoveOk(g, p, pl.move)) best = pl;
+        }
+        return best;
+    }
     Plan best = bestPlanCore(g, p);
     static const bool sbDebug = std::getenv("TI4_SAARDEBUG") != nullptr;  // (test only) the Saarball's step against the pick
     if (sbDebug && aiTune("saarball3", 0.f) > 0.f) {
@@ -2612,6 +2767,66 @@ float constructionAdjust(const Game& g, int p) {
 
 // Strategy card value with the objectives in mind (Normal / Hard).
 float tradeCardIncome(const Game& g, int p);
+// (0.91.57, owner 2026-12-22: "Wouldn't it make sense to have the card picked for the need of the card instead? Like for example,
+// as the person "behind" the speaker, I can see the value of getting politics if it doesn't interfere with my plan") what
+// Politics and Diplomacy are worth to p now, on top of their small base - until 0.91.55 both sat at a flat ~3.5 against 5-8 for
+// the others and were taken in 1-2% of picks, only once trade goods piled up on them.
+// Politics: the speaker token (next round's first pick: worth more the later p picks now - the speaker itself must hand it on),
+// 2 action cards (less with a full hand: the limit is 7), and once the agenda phase has begun a look at the next agendas.
+// Test knobs polspk, polac, polag (0 = off)
+// (the tutorial's rounds 1-3 keep the flat values its set moves were made with: the Hacan's road to Mecatol Rex in round 3)
+bool cardNeedOn(const Game& g) { return aiTune("cardneed", 1.f) > 0.f && !(g.tutorial && g.round <= 3); }
+float politicsNeed(const Game& g, int p) {
+    const int n = std::max(2, int(g.numPlayers));
+    const int pos = ((p - int(g.speaker)) % n + n) % n;  // 0 = the speaker, n-1 = picks last
+    float v = pos == 0 ? -0.3f : aiTune("polspk", 1.8f) * float(pos) / float(n - 1);
+    const size_t hand = g.players[size_t(p)].actionCards.size();
+    v += 2.f * aiTune("polac", 0.7f) * (hand <= 5 ? 1.f : hand == 6 ? 0.5f : 0.f);
+    if (g.custodiansRemoved) v += aiTune("polag", 0.6f);
+    return v;
+}
+// Diplomacy: the shield - the system whose planets are worth the most and are most at risk from ships that can reach it (the same
+// sum as the Tag::DiplomacySystem choice), and readying its 2 best planets again. Test knobs dipshield, dipready (0 = off)
+float diplomacyShield(const Game& g, int p) {
+    float best = 0.f;
+    for (size_t si = 0; si < g.systems.size(); ++si) {
+        const SystemState& sy = g.systems[si];
+        float worth = 0.f;
+        for (int16_t x : sy.planets)
+            if (g.planets[size_t(x)].owner == p)
+                worth += float(planetResources(g, x) + planetInfluence(g, x)) + (kPlanets[g.planets[size_t(x)].def].legendary ? 3.f : 0.f) +
+                         (sy.home == p ? 4.f : 0.f) + float(g.planets[size_t(x)].units[size_t(p)].structures()) * 1.5f;
+        if (worth <= 0.f || int(si) == g.mecatol()) continue;  // (not Mecatol Rex)
+        float danger = 0.f;
+        const std::vector<int> near1 = systemsWithin(g, int(si), 1), near2 = systemsWithin(g, int(si), 2);
+        for (int z : near2) {
+            const bool close = std::find(near1.begin(), near1.end(), z) != near1.end();
+            for (int q = 0; q < g.numPlayers; ++q) {
+                if (q == p) continue;
+                const Force& f = g.systems[size_t(z)].space[size_t(q)];
+                const float hostile = hostileFlag(g, p, q) ? 1.5f : 1.f;
+                danger += (float(f.nonFighterShips()) + 0.5f * float(f.groundForces())) * hostile * (close ? 1.f : 0.45f);
+            }
+        }
+        if (danger <= 0.f) continue;
+        float guard = float(sy.space[size_t(p)].nonFighterShips());
+        for (int16_t x : sy.planets) guard += 0.5f * float(g.planets[size_t(x)].units[size_t(p)].groundForces());
+        best = std::max(best, worth * danger / (1.f + 0.6f * guard));
+    }
+    return best;
+}
+float diplomacyNeed(const Game& g, int p) {
+    float v = std::min(3.f, diplomacyShield(g, p) * aiTune("dipshield", 0.08f));
+    int a = 0, b = 0;  // the 2 best planets
+    for (int x : controlledPlanets(g, p)) {
+        const int w = planetResources(g, x) + planetInfluence(g, x);
+        if (w > a) b = a, a = w;
+        else if (w > b) b = w;
+    }
+    v += aiTune("dipready", 0.2f) * float(a + b);
+    return v;
+}
+
 float cardValueGoals(const Game& g, int p, int card) {
     const Player& pl = g.players[p];
     const Goals& G = aiGoals(g, p);
@@ -2627,11 +2842,13 @@ float cardValueGoals(const Game& g, int p, int card) {
             break;
         }
         case 1: {  // Diplomacy: ready planets again (spend objectives), protect a system
-            v = 3.f + (largestFleet(g, p) > 3 ? 0.5f : 0.f);
+            v = (cardNeedOn(g) ? 1.5f + diplomacyNeed(g, p) : 3.f) + (largestFleet(g, p) > 3 ? 0.5f : 0.f);  // (0.91.57)
             if (G.keepRes + G.keepInf > 0) v += 1.5f;
             break;
         }
-        case 2: v = 3.5f + std::min(2.f, G.actionCard * 0.5f + G.law * 0.5f); break;  // Politics
+        case 2:  // Politics (0.91.57: the speaker by p's place in the picking order, action cards by the hand, the agendas)
+            v = (cardNeedOn(g) ? 2.5f + politicsNeed(g, p) : 3.5f) + std::min(2.f, G.actionCard * 0.5f + G.law * 0.5f);
+            break;
         case 3: {  // Construction
             v = unitsOnBoard(g, p, UnitType::SpaceDock) < 2 ? 5.5f : 3.5f;
             v += std::min(kVP, (G.structure + G.structOutside + G.pds + G.dock) * 0.6f);
@@ -2704,8 +2921,8 @@ float cardValuePlain(const Game& g, int p, int card) {
     float v = 0;
     switch (card) {
         case 0: v = 5.5f; break;                                      // Leadership
-        case 1: v = 3.0f + (largestFleet(g, p) > 3 ? 1.f : 0.f); break;  // Diplomacy
-        case 2: v = 3.5f; break;                                      // Politics
+        case 1: v = (cardNeedOn(g) ? 1.5f + diplomacyNeed(g, p) : 3.0f) + (largestFleet(g, p) > 3 ? 1.f : 0.f); break;  // Diplomacy
+        case 2: v = cardNeedOn(g) ? 2.5f + politicsNeed(g, p) : 3.5f; break;  // Politics (0.91.57: by need)
         case 3: v = (unitsOnBoard(g, p, UnitType::SpaceDock) < 2 ? 6.5f : 4.0f) + constructionAdjust(g, p); break;
         case 4: v = 5.0f + (pl.tradeGoods < 3 ? 1.f : 0.f) + tradeCardIncome(g, p); break;    // Trade
         case 5: v = 4.0f; break;                                      // Warfare
@@ -3246,6 +3463,7 @@ Answer aiMove(const Game& g, const Decision& d) {
     Plan p = buildPlan(g, d.player, d.system, false);
     Answer a;
     a.data = p.move;
+    if (g.tutorial) aiTutorialFixMove(g, d.player, a.data);  // (0.91.47) nothing leaves the tutorial's lone carrier
     if (g.modules & kModBlueReverie) aiPharFixMove(g, d.player, d.system, a.data);  // (0.85.0) Sedtra: ground forces aboard
     aiTripPickups(g, d.player, d.system, a.data);  // (fixes 54, R1) out of the active system and back for ground forces
     if (std::getenv("TI4_AIDEBUG") && !checkMovePlan(g, d.player, d.system, a.data, false, true).empty())
@@ -3435,6 +3653,49 @@ Answer aiLand(const Game& g, const Decision& d) {
                 inf -= ii;
             }
         }
+    }
+    // (0.91.41, GitHub #30: "it would be nice if the mechs you land were to default to the hazardous planet") a planet nobody
+    // controls is explored when it's taken (LRR 35.1), and 9 of the hazardous deck's cards (Volatile Fuel Source, Expedition, Core
+    // Mine) want a mech there - else an infantry is removed. So where no fight needs it, a mech bound for another planet trades
+    // places with an infantry bound for such a hazardous planet (each planet gets as many ground forces as before).
+    if (aiTune("hazmech", 1.f) > 0.f) {
+        auto defended = [&](int pl) {
+            for (int q = 0; q < g.numPlayers; ++q)
+                if (q != p && g.planets[pl].units[q].groundForces() > 0) return true;
+            return false;
+        };
+        auto hazardousUnexplored = [&](int pl) {
+            const PlanetState& ps = g.planets[pl];
+            const PlanetDef& pd = kPlanets[ps.def];
+            return ps.owner < 0 && !ps.destroyed && (ps.terraform || pd.trait == Trait::Hazardous || pd.trait2 == Trait::Hazardous);
+        };
+        auto amount = [&](int pl, int t) -> int* {
+            for (size_t i = 0; i + 2 < a.data.size(); i += 3)
+                if (a.data[i] == pl && a.data[i + 1] == t) return &a.data[i + 2];
+            return nullptr;
+        };
+        for (const T& to : targets) {
+            if (!hazardousUnexplored(to.pl) || defended(to.pl)) continue;
+            int* toInf = amount(to.pl, int(UnitType::Infantry));
+            int* toMech = amount(to.pl, int(UnitType::Mech));
+            if (!toInf || *toInf <= 0 || (toMech && *toMech > 0)) continue;
+            for (const T& from : targets) {
+                if (from.pl == to.pl || defended(from.pl) || hazardousUnexplored(from.pl)) continue;
+                int* fromMech = amount(from.pl, int(UnitType::Mech));
+                if (!fromMech || *fromMech <= 0) continue;
+                --*fromMech;
+                --*toInf;
+                int* fromInf = amount(from.pl, int(UnitType::Infantry));  // (looked up after the counts change: no entries added yet)
+                if (fromInf) ++*fromInf;
+                if (toMech) ++*toMech;
+                if (!fromInf) a.data.insert(a.data.end(), {from.pl, int(UnitType::Infantry), 1});
+                if (!toMech) a.data.insert(a.data.end(), {to.pl, int(UnitType::Mech), 1});
+                break;
+            }
+        }
+        for (size_t i = 0; i + 2 < a.data.size();)  // (no rows of 0)
+            if (a.data[i + 2] == 0) a.data.erase(a.data.begin() + long(i), a.data.begin() + long(i) + 3);
+            else i += 3;
     }
     for (int pl : ownSpots) a.data.insert(a.data.end(), {pl, int(UnitType::Mech), 1});
     // 0.44.2 (tester: "solidify" Mecatol Rex / Styx): ground forces nobody needed go onto a seat we hold, up to 3 there
@@ -3758,7 +4019,7 @@ Answer aiProduceCore(const Game& g, const Decision& d) {
                 for (int k = 0; k < 2; ++k)
                     if (!tryAdd(UnitType::Dreadnought, 1) && !tryAdd(UnitType::Cruiser, 1)) break;
             const int lack = op.gfNeed - all.groundForces();
-            if (lack > 0 && (op.kind == kOpStyx || op.kind == kOpCustodians)) {
+            if (lack > 0 && (op.kind == kOpStyx || op.kind == kOpCustodians || op.kind == kOpInvade)) {  // (0.91.59: Invade)
                 int cap = shipCapacity(g, p, sys) - g.systems[size_t(sys)].space[size_t(p)].count(UnitType::Fighter) -
                           g.systems[size_t(sys)].space[size_t(p)].groundForces();
                 if (cap < std::min(lack, 2) && unitsAvailable(g, p, UnitType::Carrier) > 0 && tryAdd(UnitType::Carrier, 1))
@@ -3871,10 +4132,17 @@ Answer aiPick(const Game& g, const Decision& d, Rng& rng) {
                     best = o.id;
                 }
             }
+            if (std::getenv("TI4_CARDTRACE")) {  // (0.91.57 debugging) every card's value at each pick
+                std::fprintf(stderr, "CARDS r%d p%d pick%d took %d:", g.round, p, int(d.options.size()), best);
+                for (const Option& o : d.options) std::fprintf(stderr, " %d=%.1f(%dtg)", o.id, cardValue(g, p, o.id), int(g.cardTradeGoods[o.id]));
+                std::fprintf(stderr, "\n");
+            }
             return pickOne(best);
         }
         case Tag::ActionChoice: {
             Plan best = bestPlan(g, p);
+            static const bool attackDebug = std::getenv("TI4_ATTACKDEBUG") != nullptr;
+            if (attackDebug) attackDiag(g, p, best);
             if (std::getenv("TI4_AIDEBUG")) {
                 std::fprintf(stderr, "AI %s round %d: best plan system %d value %.2f moves %zu (tactic %d)\n",
                              playerName(g, p).c_str(), g.round, best.system, best.value, best.move.size() / 4,
@@ -4078,6 +4346,10 @@ Answer aiPick(const Game& g, const Decision& d, Rng& rng) {
                                           kSystems[g.systems[best.system].def].name);
             }
             if (best.system >= 0 && hasOption(d, best.system)) return pickOne(best.system);
+            static const bool loopDebug = std::getenv("TI4_LOOPDEBUG") != nullptr;  // (0.91.57 debugging: why a tactical action went back)
+            if (loopDebug)
+                std::fprintf(stderr, "LOOP %s r%d Activate: best system %d value %.2f, offered %d, back %d\n", playerName(g, p).c_str(), g.round,
+                             best.system, best.value, best.system >= 0 ? int(hasOption(d, best.system)) : -1, int(hasOption(d, -2)));
             if (hasOption(d, -2)) return pickOne(-2);
             // 0.43.0 (debug passes): a tactical action that must happen (Thunder's Edge Warfare, Z'eu) used to go to the
             // first system on the list - Mecatol Rex, where nothing could move (~1 in 4 of the Mecatol activations).
@@ -4753,6 +5025,7 @@ std::vector<int> aiStrategyRanking(const Game& g, const Decision& d) {
 Answer aiAnswer(const Game& g, const Decision& d, Rng& rng) {
     g_aiSeat = d.player;
     Answer cards;
+    if (g.tutorial && aiTutorialAnswer(g, d, rng, cards)) return cards;  // (0.91.47) the tutorial's set moves, rounds 1-3
     if (aiThink(g, d, rng, cards)) {  // (0.74.0) the A.I. difficulty plays its options out first (only A.I. seats)
         g_aiSeat = d.player;
         return cards;

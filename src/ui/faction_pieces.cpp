@@ -837,14 +837,15 @@ void drawPiece(Canvas& c, const Piece& pc, float cx, float cy, float s, uint32_t
     }
 }
 
-void drawTray(Canvas& c, const std::vector<Group>& gs, Rect r, uint32_t now, bool hover) {
+void drawTray(Canvas& c, const std::vector<Group>& gs, Rect r, uint32_t now, bool hover, const char* hint) {
     if (gs.empty()) return;
     c.fillRoundRect(r.x, r.y, r.w, r.h, 8, hover ? rgb(26, 34, 58) : rgb(18, 24, 42), 235);
     c.frameRoundRect(r.x, r.y, r.w, r.h, 8, hover ? theme::gold : theme::border, 1);
     std::string title;
     for (const Group& g : gs) title += (title.empty() ? "" : " \xC2\xB7 ") + g.title;
-    drawText(c, FONT_SMB, r.x + 8, r.y + 4, fitText(FONT_SMB, title, r.w - 90), theme::gold);
-    drawTextAligned(c, FONT_XS, r.x, r.y + 6, r.w - 8, Align::Right, hover ? "click to open" : keyLabel("Y") + ": open", theme::faint);
+    const std::string h = hint ? std::string(hint) : hover ? std::string("click to open") : keyLabel("Y") + ": open";
+    drawText(c, FONT_SMB, r.x + 8, r.y + 4, fitText(FONT_SMB, title, r.w - 16 - (h.empty() ? 0 : textWidth(FONT_XS, h) + 10)), theme::gold);
+    if (!h.empty()) drawTextAligned(c, FONT_XS, r.x, r.y + 6, r.w - 8, Align::Right, h, theme::faint);
     // every piece in one row, as large as fits
     std::vector<const Piece*> all;
     for (const Group& g : gs)

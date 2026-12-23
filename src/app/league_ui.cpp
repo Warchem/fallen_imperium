@@ -553,8 +553,9 @@ void drawHub(Canvas& c, const HubView& v, uint32_t now) {
 // ---------------------------------------------------------------- the faction draft
 void drawDraft(Canvas& c, const DraftView& v, uint32_t now) {
     const LeagueDef* d = v.def;
-    if (!d) return;
-    if (v.pickOnly)
+    if (!d && v.title.empty()) return;
+    if (!d) heading(c, v.title, v.subtitle);  // (0.91.35: the online group draft)
+    else if (v.pickOnly)
         heading(c, "Your faction", std::string(d->name) + " \xC2\xB7 you keep this faction for the whole league; your rivals keep theirs");
     else
         heading(c, "Faction draft", std::string(d->name) + " \xC2\xB7 game " + std::to_string(v.game + 1) +
@@ -576,14 +577,14 @@ void drawDraft(Canvas& c, const DraftView& v, uint32_t now) {
         drawText(c, FONT_XS, r.x + 6, r.y + 39,
                  fitText(FONT_XS, s.faction >= 0 ? ti::factionShortName(s.faction) : now_ ? "picking..." : "waiting", r.w - 10),
                  s.faction >= 0 ? theme::dim : now_ ? theme::gold : theme::faint);
-        if (i + 1 < n) drawText(c, FONT_XS, r.x + r.w - 1, r.y + 24, "\xE2\x96\xB8", theme::faint);
+        if (i + 1 < n) drawText(c, FONT_XS, r.x + r.w - 1, r.y + 24, "\xE2\x96\xB6", theme::faint);  // (0.91.35: ▶ - the fonts have no ▸, it showed "?")
         x += cw + 4;
     }
     // the factions on offer
     const Rect G{10, top, 380, 436 - top};
     drawPanel(c, G, theme::panel, theme::border, 10, 235);
     drawText(c, FONT_SMB, G.x + 10, G.y + 6, "On offer (" + std::to_string(v.offer.size()) + ")", theme::gold);
-    drawTextAligned(c, FONT_XS, G.x, G.y + 9, G.w - 12, Align::Right, v.pickOnly && v.offer.size() > 12 ? "every faction this league deals" : "players + 3, favoured factions more often", theme::faint);
+    drawTextAligned(c, FONT_XS, G.x, G.y + 9, G.w - 12, Align::Right, !d ? v.offerNote : v.pickOnly && v.offer.size() > 12 ? "every faction this league deals" : "players + 3, favoured factions more often", theme::faint);
     // the grid: 3 across up to 9 factions, then 4 and 5 across; rows past the panel scroll with the highlight
     const int cnt = int(v.offer.size());
     const int cols = cnt <= 9 ? 3 : cnt <= 16 ? 4 : 5, rowsN = (cnt + cols - 1) / cols;
@@ -606,23 +607,26 @@ void drawDraft(Canvas& c, const DraftView& v, uint32_t now) {
         int taker = -1;
         for (int i = 0; i < n; ++i)
             if (v.order[size_t(i)].faction == f) taker = i;
+        const bool blockedF = taker < 0 && std::find(v.blocked.begin(), v.blocked.end(), f) != v.blocked.end();  // (0.91.35)
         const bool sel = int(k) == v.sel && taker < 0;
         c.fillRoundRect(r.x, r.y, r.w, r.h, 8, sel ? theme::panelHi : rgb(14, 19, 34), 240);
         c.frameRoundRect(r.x, r.y, r.w, r.h, 8, sel ? theme::gold : theme::border, sel ? 2 : 1);
         pickHit(r, int(k));
         const bool lockedF = std::find(v.locked.begin(), v.locked.end(), f) != v.locked.end();
-        drawFactionIcon(c, f, r.x + (r.w - icon) / 2, r.y + 6, icon, taker >= 0 ? 60 : lockedF ? 120 : 255);
+        drawFactionIcon(c, f, r.x + (r.w - icon) / 2, r.y + 6, icon, taker >= 0 ? 60 : lockedF || blockedF ? 120 : 255);
         drawTextAligned(c, FONT_SMB, r.x, r.y + icon + 10, r.w, Align::Center, fitText(FONT_SMB, ti::factionShortName(f), r.w - 6),
-                        taker >= 0 || lockedF ? theme::faint : theme::text);
+                        taker >= 0 || lockedF || blockedF ? theme::faint : theme::text);
         const GuideBlurb* b = blurbOf(f);
-        if (taker < 0 && lockedF)  // (0.85.2) a Blue Reverie faction not earned yet: the bots may take it, you may not
+        if (blockedF)  // (0.91.35) the Keleres need one of the Mentak, the Xxcha and the Argent Flight left out of the game
+            drawTextAligned(c, FONT_XS, r.x, r.y + icon + 27, r.w, Align::Center, fitText(FONT_XS, "the Keleres need a home", r.w - 6), theme::red);
+        else if (taker < 0 && lockedF)  // (0.85.2) a Blue Reverie faction not earned yet: the bots may take it, you may not
             drawTextAligned(c, FONT_XS, r.x, r.y + icon + 27, r.w, Align::Center, "locked for you", theme::red);
         else if (taker >= 0)
             drawTextAligned(c, FONT_XS, r.x, r.y + icon + 27, r.w, Align::Center,
                             fitText(FONT_XS, "taken by " + (v.order[size_t(taker)].you ? std::string("you") : v.order[size_t(taker)].name), r.w - 6),
                             theme::faint);
         else if (b) {
-            const bool fav = league::listHas(d->favoured, ti::kFactions[f].key);
+            const bool fav = d && league::listHas(d->favoured, ti::kFactions[f].key);
             drawTextAligned(c, FONT_XS, r.x, r.y + icon + 27, r.w, Align::Center, fav ? std::string("\xE2\x98\x85 favoured") : std::string(b->difficulty),
                             fav ? theme::gold : theme::faint);
         }
@@ -660,7 +664,8 @@ void drawDraft(Canvas& c, const DraftView& v, uint32_t now) {
         }
     }
     const bool yours = !v.done && v.current >= 0 && v.current < n && v.order[size_t(v.current)].you;
-    if (v.done) drawHintBar(c, {{"A", v.pickOnly ? "Keep it - play the first game" : "Start the game"}, {"B", "Back"}});
+    if (!v.hints.empty()) drawHintBar(c, v.hints);  // (0.91.35)
+    else if (v.done) drawHintBar(c, {{"A", v.pickOnly ? "Keep it - play the first game" : "Start the game"}, {"B", "Back"}});
     else if (yours || v.pickOnly) drawHintBar(c, {{"D-PAD", "Choose"}, {"A", "Take it"}, {"B", "Back"}});
     else drawHintBar(c, {{"A", "Hurry"}, {"B", "Back"}});
 }
@@ -840,16 +845,61 @@ void drawRivals(Canvas& c, const LeagueDef* lg, const std::vector<RivalCard>& ca
             yy += 13;
         }
         c.hline(R.x + 10, R.x + R.w - 10, R.y + ch - 22, theme::border);
-        drawText(c, FONT_XS, R.x + 10, R.y + ch - 17,
-                 fitText(FONT_XS, k.games ? std::to_string(k.games) + " games together: you ahead " + std::to_string(k.youAbove) + ", them ahead " +
-                                                std::to_string(k.theyAbove) + ", promises broken " + std::to_string(k.broken)
-                                          : "Never met",
-                         R.w - 20 - (k.commander ? 96 : 0)),
-                 theme::dim);
+        // (0.91.33, GitHub #27: "the textbox for each commander reads, "1 Games together: you ahead 1, the..." with no way to read
+        // the rest") the record in a form that fits beside the star; A opens the whole card
+        const int room = R.w - 20 - (k.commander ? 92 : 0);
+        std::string rec = rivalRecord(k, false);
+        if (textWidth(FONT_XS, rec) > room) rec = rivalRecord(k, true);
+        drawText(c, FONT_XS, R.x + 10, R.y + ch - 17, fitText(FONT_XS, rec, room), theme::dim);
         if (k.commander)  // (0.80.11) beaten: now one of your commanders for Casual Game
             drawTextAligned(c, FONT_XS, R.x, R.y + ch - 17, R.w - 10, Align::Right, "\xE2\x98\x85 In Casual Game", theme::gold);
     }
-    drawHintBar(c, {{"D-PAD", "Choose"}, {"B", "Back"}});
+    drawHintBar(c, {{"D-PAD", "Choose"}, {"A", "Read the card"}, {"B", "Back"}});
+}
+
+std::string rivalRecord(const RivalCard& k, bool shortForm) {
+    if (!k.games) return "Never met";
+    const std::string g = std::to_string(k.games) + (k.games == 1 ? " game" : " games");
+    if (shortForm)
+        return g + ": you +" + std::to_string(k.youAbove) + ", them +" + std::to_string(k.theyAbove) + ", " + std::to_string(k.broken) + " broken";
+    return g + " together: you ahead " + std::to_string(k.youAbove) + ", them ahead " + std::to_string(k.theyAbove) + ", " +
+           std::to_string(k.broken) + (k.broken == 1 ? " promise broken" : " promises broken");
+}
+
+// (0.91.33, GitHub #27) one rival's whole card, over the others: everything the small card had to cut
+void drawRivalDetail(Canvas& c, const RivalCard& k, uint32_t now) {
+    (void)now;
+    const RivalDef* r = k.def;
+    if (!r) return;
+    c.fillRect(0, 0, c.width(), c.height(), rgb(0, 0, 0), 150);
+    const Rect R{70, 50, 500, 370};
+    drawPanel(c, R, theme::panelHi, theme::gold, 12, 248);
+    const int f = ti::findFaction(r->faction);
+    factionChip(c, f, R.x + 16, R.y + 16, 48);
+    drawText(c, FONT_LG, R.x + 76, R.y + 16, fitText(FONT_LG, r->name, R.w - 92), theme::text);
+    drawText(c, FONT_SM, R.x + 76, R.y + 44, fitText(FONT_SM, std::string(f >= 0 ? ti::factionShortName(f) : "?") + " \xC2\xB7 " + archName(r->arch), R.w - 92),
+             theme::gold);
+    int y = R.y + 84;
+    auto para = [&](const std::string& head, const std::string& text, uint32_t col) {
+        drawText(c, FONT_SMB, R.x + 20, y, head, theme::dim);
+        y += 18;
+        for (const std::string& l : wrapText(FONT_SM, text, R.w - 40)) {
+            drawText(c, FONT_SM, R.x + 20, y, l, col);
+            y += 16;
+        }
+        y += 10;
+    };
+    para("Grudge", r->grudge, rgb(232, 150, 130));
+    para("They say", std::string("\"") + r->taunt + "\"", rgb(200, 206, 222));
+    std::string record = "You have never met at a table.";
+    if (k.games)
+        record = "You have played " + std::to_string(k.games) + (k.games == 1 ? " game" : " games") + " together. You finished ahead of them " +
+                 std::to_string(k.youAbove) + (k.youAbove == 1 ? " time" : " times") + ", they finished ahead of you " + std::to_string(k.theyAbove) +
+                 (k.theyAbove == 1 ? " time" : " times") + ", and " + std::to_string(k.broken) +
+                 (k.broken == 1 ? " promise between you was broken." : " promises between you were broken.");
+    para("With you", record, theme::text);
+    if (k.commander) para("\xE2\x98\x85 Beaten", "One of your commanders now: you can seat them in a Casual Game.", theme::gold);
+    drawHintBar(c, {{"B", "Back to the rivals"}});
 }
 
 // ---------------------------------------------------------------- the title screen's medals

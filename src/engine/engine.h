@@ -95,7 +95,7 @@ struct Setup {
     // Rule fixes (0.33.0) that change what happened in older games, so they only apply to games started
     // with them: 1 = Lucky Shot destroys the ship that was picked (it misread odd-numbered systems).
     // Saves without the line load as 0.
-    int fixes = 61;  // 1 Lucky Shot target (0.33.0), 2 the 0.43.0 fixes, 3 the Fracture's planets at its ends (0.43.2),
+    int fixes = 64;  // 1 Lucky Shot target (0.33.0), 2 the 0.43.0 fixes, 3 the Fracture's planets at its ends (0.43.2),
                     // 4 a token gained in a tactical action no longer gives another action (0.43.3),
                     // 5 the 0.43.4 fixes (entropic scars at the start of the status phase, ...),
                     // 6 the Veldyr start with all 4 Branch Offices (0.44.1: Tax Haven was missing),
@@ -429,6 +429,16 @@ struct Setup {
                     //    space dock has PRODUCTION (that planet, or any planet with one in space). (The split itself needs no level: it is
                     //    its own answer form - the counts, the planet, then [planet, infantry, mech] groups - that older versions never
                     //    wrote; 0.91.15's split, data[kUnitTypes] = -2 and a question per planet, still replays as it was)
+                    // 62 (0.91.19, owner 2026-12-13) Warfare's secondary at a space dock with a PRODUCTION value of its own (the
+                    //    Vuil'raith's Dimensional Tear: 5, or 7) doesn't add the planet's resources (Acheron gave "up to 9"); the
+                    //    Celdauri's Trade Port takes the higher of resources and influence there too
+                    // 63 (0.91.39, GitHub #28 "plot a course through a gravity rift even when you have sufficient
+                    //    movement ... I had grav drive") an automatic route takes a rift-free way with the +move (Gravity
+                    //    Drive and the like) before a gravity rift the ship must roll for - the old way only when the +move
+                    //    is then short for the other ships of the move
+                    // 64 (0.91.55, owner 2026-12-21: deal memory) a computer player's own promissory notes sold to the same
+                    //    player again earn less goodwill each time (B-Factor -2 / (1 + the times before)), and its Ceasefire
+                    //    played against it stings (B-Factor event 2)
     // 0.54.0: the human players' habits from their earlier games (the bots adapt to them); saved as "habits" when known
     HabitProfile habits;
     // The Council Keleres (0.21.0): per seat, the faction whose home system a
@@ -443,6 +453,9 @@ struct Setup {
     // (0.80.11) per seat the rival commander sitting there (a league rival's id; "" none): league games, and Casual games with
     // the commanders you have beaten. The engine doesn't use it (the screens show the names); saved as "commanders" only when set.
     std::vector<std::string> commanders;
+    // (0.91.45) the tutorial game (the Tutorial star on the title screen): 1 = the screens teach as it goes (lesson cards). The
+    // engine doesn't use it; saved as "tutorial" only when set, so other games save and replay exactly as before.
+    int tutorial = 0;
 };
 
 enum class EventKind : uint8_t {
@@ -534,6 +547,31 @@ struct Event {
     int16_t tfCard = -1;  // (0.89.1) Ability: a Twilight's Fall card gained / revealed - TfDeck * 1000 + card (shown large to its owner)
 };
 
+// (0.91.37, owner 2026-12-16: the "While you were away" recap and the end-of-game summary) the game's story as the screens tell
+// it. Display only: never read by the rules or the bots (the online fingerprint and the saves don't include it). Engine::emit fills
+// it from the events, so every replay - a load, an undo - builds it again the same way. Dice, plain log lines and the private
+// events (cards drawn, agendas peeked) stay out.
+struct Chronicle {
+    struct Entry {
+        EventKind kind = EventKind::Log;
+        int8_t player = -1, other = -1, unit = -1;
+        bool space = true, hostile = false;
+        int16_t system = -1, planet = -1, card = -1, count = 0, round = 0;
+        int16_t sideA = 0, sideB = 0;  // CombatStart: the units on each side
+        int8_t vpAfter = -1;           // Score: the player's points after it
+        int32_t turn = 0;              // Game::turnCount then
+        int32_t log = -1;              // its line in Game::log (-1: none)
+        int32_t flight = -1;           // Move / Retreat: its first flight in `flights`
+        int16_t flights = 0;           // ... and how many
+    };
+    std::vector<Entry> entries;
+    std::vector<Event::Flight> flights;
+    std::vector<std::array<int8_t, kMaxPlayers>> vp;  // every player's points when round r ended (vp[r - 1])
+    int16_t tgEarned[kMaxPlayers] = {};               // trade goods gained (every rise seen between two events)
+    int8_t lastTg[kMaxPlayers] = {};
+    void add(const Event& e, const Game& g, int logLine);
+};
+
 class Engine {
 public:
     Engine();
@@ -558,11 +596,20 @@ public:
     // answers of players `computer` names; 0 when that can't be done (dice rolled or something revealed since)
     int undoDepth(const std::function<bool(int)>& computer) const;
     bool undoSteps(int n);
+    // (0.91.47, the tutorial's "Restart the round") the answers given when each round began (round r: roundStart(r), -1 unknown),
+    // and going back to such a point by replaying the answers before it. Display data, like the chronicle: not in Game.
+    int roundStart(int round) const {
+        for (const auto& rs : roundStarts_)
+            if (rs.first == round) return rs.second;
+        return -1;
+    }
+    bool rewindTo(int answers);
 
     const Game& game() const { return g_; }
     const Setup& setup() const { return setup_; }
     int answerCount() const { return int(answers_.size()); }
     std::vector<Event> takeEvents();
+    const Chronicle& chronicle() const { return chronicle_; }  // (0.91.37)
     std::string crashMessage() const { return crash_; }
 
     // Save / load (text). load() replays every answer.
@@ -600,8 +647,10 @@ private:
     Game g_;
     Rng rng_;
     std::vector<Answer> answers_;
+    std::vector<std::pair<int, int>> roundStarts_;  // (0.91.47) (round, answers then)
     std::vector<AskRecord> asks_;
     std::vector<Event> events_;
+    Chronicle chronicle_;  // (0.91.37)
     uint32_t reveals_ = 0;
 
     bool started_ = false, finished_ = false, hasPending_ = false, aborting_ = false;

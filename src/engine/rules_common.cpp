@@ -181,7 +181,25 @@ std::vector<int> moveUnitsOnly(const std::vector<int>& plan) {
     return out;
 }
 
+namespace {
+std::string checkMovePlanCore(const Game& g, int p, int active, const std::vector<int>& plan, bool allowStrand, bool fleetStrict);
+}
+// (0.91.39, fixes 63, GitHub #28) the automatic routes take a rift-free way with the +move rather than a gravity rift's roll; when
+// the +move is then short (more ships than it boosts) the routes are the old way, as before
+bool movePlanOldRoutes(const Game& g, int p, int active, const std::vector<int>& plan, bool allowStrand) {
+    if (g.fixes < 63 || checkMovePlanCore(g, p, active, plan, allowStrand, false).empty()) return false;
+    RiftOldWayScope old;
+    return checkMovePlanCore(g, p, active, plan, allowStrand, false).empty();
+}
 std::string checkMovePlan(const Game& g, int p, int active, const std::vector<int>& plan, bool allowStrand, bool fleetStrict) {
+    if (g.fixes < 63) return checkMovePlanCore(g, p, active, plan, allowStrand, fleetStrict);
+    const std::string e = checkMovePlanCore(g, p, active, plan, allowStrand, fleetStrict);
+    if (e.empty()) return e;
+    RiftOldWayScope old;
+    return checkMovePlanCore(g, p, active, plan, allowStrand, fleetStrict);
+}
+namespace {
+std::string checkMovePlanCore(const Game& g, int p, int active, const std::vector<int>& plan, bool allowStrand, bool fleetStrict) {
     if (plan.size() % 4) return "Bad answer.";
     const int nsys = int(g.systems.size());
     // Waypoints (0.56.0): routes the player chose, checked here; the units part is checked as before
@@ -516,9 +534,15 @@ std::string checkMovePlan(const Game& g, int p, int active, const std::vector<in
                 (isShip(UnitType(data[i + 2])) || movesAsShip(g, p, UnitType(data[i + 2]))))
                 shipMoving = true;
         }
-        if (fromActive && !shipMoving)
-            return "Ground forces on a planet here can only be picked up by a ship moving into this system - the ships already "
-                   "here don't move (rule 95.1). Ground forces in space here can land after the move.";
+        if (fromActive && !shipMoving) {
+            // (0.91.39, GitHub #29) and when a ship here can fly out and back in (rule 58.4e), how
+            const bool trip = r1 && roundTripPickup(g, p, active);
+            return std::string("Ground forces on a planet here can only be picked up by a ship that moves (rule 95.1) - ships already here "
+                               "that stay put don't move. ") +
+                   (trip ? "A ship here with enough move can fly out of this system and back in (rule 58.4e) to carry them: set its route "
+                           "with Waypoints."
+                         : "Ground forces in space here can land after the move.");
+        }
         // (0.91.11, GitHub #4 "the capacity is showing correctly in the movement window, but the move is still not allowed") ships do
         // move in, but they hold too little for what is picked up on this system's planets: the screen's capacity line also counts
         // the ships already here - say which ships carry
@@ -624,6 +648,7 @@ std::string checkMovePlan(const Game& g, int p, int active, const std::vector<in
     }
     return "";
 }
+}  // namespace (checkMovePlanCore)
 
 // 0.43.0 (owner: "let me leave a fighter behind on purpose, with a warning"): what a legal move would leave
 // without capacity (removed after the movement), or "" when nothing is

@@ -5,6 +5,8 @@ press DOWN
 wait 2
 press DOWN
 wait 3
+press DOWN
+wait 3
 shot vf_title_retrowave
 press RIGHT
 wait 6
@@ -14,6 +16,8 @@ wait 6
 shot vf_title_voidfall
 press UP
 wait 2
+press UP
+wait 3
 press UP
 wait 3
 # (0.63.0: New Game -> Game options -> AI speed) Fast; the galaxy draft
@@ -76,7 +80,7 @@ press UP
 wait 3
 press A
 wait 100
-# (0.80.0: back on the title with a save - the cursor on Continue game; Tilesets is five down)
+# (0.80.0: back on the title with a save - the cursor on Continue game; Tilesets is six down since 0.91.19 - Online game)
 press DOWN
 wait 2
 press DOWN
@@ -85,6 +89,8 @@ press DOWN
 wait 2
 press DOWN
 wait 2
+press DOWN
+wait 3
 press DOWN
 wait 3
 press RIGHT

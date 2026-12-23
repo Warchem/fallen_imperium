@@ -266,10 +266,7 @@ private:
     std::unique_ptr<InfoScreen> makeClassicSheet() const;
     void drawTile(Canvas& c, const Tile& t, bool sel, bool faceDown, int index) {
         const Rect& r = t.r;
-        hits::add(r, [this, index]() {
-            if (cur_ == index) open_ = index;
-            cur_ = index;
-        });
+        hits::add(r, [this, index]() { cur_ = index; });  // (0.91.43: pointing only chooses - it opened the card when the mouse moved on it; a click presses A, which opens it)
         const tfcards::Kind kind = tfcards::Kind(t.deck);
         const uint32_t deckCol = tfcards::kindColour(kind);
         uint32_t bar = deckCol;

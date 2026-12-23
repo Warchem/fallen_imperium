@@ -50,7 +50,7 @@ namespace factable {
 
 const char* zoneName(int z) {
     static const char* const k[kZoneCount] = {"Technology", "Planets", "Leaders", "Units", "Faction abilities", "Command sheet",
-                                              "Play area"};
+                                              "Play area", "Faction pieces"};
     return z >= 0 && z < kZoneCount ? k[z] : "";
 }
 // (0.89.2) Twilight's Fall: the kings' table - the technology row holds the spliced abilities and unit upgrades, the leaders' place
@@ -77,6 +77,7 @@ Rect zoneRect(int z) {
         case kZAbilities: return {666, 130, 158, 390};
         case kZTokens: return {834, 130, 196, 390};
         case kZPlay: return {216, 532, 608, 96};
+        case kZPieces: return {834, 532, 196, 96};  // (0.91.21: the corner under the command sheet)
     }
     return {0, 0, 0, 0};
 }
@@ -198,6 +199,7 @@ struct PlayItem {
     int faction = -1;
     bool dim = false, alliance = false, relic = false;
     bool legendary = false;  // (0.91.12) a legendary planet ability card: the legendary symbol, not the relic one
+    bool device = false;     // (0.91.55) an Enigmatic Device: the frontier exploration symbol
     int relicIdx = -1;  // (0.89.93: Mobius's card picture)
     int unit = -1;      // (0.90.02) a captured unit: its picture
 };
@@ -215,6 +217,7 @@ std::vector<PlayItem> playItems(const Game& g, int p, int viewer) {
         pi.relic = it.kind == playarea::Kind::Relic;
         if (pi.relic) pi.relicIdx = it.value;
         pi.legendary = it.kind == playarea::Kind::Legendary;
+        pi.device = it.kind == playarea::Kind::Device;
         if (it.kind == playarea::Kind::Captured) pi.unit = it.unit;
         if (it.kind == playarea::Kind::Note && it.note >= 0 && noteType(int16_t(it.note)) == kNoteAlliance)  // an Alliance card: the commander it lends
             for (const AllianceView& a : al)
@@ -787,7 +790,7 @@ void drawPlay(Canvas& c, const Game& g, int p, int viewer, uint32_t pc, uint32_t
         else if (it.legendary) {  // (0.91.12, owner 2026-12-08: "place the legend icon on the card") - it showed the relic mark
             icons::draw(c, "legendary_complete", cr.x + 4, cr.y + 6, 24, it.dim ? 110 : 255);
             ix = 34;
-        } else icons::draw(c, "relic", cr.x + 6, cr.y + 6, 20, it.dim ? 110 : 255);
+        } else icons::draw(c, it.device ? "frontier" : "relic", cr.x + 6, cr.y + 6, 20, it.dim ? 110 : 255, it.device ? it.col : 0xE2E6F0u);
         drawText(c, FONT_XS, cr.x + ix, cr.y + 6, fitText(FONT_XS, it.name, cw - ix - 6), it.dim ? theme::faint : it.alliance ? rgb(170, 225, 250) : rgb(240, 242, 250));
         wrapped(c, FONT_XS, cr.x + ix, cr.y + 20, cw - ix - 6, it.kind, theme::dim, 2);
         x += cw + 8;
@@ -936,6 +939,29 @@ Homog toPixels(const Canvas& dst, const Homog& h, double srcScale) {
     return r;
 }
 // ------------------------------------------------------------------ the flat table, drawn once per player shown
+// (0.91.21) whether p's table has the Faction pieces corner: tokens, dice or cards of their own (as the abilities' card), or a
+// Blue Reverie superweapon's cards
+bool piecesShown(const Game& g, int p, int viewer) {
+    const Player& pl = g.players[size_t(p)];
+    return !pieces::of(g, p, viewer).empty() || brBelkosea(g, p) || pl.swCards || pl.swPurged;
+}
+
+// (0.91.21, owner 2026-12-13) the faction pieces on the table, as the pieces themselves (the tray of the faction sheet)
+void drawPiecesZone(Canvas& c, const Game& g, int p, int viewer, uint32_t pc, uint32_t now) {
+    if (!piecesShown(g, p, viewer)) return;
+    const Rect r = zoneRect(kZPieces);
+    zoneFrame(c, r, "FACTION PIECES", pc);
+    const std::vector<pieces::Group> pcs = pieces::of(g, p, viewer);
+    const Rect t{r.x + 8, r.y + 22, r.w - 16, r.h - 28};
+    if (!pcs.empty()) pieces::drawTray(c, pcs, t, now, false, "");
+    else {  // (a superweapon's cards: no pieces to draw, the large view has them)
+        const Player& pl = g.players[size_t(p)];
+        drawText(c, FONT_XS, t.x + 4, t.y + 6, fitText(FONT_XS, "Superweapon cards", t.w - 8), theme::gold);
+        drawText(c, FONT_XS, t.x + 4, t.y + 22, fitText(FONT_XS, std::to_string(pl.swCards) + " held \xC2\xB7 " + std::to_string(pl.swPurged) + " purged", t.w - 8),
+                 theme::dim);
+    }
+}
+
 std::unique_ptr<Canvas> renderFlat(const Canvas& screen, const Game& g, int p, int viewer, uint32_t now, double& scale) {
     // the near edge shown about 1:1
     scale = std::max(1.0, double(screen.scale()) * (std::min(screen.width() - 14.0, 836.0) / kTW));
@@ -954,6 +980,7 @@ std::unique_ptr<Canvas> renderFlat(const Canvas& screen, const Game& g, int p, i
     else drawAbilities(c, g, p, pc);
     drawTokens(c, g, p, viewer, pc);
     drawPlay(c, g, p, viewer, pc, now);
+    drawPiecesZone(c, g, p, viewer, pc, now);
     return f;
 }
 
@@ -1063,16 +1090,17 @@ bool inQuad(const float xs[4], const float ys[4], float x, float y) {
     return in;
 }
 
-// the zone next to z in a direction on the table (dx, dy: -1 / 0 / 1)
-int neighbour(int z, int dx, int dy) {
+// the zone next to z in a direction on the table (dx, dy: -1 / 0 / 1); pieces: the Faction pieces corner is there (0.91.21)
+int neighbour(int z, int dx, int dy, bool pieces) {
     switch (z) {
         case kZTech: return dx > 0 ? kZPlanets : dy > 0 ? kZUnits : dx < 0 ? kZLeaders : z;
         case kZPlanets: return dx < 0 ? kZTech : dy > 0 ? kZAbilities : dx > 0 ? kZTokens : z;
         case kZLeaders: return dx > 0 ? kZUnits : dy < 0 ? kZTech : dy > 0 ? kZPlay : z;
         case kZUnits: return dx < 0 ? kZLeaders : dx > 0 ? kZAbilities : dy < 0 ? kZTech : dy > 0 ? kZPlay : z;
         case kZAbilities: return dx < 0 ? kZUnits : dx > 0 ? kZTokens : dy < 0 ? kZPlanets : dy > 0 ? kZPlay : z;
-        case kZTokens: return dx < 0 ? kZAbilities : dy < 0 ? kZPlanets : dy > 0 ? kZPlay : z;
-        case kZPlay: return dy < 0 ? kZUnits : dx < 0 ? kZLeaders : dx > 0 ? kZTokens : z;
+        case kZTokens: return dx < 0 ? kZAbilities : dy < 0 ? kZPlanets : dy > 0 ? (pieces ? kZPieces : kZPlay) : z;
+        case kZPlay: return dy < 0 ? kZUnits : dx < 0 ? kZLeaders : dx > 0 ? (pieces ? kZPieces : kZTokens) : z;
+        case kZPieces: return dx < 0 ? kZPlay : dy < 0 ? kZTokens : z;
     }
     return z;
 }
@@ -1434,6 +1462,8 @@ public:
         for (size_t i = 0; i < order_.size(); ++i)
             if (order_[i] == want) sel_ = int(i);
         if (zone_ < 0 || zone_ >= kZoneCount) zone_ = kZUnits;
+        if (zone_ == kZPieces && !piecesShown(g, order_[size_t(sel_)], viewer)) zone_ = kZTokens;  // (0.91.21: none here)
+        if (open_ && zone_ == kZPieces) bigOpen_ = 2;  // (opened: the pieces large)
     }
     bool wide() const override { return true; }
 
@@ -1455,7 +1485,13 @@ public:
             // (0.88.5, owner: "clicking the breakthrough or faction pieces section briefly shows the information ... but disappears
             // immediately. I need to hold it" - the click that opened it closed it again when the button was let go (m.click). A new
             // click still closes it: a press on nothing is A.)
-            if (in.pressed(Btn::B) || in.pressed(Btn::A) || in.pressed(Btn::Menu)) bigOpen_ = 0;
+            if (in.pressed(Btn::B) || in.pressed(Btn::A) || in.pressed(Btn::Menu)) {
+                bigOpen_ = 0;
+                if (zone_ == kZPieces) {  // (0.91.21: opened from the table's corner - back to the table)
+                    open_ = false;
+                    liftT0_ = 0;
+                }
+            }
             if (bigOpen_ == 2 && in.pressed(Btn::Down)) bigScroll_ = std::min(std::max(0, bigH_ - 380), bigScroll_ + 40);
             if (bigOpen_ == 2 && in.pressed(Btn::Up)) bigScroll_ = std::max(0, bigScroll_ - 40);
             if (bigOpen_ == 3 && (in.pressed(Btn::Left) || in.pressed(Btn::Right))) {  // the previous / next card, still large
@@ -1471,15 +1507,16 @@ public:
             return true;
         }
         if (!open_) {
+            const bool pcs = piecesShown(g_, order_[size_t(sel_)], viewer_);
             if (m.active && m.moved && quadsOk_) {  // the pointer picks the zone under it
                 for (int z = 0; z < kZoneCount; ++z)
-                    if (inQuad(qx_[z], qy_[z], m.x, m.y) && z != zone_) setZone(z);
+                    if ((z != kZPieces || pcs) && inQuad(qx_[z], qy_[z], m.x, m.y) && z != zone_) setZone(z);
             }
             if (in.pressed(Btn::A)) {
                 if (m.active && m.click && quadsOk_) {  // a click opens the zone it is on (nothing beside the table)
                     int hit = -1;
                     for (int z = 0; z < kZoneCount; ++z)
-                        if (inQuad(qx_[z], qy_[z], m.x, m.y)) hit = z;
+                        if ((z != kZPieces || pcs) && inQuad(qx_[z], qy_[z], m.x, m.y)) hit = z;
                     if (hit < 0) return true;
                     zone_ = hit;
                 }
@@ -1489,7 +1526,7 @@ public:
             if (in.pressed(Btn::B) || in.pressed(Btn::Menu)) return false;
             const int dx = in.pressed(Btn::Right) ? 1 : in.pressed(Btn::Left) ? -1 : 0;
             const int dy = in.pressed(Btn::Down) ? 1 : in.pressed(Btn::Up) ? -1 : 0;
-            if (dx || dy) setZone(neighbour(zone_, dx, dy));
+            if (dx || dy) setZone(neighbour(zone_, dx, dy, pcs));
             return true;
         }
         // an open zone
@@ -1503,8 +1540,8 @@ public:
             liftT0_ = 0;
             return true;
         }
-        if (in.pressed(Btn::Y)) {  // the next zone, open
-            zone_ = (zone_ + 1) % kZoneCount;
+        if (in.pressed(Btn::Y)) {  // the next zone, open (the seven of the strip; the pieces open from the table or the abilities)
+            zone_ = (zone_ + 1) % kZPieces;
             openZone();
             return true;
         }
@@ -1583,6 +1620,14 @@ private:
         item_ = 0;
         bigOpen_ = 0;
         liftT0_ = 0;
+        if (zone_ == kZPieces) {  // (0.91.21) the next player's pieces, large - or, with none, their command sheet on the table
+            if (piecesShown(g_, order_[size_t(sel_)], viewer_)) {
+                if (open_) bigOpen_ = 2, bigScroll_ = 0;
+            } else {
+                zone_ = kZTokens;
+                open_ = false;
+            }
+        }
     }
     void setZone(int z) {
         if (z == zone_) return;
@@ -1592,6 +1637,10 @@ private:
     void openZone() {
         open_ = true;
         item_ = 0;
+        if (zone_ == kZPieces) {  // (0.91.21) the faction pieces: straight to them, large
+            bigOpen_ = 2;
+            bigScroll_ = 0;
+        }
         items_ = buildItems(g_, order_[size_t(sel_)], viewer_, zone_);
         rects_.clear();
     }
@@ -1624,12 +1673,12 @@ private:
         cutPanel(c, Rect{P.x + 5, P.y + 5, P.w - 10, P.h - 10}, 12, rgb(7, 10, 19), 0, pc, 60, 1.f);
         // the zone strip: the other areas of the table (Y: the next one; a click). On narrow screens (the Steam Deck's 16:10, the
         // 640 x 480 picture) the tabs take short names, and the title a smaller font when it would run into them.
-        static const char* const kShortBase[kZoneCount] = {"Tech", "Planets", "Leaders", "Units", "Abilities", "Sheet", "Play area"};
-        static const char* const kShortTf[kZoneCount] = {"Abilities", "Planets", "Genomes", "Units", "King", "Sheet", "Play area"};
+        static const char* const kShortBase[kZPieces] = {"Tech", "Planets", "Leaders", "Units", "Abilities", "Sheet", "Play area"};
+        static const char* const kShortTf[kZPieces] = {"Abilities", "Planets", "Genomes", "Units", "King", "Sheet", "Play area"};
         const char* const* kShort = tfOn(g_) ? kShortTf : kShortBase;
         auto stripWidth = [&](bool brief) {
             int w = 0;
-            for (int z = 0; z < kZoneCount; ++z) w += textWidth(FONT_XS, brief ? kShort[z] : zoneName(g_, z)) + 16;
+            for (int z = 0; z < kZPieces; ++z) w += textWidth(FONT_XS, brief ? kShort[z] : zoneName(g_, z)) + 16;
             return w;
         };
         const std::string title = upper(zoneName(g_, zone_));
@@ -1638,7 +1687,7 @@ private:
         const FontData& tf = textWidth(FONT_LG, title) + 12 <= room ? FONT_LG : FONT_MDB;
         drawText(c, tf, P.x + 20, P.y + (&tf == &FONT_LG ? 12 : 16), fitText(tf, title, room - 12), rgb(255, 255, 255));
         int x = P.x + P.w - 16;
-        for (int z = kZoneCount - 1; z >= 0; --z) {
+        for (int z = kZPieces - 1; z >= 0; --z) {  // (the strip: the seven areas; the pieces open large from the table)
             const std::string s = brief ? kShort[z] : zoneName(g_, z);
             const int w = textWidth(FONT_XS, s) + 12;
             x -= w;
@@ -1705,10 +1754,16 @@ private:
                 case kItNote: textCard(c, r, it, pc, mix(theme::border, pc, 120), sel); break;
                 case kItSpecial:
                 case kItPieces: {
-                    textCard(c, r, it, pc, mix(theme::border, theme::gold, 120), sel);
-                    if (it.kind == kItPieces && r.h >= 60) {  // the tray of the pieces under its title
-                        const std::vector<pieces::Group> pcs = pieces::of(g_, p, viewer_);
-                        if (!pcs.empty()) pieces::drawTray(c, pcs, Rect{r.x + 8, r.y + 40, r.w - 16, r.h - 46}, now, sel);
+                    // (0.91.21, owner's photo: the card's line "This faction's own tokens and cards." ran into the tray's title) with
+                    // the tray drawn, the card keeps only its title
+                    const std::vector<pieces::Group> pcs =
+                        it.kind == kItPieces && r.h >= 60 ? pieces::of(g_, p, viewer_) : std::vector<pieces::Group>();
+                    if (pcs.empty()) textCard(c, r, it, pc, mix(theme::border, theme::gold, 120), sel);
+                    else {
+                        Item bare = it;
+                        bare.text.clear();
+                        textCard(c, r, bare, pc, mix(theme::border, theme::gold, 120), sel);
+                        pieces::drawTray(c, pcs, Rect{r.x + 8, r.y + 40, r.w - 16, r.h - 46}, now, sel, "");
                     }
                     break;
                 }
@@ -1781,7 +1836,8 @@ private:
             es = std::min(r.h - 10, 56);
             artcard::picture(c, artcard::Kind::Relic, it.relicIdx, Rect{r.x + 5, r.y + 5, es, r.h - 10}, now, 255, it.dim);
         } else if (it.faction >= 0) drawFactionIcon(c, it.faction, r.x + 8, r.y + 8, es, it.dim ? 120 : 255);
-        else icons::draw(c, it.legendary ? "legendary_complete" : "relic", r.x + 8, r.y + 8, es, it.dim ? 120 : 255);  // (0.91.12)
+        else icons::draw(c, it.legendary ? "legendary_complete" : it.device ? "frontier" : "relic", r.x + 8, r.y + 8, es, it.dim ? 120 : 255,
+                         it.device ? it.col : 0xE2E6F0u);  // (0.91.12; 0.91.55 the Enigmatic Device)
         drawText(c, FONT_SMB, r.x + 16 + es, r.y + 7, fitText(FONT_SMB, it.name, r.w - es - 24), it.dim ? theme::faint : it.alliance ? rgb(170, 225, 250) : theme::text);
         wrapped(c, FONT_XS, r.x + 16 + es, r.y + 25, r.w - es - 24, it.kind, theme::dim, std::max(1, (r.h - 30) / 14));
     }

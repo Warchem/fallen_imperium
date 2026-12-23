@@ -133,8 +133,10 @@ void Engine::start(const Setup& s) {
     crash_.clear();
     hasPending_ = false;
     g_ = Game();
+    chronicle_ = Chronicle();  // (0.91.37)
     rng_.reseed(s.seed);
     answers_.clear();
+    roundStarts_.clear();  // (0.91.47)
     asks_.clear();
     events_.clear();
     reveals_ = 0;
@@ -172,6 +174,9 @@ void Engine::resume() { switchToGame(); }
 
 Answer Engine::ask(Decision d) {
     if (beforeAsk) beforeAsk();
+    // (0.91.47) the first question of each round: where "Restart the round" goes back to
+    if (g_.round > 0 && (roundStarts_.empty() || roundStarts_.back().first != g_.round))
+        roundStarts_.push_back({g_.round, int(answers_.size())});
     // Record who is asked and how much randomness / hidden information has
     // been used so far; undo compares these between decisions.
     if (asks_.size() == answers_.size()) asks_.push_back({int8_t(d.player), rng_.calls(), reveals_});
@@ -217,8 +222,53 @@ void Engine::emit(Event e) {
     const bool display = e.kind == EventKind::ObjectiveScored || e.kind == EventKind::RelicUsed || e.kind == EventKind::ComponentUsed ||
                          e.kind == EventKind::Planetfall || e.kind == EventKind::CardDrawn || e.kind == EventKind::ObjectiveRevealed ||
                          e.kind == EventKind::Note || e.kind == EventKind::WarSunAge || e.kind == EventKind::MonumentPlaced;
-    if (e.kind != EventKind::Dice && !display && !e.text.empty()) g_.log.push_back(e.text);
+    const bool logged = e.kind != EventKind::Dice && !display && !e.text.empty();
+    if (logged) g_.log.push_back(e.text);
+    chronicle_.add(e, g_, logged ? int(g_.log.size()) - 1 : -1);  // (0.91.37)
     events_.push_back(std::move(e));
+}
+
+// (0.91.37) the chronicle: one entry per event worth telling, the points at each round's end, the trade goods gained
+void Chronicle::add(const Event& e, const Game& g, int logLine) {
+    for (int p = 0; p < g.numPlayers && p < kMaxPlayers; ++p) {
+        const int tg = g.players[size_t(p)].tradeGoods;
+        if (tg > lastTg[p] && g.round >= 1) tgEarned[p] = int16_t(tgEarned[p] + tg - lastTg[p]);  // (not the starting ones)
+        lastTg[p] = int8_t(tg);
+    }
+    switch (e.kind) {
+        case EventKind::Dice:
+        case EventKind::Log:
+        case EventKind::Note:
+        case EventKind::CardDrawn:
+        case EventKind::AgendaPeek:
+        case EventKind::Warning:
+        case EventKind::TilePlaced: return;
+        default: break;
+    }
+    Entry x;
+    x.kind = e.kind;
+    x.player = e.player, x.other = e.other, x.unit = e.unit;
+    x.space = e.space, x.hostile = e.hostile;
+    x.system = e.system, x.planet = e.planet, x.card = e.card, x.count = e.count;
+    x.round = int16_t(g.round);
+    x.turn = g.turnCount;
+    x.log = logLine;
+    if (e.kind == EventKind::CombatStart) x.sideA = int16_t(e.a.total()), x.sideB = int16_t(e.b.total());
+    if (e.kind == EventKind::Score && e.player >= 0 && e.player < g.numPlayers) x.vpAfter = g.players[size_t(e.player)].vp;
+    if (!e.flights.empty()) {
+        x.flight = int32_t(flights.size());
+        x.flights = int16_t(e.flights.size());
+        flights.insert(flights.end(), e.flights.begin(), e.flights.end());
+    }
+    if (e.kind == EventKind::RoundEnd) {
+        std::array<int8_t, kMaxPlayers> v{};
+        for (int p = 0; p < g.numPlayers && p < kMaxPlayers; ++p) v[size_t(p)] = g.players[size_t(p)].vp;
+        if (g.round >= 1) {
+            vp.resize(size_t(g.round));
+            vp[size_t(g.round - 1)] = v;
+        }
+    }
+    entries.push_back(std::move(x));
 }
 
 void Engine::log(int player, const std::string& text, EventKind kind, int system) {
@@ -272,6 +322,15 @@ bool Engine::replay(const std::vector<Answer>& answers, std::string* err) {
     return true;
 }
 
+bool Engine::rewindTo(int n) {  // (0.91.47)
+    if (n < 0 || n > int(answers_.size())) return false;
+    std::vector<Answer> keep(answers_.begin(), answers_.begin() + n);
+    std::string err;
+    const bool ok = replay(keep, &err);
+    if (!ok) LOG("engine: rewind replay failed: %s", err.c_str());
+    return ok;
+}
+
 bool Engine::undo() {
     if (!canUndo()) return false;
     std::vector<Answer> keep(answers_.begin(), answers_.end() - 1);
@@ -311,6 +370,7 @@ std::string Engine::saveText() const {
     if ((setup_.modules & kModBlueReverie) && setup_.brMask != 0xFFFFFFFFu) o << "brmask " << setup_.brMask << "\n";  // (0.85.3)
     if (setup_.modules & kModTwilight) o << "tf " << setup_.tf << "\n";  // (0.89.0) Twilight's Fall options
     if (setup_.fog) o << "fog " << setup_.fog << "\n";  // (0.89.88) fog of war (the screens only)
+    if (setup_.tutorial) o << "tutorial " << setup_.tutorial << "\n";  // (0.91.45) the tutorial game (the screens only)
     if (setup_.fixes) o << "fixes " << setup_.fixes << "\n";
     o << "factions";
     for (int f : setup_.factions) o << ' ' << f;
@@ -402,6 +462,7 @@ bool Engine::loadText(const std::string& text, std::string* err) {
         else if (word == "brmask") in >> s.brMask;  // (0.85.3)
         else if (word == "tf") in >> s.tf;  // (0.89.0)
         else if (word == "fog") in >> s.fog;  // (0.89.88)
+        else if (word == "tutorial") in >> s.tutorial;  // (0.91.45)
         else if (word == "fixes") in >> s.fixes;
         else if (word == "speaker") in >> s.speaker;
         else if (word == "commanders") {

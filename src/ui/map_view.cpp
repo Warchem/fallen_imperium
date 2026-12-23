@@ -1,6 +1,7 @@
 #include "ui/superweapon_ui.h"
 #include "ui/pharadn_ui.h"
 #include "ui/map_view.h"
+#include "ui/tear.h"
 #include "ui/motion.h"
 
 #include "ui/cards.h"
@@ -14,6 +15,7 @@
 #include <string>
 
 #include "engine/query.h"
+#include "engine/tf.h"
 #include "game/fog.h"
 #include "gfx/font.h"
 #include "gfx/image.h"
@@ -388,6 +390,18 @@ bool MapView::visible(const Game& g, Hex h) const {
 }
 
 namespace {
+// a planet with a space dock of a player whose docks are Dimensional Tears (the Vuil'raith; in Twilight's Fall, that card's owner)
+bool tearDockOn(const ti::Game& g, int planet) {
+    const ti::PlanetState& ps = g.planets[size_t(planet)];
+    for (int q = 0; q < g.numPlayers; ++q) {
+        if (!ps.units[size_t(q)].count(ti::UnitType::SpaceDock) || g.players[size_t(q)].eliminated) continue;
+        if (ti::tfOn(g) ? ti::dimensionalTearOf(g, ps.system, q) : ti::isFaction(g, q, "cabal")) return true;
+    }
+    return false;
+}
+}  // namespace
+
+namespace {
 // Where a tile's planets and wormholes go (offsets from its centre; size = corner radius).
 // Shared by both tilesets: with size = retro::kArtR they are the art's coordinates.
 void planetSpot(int np, int i, bool mecatol, bool homeSingle, float size, float& px, float& py, float& pr) {
@@ -446,10 +460,12 @@ retro::Tile retroTile(const Game* g, int sys, int def) {
         t.pieces.push_back(p);
         ++k;
     }
+    int tearAt = -1;
     if (s && dimensionalTear(*g, sys)) {
         retro::Piece p;
         p.kind = retro::Piece::Tear;
         p.r = R * 0.3f;
+        tearAt = int(t.pieces.size());
         t.pieces.push_back(p);
     }
     const int np = s ? int(s->planets.size()) : d.planetCount;
@@ -462,6 +478,12 @@ retro::Tile retroTile(const Game* g, int sys, int def) {
         planetSpot(np, i, mec, (s ? s->home >= 0 : d.back == Back::Home) && np == 1, R, p.x, p.y, p.r);
         p.dim = s && g->planets[size_t(s->planets[size_t(i)])].exhausted;
         t.pieces.push_back(p);
+        // (0.91.21, owner's pick 2026-12-13) the tear under the space dock's planet, as the printed token under the dock
+        if (tearAt >= 0 && tearDockOn(*g, s->planets[size_t(i)])) {
+            t.pieces[size_t(tearAt)].x = p.x;
+            t.pieces[size_t(tearAt)].y = p.y;
+            t.pieces[size_t(tearAt)].r = p.r * tear::kRadius;
+        }
     }
     return t;
 }
@@ -562,6 +584,23 @@ void MapView::setCursor(const Game& g, int sys, bool keepCamera) {
         focusX_ = x;
         focusY_ = y;
     }
+}
+
+void MapView::lookAt(const Game& g, int sys) {
+    setCursor(g, sys, true);
+    if (sys < 0 || sys >= int(g.systems.size())) return;
+    float x, y;
+    hexToPixel(g.systems[size_t(sys)].pos, 1.f, x, y);
+    if (!free_) {  // (from the camera that follows the cursor: start where it is now, so it glides)
+        const float size = tileSize();
+        float ox, oy;
+        camera(g, size, ox, oy);
+        focusX_ = (float(view_.x) + float(view_.w) / 2.f - ox) / size;
+        focusY_ = (float(view_.y) + float(view_.h) / 2.f - oy) / size;
+    }
+    free_ = true;
+    focusX_ = x;
+    focusY_ = y;
 }
 
 // Three free spaces beside each home for that player's info tiles: next to the
@@ -1420,9 +1459,12 @@ void MapView::drawInfoTiles(Canvas& c, const Game& g, float ox, float oy, float 
                     const int tw = int(size * 0.42f);
                     for (int t = 0; t < 3; ++t) {
                         const float ty = y + (float(t) - 1.f) * size * 0.5f;
-                        pcolours::Finish fin(c, aroundRect(x + size * 0.12f, ty, float(tw) / 2.f + 1.f, float(cards::commandTokenHeight(tw)) / 2.f + 1.f),
-                                             pcolours::of(g, p), uint32_t(p) * 31u + uint32_t(t));
-                        cards::commandToken(c, pl.faction, col, int(x + size * 0.12f), int(ty), tw, alpha, t == 1);
+                        {  // (0.91.19, owner: Bronze's command tokens "not showing" - the counts beside them were drawn inside
+                           // the finish, which on the graphics card keeps only its own box: every colour with a finish lost them)
+                            pcolours::Finish fin(c, aroundRect(x + size * 0.12f, ty, float(tw) / 2.f + 1.f, float(cards::commandTokenHeight(tw)) / 2.f + 1.f),
+                                                 pcolours::of(g, p), uint32_t(p) * 31u + uint32_t(t));
+                            cards::commandToken(c, pl.faction, col, int(x + size * 0.12f), int(ty), tw, alpha, t == 1);
+                        }
                         drawTextAligned(c, f, int(x - size * 0.75f), int(ty) - f.lineHeight / 2, int(size * 0.55f), Align::Right,
                                         std::to_string(v[t]), theme::text, alpha);
                     }
@@ -1888,6 +1930,24 @@ static void planetFlag(Canvas& c, uint32_t col, float bx, float by, float size) 
 }
 
 // a unit's picture on the map, made once per type, length and colour and then copied (as the ships along the tiles)
+// (the Simplistic tileset) where planet i of a system is drawn on its tile, and how big: its planets and the Vuil'raith's tear
+static void simplePlanetSpot(const Game& g, const SystemState& s, int i, float cx, float cy, float size, float& px, float& py, float& pr) {
+    const int np = int(s.planets.size());
+    const PlanetDef& pd = kPlanets[g.planets[size_t(s.planets[size_t(i)])].def];
+    pr = !std::strcmp(pd.key, "mr") ? size * 0.34f : (np >= 3 ? size * 0.16f : size * 0.2f);
+    if (s.home >= 0 && np == 1) pr = size * 0.28f;
+    px = cx;
+    py = cy;
+    if (np == 2) {
+        px += (i == 0 ? -0.3f : 0.3f) * size;
+        py += (i == 0 ? -0.25f : 0.25f) * size;
+    } else if (np >= 3) {
+        float a = -kPi / 2.f + float(i) * 2.f * kPi / 3.f;
+        px += std::cos(a) * size * 0.4f;
+        py += std::sin(a) * size * 0.4f;
+    }
+}
+
 static void mapUnitPicture(Canvas& c, UnitType t, float x, float y, float len, uint32_t col) {
     const int block = retro::on() ? 2 : 0;
     painted::Light keep;
@@ -2014,9 +2074,18 @@ void MapView::drawSystem(Canvas& c, const Game& g, int sys, float cx, float cy, 
         c.fillCircle(cx, cy, size * 0.24f, rgb(255, 220, 120));
         if (novaSeed) novaCrown(c, cx, cy, size);  // the Muaat's Nova Seed: a crown of flares and a white-hot heart
     }
-    if (((d.anomalies & kRift) || dimensionalTear(g, sys)) && !art) {  // Dimensional Tear: a gravity rift too
+    if ((d.anomalies & kRift) && !art) {
         for (int i = 0; i < 4; ++i) c.ring(cx, cy, size * (0.16f + 0.13f * i), 1.5f, rgb(90 + 30 * i, 70, 200), 200 - 35 * i);
         c.fillCircle(cx, cy, size * 0.1f, rgb(0, 0, 0));
+    }
+    if (dimensionalTear(g, sys) && !art && size >= 12.f) {  // (0.91.21) the Vuil'raith's tear round their dock's planet (a gravity rift too)
+        const int np = int(s.planets.size());
+        for (int i = 0; i < np; ++i) {
+            if (!tearDockOn(g, s.planets[size_t(i)])) continue;
+            float px = cx, py = cy, pr = 0;
+            simplePlanetSpot(g, s, i, cx, cy, size, px, py, pr);
+            tear::draw(c, px, py, pr * tear::kRadius, g_mapNow, 0, true);
+        }
     }
     if ((d.anomalies & kScar) && !art) drawScar(c, cx, cy, size, uint32_t(s.def * 2246822519u));
     if (s.breach) drawBreachMark(c, cx, cy, size, s.breach == 2, g_mapNow);  // Crimson Rebellion (Thunder's Edge)
@@ -2082,17 +2151,8 @@ void MapView::drawSystem(Canvas& c, const Game& g, int sys, float cx, float cy, 
         int pl = s.planets[i];
         const PlanetState& ps = g.planets[pl];
         const PlanetDef& pd = kPlanets[ps.def];
-        float pr = !std::strcmp(pd.key, "mr") ? size * 0.34f : (np >= 3 ? size * 0.16f : size * 0.2f);
-        if (s.home >= 0 && np == 1) pr = size * 0.28f;
-        float px = cx, py = cy;
-        if (np == 2) {
-            px += (i == 0 ? -0.3f : 0.3f) * size;
-            py += (i == 0 ? -0.25f : 0.25f) * size;
-        } else if (np >= 3) {
-            float a = -kPi / 2.f + float(i) * 2.f * kPi / 3.f;
-            px += std::cos(a) * size * 0.4f;
-            py += std::sin(a) * size * 0.4f;
-        }
+        float px = cx, py = cy, pr = 0;
+        simplePlanetSpot(g, s, i, cx, cy, size, px, py, pr);
         uint32_t col = !std::strcmp(pd.key, "mr") ? rgb(214, 176, 92)
                        : s.home >= 0             ? rgb(150, 160, 180)
                                                  : traitColor(pd.trait);
@@ -2183,10 +2243,12 @@ void MapView::drawSystem(Canvas& c, const Game& g, int sys, float cx, float cy, 
             const float len = std::max(10.f, size * 0.26f);
             const float y = py + pr * 0.35f - float(mechRows) * len * 0.85f;
             const int shown = std::min(mechs, 3);
-            pcolours::Finish fin(c, Rect{int(px - pr * 0.6f - len * 0.6f), int(y - len * 0.6f), int(len * (1.2f + 0.62f * float(shown))) + 2, int(len * 1.2f) + 2},
-                                 pcolours::of(g, q), uint32_t(pl) * 13u + 3u);
-            for (int i = 0; i < shown; ++i)
-                mapUnitPicture(c, UnitType::Mech, px - pr * 0.6f + float(i) * len * 0.62f, y, len, playerColor(g, q));
+            {  // (0.91.19: the "+N" outside the finish - on the graphics card it keeps only its own box)
+                pcolours::Finish fin(c, Rect{int(px - pr * 0.6f - len * 0.6f), int(y - len * 0.6f), int(len * (1.2f + 0.62f * float(shown))) + 2, int(len * 1.2f) + 2},
+                                     pcolours::of(g, q), uint32_t(pl) * 13u + 3u);
+                for (int i = 0; i < shown; ++i)
+                    mapUnitPicture(c, UnitType::Mech, px - pr * 0.6f + float(i) * len * 0.62f, y, len, playerColor(g, q));
+            }
             if (mechs > shown) {
                 const std::string t = "+" + std::to_string(mechs - shown);
                 const float x = px - pr * 0.6f + float(shown) * len * 0.62f;
@@ -2523,30 +2585,32 @@ void MapView::drawFleets(Canvas& c, const Game& g, float ox, float oy, float siz
         for (const Ship& sh : placed)
             if (sh.alpha > 0.02f) bx0 = std::min(bx0, sh.x), by0 = std::min(by0, sh.y), bx1 = std::max(bx1, sh.x), by1 = std::max(by1, sh.y);
         if (bx0 > bx1) continue;
-        pcolours::Finish fin(c, Rect{int(bx0 - L), int(by0 - L), int(bx1 - bx0 + 2.f * L) + 2, int(by1 - by0 + 2.f * L) + 2}, f.colour,
-                             uint32_t(f.path.front()) * 31u + uint32_t(f.path.back()));
         if (mapLights_ && placed[0].alpha > 0.05f && trailOn > 0.f)  // (0.91.8) the column's engines light the map under them
             c.light(placed[0].x, placed[0].y, L * 2.2f, glow, int(90.f * trailOn * placed[0].alpha), 256, 36);
-        for (const Ship& sh : placed) {  // a faint light halo behind each, so dark colours show on the dark map
-            if (sh.alpha <= 0.02f) continue;
-            const float lenS = sh.t == UnitType::Fighter ? L * 0.62f : sh.t == UnitType::Destroyer ? L * 0.8f : L;
-            c.fillCircle(sh.x, sh.y, lenS * 0.62f, mix(glow, rgb(255, 255, 255), 80), int(46.f * sh.alpha));
-        }
-        for (int k = m - 1; k >= 0; --k) {  // the lead drawn last (on top)
-            const Ship& sh = placed[size_t(k)];
-            if (sh.alpha <= 0.02f) continue;
-            const float lenS = sh.t == UnitType::Fighter ? L * 0.62f : sh.t == UnitType::Destroyer ? L * 0.8f : L;
-            painted::Light keep;
-            keep.violet = keep.shade = keep.lift = keep.rim = keep.key = 0;
-            const uint64_t key = (((((0x6d6170ull * 1099511628211ull) ^ uint64_t(sh.t)) * 1099511628211ull ^ uint64_t(lenS * 4.f)) *
-                                       1099511628211ull ^
-                                   uint64_t(f.col)) * 1099511628211ull ^ uint64_t(block + 7)) * 1099511628211ull ^ uint64_t(sh.left ? 0x4c : 0);
-            const painted::Lit* lit = painted::relight(
-                c, key, -lenS, -lenS, 2.f * lenS, 2.f * lenS,
-                [&](Canvas& o2, float ax, float ay) { tileview::drawMapUnit(o2, sh.t, ax, ay, lenS, f.col, false, 0, block, sh.left); }, now, keep);
-            const int al = int(255.f * sh.alpha);
-            if (lit) painted::drawLit(c, *lit, sh.x, sh.y, al);
-            else if (al > 200) tileview::drawMapUnit(c, sh.t, sh.x, sh.y, lenS, f.col, false, now, block, sh.left);
+        {  // (0.91.19: the light before and the "+N" after the finish - on the graphics card it keeps only its own box)
+            pcolours::Finish fin(c, Rect{int(bx0 - L), int(by0 - L), int(bx1 - bx0 + 2.f * L) + 2, int(by1 - by0 + 2.f * L) + 2}, f.colour,
+                                 uint32_t(f.path.front()) * 31u + uint32_t(f.path.back()));
+            for (const Ship& sh : placed) {  // a faint light halo behind each, so dark colours show on the dark map
+                if (sh.alpha <= 0.02f) continue;
+                const float lenS = sh.t == UnitType::Fighter ? L * 0.62f : sh.t == UnitType::Destroyer ? L * 0.8f : L;
+                c.fillCircle(sh.x, sh.y, lenS * 0.62f, mix(glow, rgb(255, 255, 255), 80), int(46.f * sh.alpha));
+            }
+            for (int k = m - 1; k >= 0; --k) {  // the lead drawn last (on top)
+                const Ship& sh = placed[size_t(k)];
+                if (sh.alpha <= 0.02f) continue;
+                const float lenS = sh.t == UnitType::Fighter ? L * 0.62f : sh.t == UnitType::Destroyer ? L * 0.8f : L;
+                painted::Light keep;
+                keep.violet = keep.shade = keep.lift = keep.rim = keep.key = 0;
+                const uint64_t key = (((((0x6d6170ull * 1099511628211ull) ^ uint64_t(sh.t)) * 1099511628211ull ^ uint64_t(lenS * 4.f)) *
+                                           1099511628211ull ^
+                                       uint64_t(f.col)) * 1099511628211ull ^ uint64_t(block + 7)) * 1099511628211ull ^ uint64_t(sh.left ? 0x4c : 0);
+                const painted::Lit* lit = painted::relight(
+                    c, key, -lenS, -lenS, 2.f * lenS, 2.f * lenS,
+                    [&](Canvas& o2, float ax, float ay) { tileview::drawMapUnit(o2, sh.t, ax, ay, lenS, f.col, false, 0, block, sh.left); }, now, keep);
+                const int al = int(255.f * sh.alpha);
+                if (lit) painted::drawLit(c, *lit, sh.x, sh.y, al);
+                else if (al > 200) tileview::drawMapUnit(c, sh.t, sh.x, sh.y, lenS, f.col, false, now, block, sh.left);
+            }
         }
         if (more > 0 && placed[0].alpha > 0.3f) {  // the ships not drawn, by the last picture of the column
             const Ship& tail = placed[size_t(std::min(m, int(placed.size())) - 1)];

@@ -14,7 +14,7 @@
 #include "gfx/drawlist.h"
 #include "platform/platform.h"
 
-#define TI4_VERSION "0.91.17"
+#define TI4_VERSION "0.91.59"
 #if defined(_WIN32) || defined(TI4_SDL2)
 #define TI4_STAGE "Stage 12: PC edition \xC2\xB7 Beta"
 #else
@@ -66,6 +66,7 @@ public:
 
     void push(std::unique_ptr<Scene> s);
     void pop();
+    Scene* top() { return stack_.empty() ? nullptr : stack_.back().get(); }  // (tests that drive the screens themselves)
     void quit() { quit_ = true; }
     // Holding SELECT for 3 s on any screen asks main() to switch between the
     // fbdev and SDL screen methods (a rescue if the screen stays black).
@@ -75,6 +76,11 @@ public:
     void setStopFlag(volatile std::sig_atomic_t* f) { stopFlag_ = f; }
 
     Platform& platform() { return platform_; }
+    // (0.91.35) a text field is open this frame: the keyboard types into it (asked again every frame while it is; a screen that
+    // goes away with one open lets it go by itself)
+    void textEntry(bool on) {
+        if (on) wantText_ = true;
+    }
     Settings& settings() { return settings_; }
 
     bool flip() const { return flip_; }
@@ -144,6 +150,7 @@ private:
     uint32_t pointerAt_ = 0, keyAt_ = 0;          // (0.72.0) when the mouse last moved / a key or button was last pressed
     void drawPointerLight(const Scene& top);      // (0.72.0) the button under the pointer lights up
     Platform& platform_;
+    bool wantText_ = false;  // (0.91.35)
     Settings& settings_;
     Canvas canvas_;
     Canvas sized_{1, 1, 1.f};
@@ -167,7 +174,9 @@ private:
 
 // Screens
 std::unique_ptr<Scene> makeTitleScene();
-std::unique_ptr<Scene> makeNewGameScene(bool twilight = false);  // twilight: the Twilight's Fall game mode (0.89.1)
+std::unique_ptr<Scene> makeNewGameScene(bool twilight = false, bool online = false);  // twilight: the Twilight's Fall game mode (0.89.1);
+                                                                                     // online: hosting an online game (0.91.19)
+std::unique_ptr<Scene> makeOnlineScene();  // (0.91.19) Online game: host, join, your name, how it works
 std::unique_ptr<Scene> makeTournamentScene();  // 0.80.0: league mode (scene_league.cpp)
 std::unique_ptr<Scene> makeTestsMenuScene();
 std::unique_ptr<Scene> makeOptionsScene();

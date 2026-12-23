@@ -237,6 +237,9 @@ int bestColourCount(const Game& g, int p);
 // LRR 14: other players' ships and none of p's: p's units there can't produce ships.
 bool blockaded(const Game& g, int p, int sys);
 std::vector<int> playersWithShips(const Game& g, int sys);
+// (0.91.19, fixes 62) the PRODUCTION of p's space dock on that planet alone (-1: a floating factory) - Warfare's secondary uses one
+// dock in the home system: the planet's resources added only for docks that add them (not the Vuil'raith's Dimensional Tear)
+int dockProduction(const Game& g, int p, int planet);
 int productionCapacity(const Game& g, int p, int sys);
 int supremacyCapacity(const Game& g, int p, int sys);  // Supremacy (Celdauri flagship): other players' docks here, for ships
 int singleUnitProduction(const Game& g, int p, int sys);  // (0.44.5) the best PRODUCTION value of one unit there
@@ -282,6 +285,11 @@ int structuresOf(const Game& g, int p);
 int combatStrength(const Game& g, int p, int sys, bool space);  // rough fighting value
 
 // ---- movement -----------------------------------------------------------------
+// (0.91.39, fixes 63, GitHub #28) while one lives: automatic routes the old way - a gravity rift (and its roll) before the +move
+struct RiftOldWayScope {
+    RiftOldWayScope();
+    ~RiftOldWayScope();
+};
 struct Reach {
     bool ok = false;
     bool viaRift = false;   // path leaves or crosses a gravity rift: the ship must roll
@@ -395,6 +403,9 @@ bool immuneToDirectHit(const Game& g, int p, UnitType t);
 bool flagshipIn(const Game& g, int p, int sys);
 bool holdsNote(const Game& g, int p, int owner, int type);     // in hand
 std::string noteNameOf(const Game& g, int note);
+// (0.91.25, GitHub #26: "if you are holding the same promissory note from multiple factions you cannot tell which faction's
+// promissory you are trading away") the note's name and whose it is: "Ceasefire (Sol)"
+std::string noteNameWhose(const Game& g, int note);
 // 0.43.0 (D119): a Veldyr Branch Office the receiver has no planet for (non-home, not Mecatol Rex, none there yet)
 bool branchNoSpot(const Game& g, int note, int receiver);
 std::string noteTextOf(const Game& g, int note);

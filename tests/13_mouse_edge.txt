@@ -5,6 +5,8 @@ press DOWN
 wait 2
 press DOWN
 wait 3
+press DOWN
+wait 3
 shot me_title_simple
 press RIGHT
 wait 6
@@ -14,6 +16,8 @@ wait 6
 shot me_title_voidfall
 press UP
 wait 2
+press UP
+wait 3
 press UP
 wait 3
 # (0.63.0: New Game -> Game options -> AI speed) Fast; the galaxy draft

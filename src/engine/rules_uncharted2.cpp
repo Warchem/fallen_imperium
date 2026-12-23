@@ -229,7 +229,7 @@ bool Rules::usExplore(int p, int c, int sys, int planet) {
             for (const Option& o : who) picks.push_back(o.id);
         for (int q : picks) {
             std::vector<Option> notes;
-            for (int16_t x : G.players[q].notes) notes.push_back({x, noteNameOf(G, x), noteTextOf(G, x)});
+            for (int16_t x : G.players[q].notes) notes.push_back({x, noteNameWhose(G, x), noteTextOf(G, x)});
             if (notes.empty()) continue;
             const int prevV = curValue_;
             curValue_ = p;  // (for the computer player: who receives it)

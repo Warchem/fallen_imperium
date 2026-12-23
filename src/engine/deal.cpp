@@ -172,7 +172,7 @@ std::string sideText(const Game& g, const DealSide& s) {
     std::vector<std::string> parts;
     if (s.tg) parts.push_back(plural(s.tg, "trade good", "trade goods"));
     if (s.comm) parts.push_back(plural(s.comm, "commodity", "commodities"));
-    if (s.note >= 0) parts.push_back(noteNameOf(g, s.note));
+    if (s.note >= 0) parts.push_back(noteNameWhose(g, s.note));  // (0.91.25, GitHub #26: whose)
     for (int f : s.fragments)
         if (f >= 0 && f < kExploreCardCount) parts.push_back(kExploreCards[f].name);
     if (!s.actionCards.empty()) parts.push_back(plural(int(s.actionCards.size()), "action card", "action cards"));

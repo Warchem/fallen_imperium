@@ -9,6 +9,7 @@
 #include <atomic>
 #include <cstdint>
 #include <deque>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -27,6 +28,10 @@ struct FeedLine {
 };
 
 class BotThread;  // (0.91.x) the computer players think on a core of their own (session.cpp)
+namespace online {
+class Host;
+class Client;
+}  // namespace online
 
 class GameSession {
 public:
@@ -36,6 +41,7 @@ public:
 
     bool startNew(const ti::Setup& s);
     bool loadSaved(std::string* err);
+    bool continued() const { return continued_; }  // (0.91.47) loaded from its save (Continue) rather than started new
     static bool saveExists();
     static bool fileExists(const std::string& path);
     // (0.89.91, owner: "a separate continue for Twilight's Fall ... saved games for casual games, leagues, and campaigns") Twilight's
@@ -79,6 +85,8 @@ public:
     bool submit(const ti::Answer& a, std::string* err, uint32_t now);
     bool canUndo() const;
     bool undo();
+    // (0.91.47, the tutorial) back to the start of this round (the round's first question), every answer since dropped
+    bool restartRound();
 
     // 0 slow, 1 normal, 2 fast, 3 instant
     void setSpeed(int speed) { speed_ = speed; }
@@ -126,7 +134,67 @@ public:
     // a counter that moves on with every change to the game (an answer, an undo, a load)
     uint64_t version() const { return version_; }
 
+    // (0.91.19) Online play with friends. This computer hosts (host) or joined a host (client); seat = the one seat played at
+    // this computer. The host plays every computer player and checks a friend's answer before it counts; every answer that
+    // counts goes to every friend with the game's fingerprint after it. A friend's own answers count at once on their
+    // computer too (the rules are the same everywhere) and the host's copy confirms them. No undo online, no hot-seat.
+    void setOnline(online::Host* host, online::Client* client, int seat);
+    // the same, the session keeping the link (the game screen: it closes with the game)
+    void ownOnline(std::unique_ptr<online::Host> host, std::unique_ptr<online::Client> client, int seat);
+    online::Host* hostLink() const { return host_; }
+    online::Client* clientLink() const { return client_; }
+    // who plays that seat ("" a computer player, or not known yet); are they connected (the host and computer players: yes)
+    std::string onlineName(int seat) const;
+    bool onlinePresent(int seat) const;
+    // a friend: the host is gone (closed the game, or the connection was lost) - why, else ""
+    std::string onlineLost() const;
+    void sendChat(const std::string& text);
+    // (0.91.35, typed chat) the game's messages, oldest first ("Ana: hello", "You: hi"), the last 60
+    const std::vector<std::string>& chatLog() const { return chatLog_; }  // to everyone in the game (and a line in this computer's feed)
+    // the latest online lines (joins, drop-outs, chat), newest last, and how many there have been (the screen shows new ones)
+    const std::deque<std::string>& onlineNotes() const { return onlineNotes_; }
+    int onlineNoteCount() const { return onlineNoteCount_; }
+    // every frame, whatever the screen: the connection kept (pings answered, what arrives kept for step())
+    void keepAlive(uint32_t now);
+    bool online() const { return host_ || client_; }
+    bool onlineHost() const { return host_ != nullptr; }
+    bool onlineClient() const { return client_ != nullptr; }
+    int onlineSeat() const { return onlineSeat_; }
+    // the game the host sent (a friend's start, or again after theirs came out different)
+    bool loadText(const std::string& text, std::string* err);
+    // the game's state as a number: the same on every computer with the same game (the log, units, planets, players)
+    uint64_t fingerprint();
+    // online: the seat played on another computer that the game waits for (-1: none)
+    int waitingForRemote() const;
+    // (0.91.27, owner 2026-12-13: "when a player drops offline, they are replaced by a competitive bot until they can reconnect")
+    // a friend's seat whose friend dropped out: the host's computer plays it (Competitive) until they are back. The same on every
+    // computer (the host's link / the presence the host sends); never this computer's own seat.
+    bool onlineHeld(int seat) const;
+    // (0.91.27, deals between people) your offer waits for another person's answer: you may take it back (the host decides:
+    // the first of their answer and your take-back counts)
+    bool canTakeBack() const;
+    void takeBack();
+    // a friend whose game is being brought up to date by the host (their own answers wait meanwhile)
+    bool catchingUp() const { return resyncPending_; }
+    int resyncCount() const { return resyncs_; }  // (tests: how often this friend's game was replaced by the host's)
+
 private:
+    void onlineAdvance(uint32_t now);  // what arrived: the host's answers (a friend); friends' answers, checked (the host)
+    void counted(int index, int seat, const ti::Answer& a);  // an answer that counts here: sent on (host) / to the host (friend)
+    void requestResync();
+    void noteOnline(const std::string& text);  // a line in the feed (joins, drop-outs, the host's refusals)
+    bool botStep(uint32_t stepStart);  // a computer player's answer, once worked out (false: not a bot's turn, or not yet)
+    bool isLocal(int p) const { return online() ? p == onlineSeat_ : isHumanSeat(p); }
+    bool personAnswers(int p) const { return isHumanSeat(p) && !onlineHeld(p); }  // (0.91.27: not a dropped friend's seat)
+    void noteHeldSeats();
+    bool takeBackAt(int index, int seat);  // (host) seat's offer, asked about at answer index, taken back - if it still waits
+    int takeBackSent_ = -1;  // (friend) the question a take-back was sent for (once)  // (0.91.27) a line when a friend's seat goes to the computer, and when they take it back
+    uint8_t heldMask_ = 0;
+    std::vector<std::string> chatLog_;  // (0.91.35)
+    void logChat(const std::string& line) {
+        chatLog_.push_back(line);
+        if (chatLog_.size() > 60) chatLog_.erase(chatLog_.begin());
+    }
     void absorbEvents();
     void rebuildFeed();
     bool fogHides(const ti::Event& e);  // (0.89.88) an event the seat at the device can't see: not shown, not in the feed
@@ -161,5 +229,18 @@ private:
     fog::View fogs_[ti::kMaxPlayers];
     int fogCombat_ = 0;
     std::deque<std::string> fogLog_;
+    online::Host* host_ = nullptr;
+    online::Client* client_ = nullptr;
+    std::unique_ptr<online::Host> ownHost_;
+    std::unique_ptr<online::Client> ownClient_;
+    std::deque<std::string> onlineNotes_;
+    int onlineNoteCount_ = 0;
+    int onlineSeat_ = -1;
+    std::map<int, std::pair<std::string, uint64_t>> mine_;  // a friend's own answers not yet confirmed: index -> (answer, fingerprint)
+    bool resyncPending_ = false;
+    int resyncs_ = 0;
+    bool continued_ = false;  // (0.91.47) see continued()
+    uint64_t logHash_ = 0;
+    size_t logHashed_ = 0;
     std::unique_ptr<BotThread> bot_;  // (last: stopped before the engine goes)
 };

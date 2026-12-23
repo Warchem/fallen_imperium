@@ -227,6 +227,20 @@ struct Personality {
     std::array<int8_t, 8> attacks{}, broke{}, kept{}, deals{}, refused{}, gifts{};
     std::array<int8_t, 8> lostBig{};  // round a player last lost 3+ ships in one fight (Scavenger)
     std::array<int8_t, 8> threats{};  // demands this bot paid under a player's threat (owner 2026-11-15: a grudge)
+    // (0.91.55, owner 2026-12-21: "It is easy for me to abuse the AI players by threatening or paying off players to get their
+    // ceasefires ... add memory of types of transactions") what each player has had out of this computer player in deals -
+    // kept for every computer player (the A.I. level too), read by the AI through dealMemory() (personality.cpp), which lets
+    // it fade with the rounds; the counts themselves only grow. Nothing here changes what the game asks.
+    std::array<int8_t, 8> cfSold{};       // our Ceasefire handed to them in a deal (bought or demanded - a swap of Ceasefires isn't)
+    std::array<int8_t, 8> cfSoldRound{};  //   the round of the last one
+    std::array<int8_t, 8> cfUsed{};       // our Ceasefire played against us by them (it stopped a move of ours)
+    std::array<int8_t, 8> cfUsedRound{};  //   the round of the last one
+    std::array<int8_t, 8> paid{};         // demands of theirs we paid (a threat in the terms)
+    std::array<int8_t, 8> paidRound{};    //   the round of the last one
+    std::array<int8_t, 8> bluffs{};       // demands of theirs we refused that came to nothing (no attack on us by the next round's end)
+    std::array<int8_t, 8> carried{};      // ... and those they carried out (they attacked us or took a planet of ours)
+    std::array<int8_t, 8> pendRound{};    // a refused demand of theirs being watched: the round it was refused (0 = none)
+    std::array<int8_t, 8> notesSold{};    // our own promissory notes handed to them in deals (fixes 64: goodwill shrinks with each)
     uint16_t nearTurn = 0;       // bits: players already counted as moving near this turn
     uint8_t flags = 0;           // 1 = Grey Fanatics used (Yin)
 };
@@ -572,7 +586,7 @@ struct Deal {
 // One line of the deal history (Negotiations screen).
 struct DealRecord {
     int8_t round = 0, from = -1, to = -1;
-    uint8_t result = 0;  // 1 accepted, 2 declined, 3 couldn't be made
+    uint8_t result = 0;  // 1 accepted, 2 declined, 3 couldn't be made, 4 taken back (0.91.27, online)
     bool contract = false;
     std::string text;
 };
@@ -626,6 +640,8 @@ struct Game {
     uint8_t modules = 0;        // Setup::modules (0.31.0): kModCodex, kModUncharted, kModThundersEdge, kModDiscordant
     uint32_t events = 0;        // Setup::events (0.36.0): galactic events in play (Thunder's Edge)
     bool fogOfWar = false;      // (0.89.88) Setup::fog: the people at the table see only what their units see (ui/fog.*; no rule changes)
+    bool tutorial = false;      // (0.91.47) Setup::tutorial: the tutorial game - its computer players follow a few set moves in rounds
+                                // 1 to 3 (ai/ai_tutorial.cpp; no rule changes)
     int8_t dsLevel = 0;         // Setup::dsLevel (0.37.0): Discordant Stars batches the random pools draw from
     int8_t brLevel = 0;         // Setup::brLevel (0.83.0): the Blue Reverie factions the random pools draw from
     uint32_t brMask = 0xFFFFFFFFu;  // Setup::brMask (0.85.3): ... those of them unlocked

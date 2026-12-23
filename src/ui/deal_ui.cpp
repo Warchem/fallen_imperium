@@ -120,13 +120,22 @@ struct Item {
     std::string text, sub;
 };
 
-std::vector<Item> sideItems(const Game& g, const DealSide& s, int giver, int receiver) {
+// (0.91.25, GitHub #26: "if you are holding the same promissory note from multiple factions you cannot tell which faction's
+// promissory you are trading away") a note's name and whose it is, as the player looking sees it: "Ceasefire (Sol)" / "(yours)"
+std::string noteLabel(const Game& g, int note, int viewer) {
+    const int owner = noteOwner(note);
+    std::string s = noteNameOf(g, note);
+    if (owner >= 0 && owner < g.numPlayers) s += owner == viewer ? " (yours)" : " (" + playerName(g, owner) + ")";
+    return s;
+}
+
+std::vector<Item> sideItems(const Game& g, const DealSide& s, int giver, int receiver, int viewer) {
     std::vector<Item> v;
     if (s.tg) v.push_back({"trade_good", std::to_string(s.tg) + (s.tg == 1 ? " trade good" : " trade goods"), ""});
     if (s.comm)
         v.push_back({"commodity", std::to_string(s.comm) + (s.comm == 1 ? " commodity" : " commodities"),
                      "Become trade goods for " + playerName(g, receiver) + "."});
-    if (s.note >= 0) v.push_back({"promissory", noteNameOf(g, s.note), noteTextOf(g, s.note)});
+    if (s.note >= 0) v.push_back({"promissory", noteLabel(g, s.note, viewer), noteTextOf(g, s.note)});
     std::map<int, int> frags;
     for (int f : s.fragments) ++frags[f];
     for (auto& f : frags)
@@ -577,8 +586,8 @@ void drawRelationsPanel(Canvas& c, const Game& g, Rect r, int me, int q) {
         y += 16;
         for (int i = int(recs.size()) - 1; i >= 0 && y + 13 <= bottom; --i) {
             const DealRecord& d = *recs[i];
-            static const char* kRes[4] = {"", "deal made", "declined", "fell through"};
-            std::string head = "Round " + std::to_string(d.round) + " \xC2\xB7 " + kRes[std::min<int>(3, d.result)] +
+            static const char* kRes[5] = {"", "deal made", "declined", "fell through", "taken back"};
+            std::string head = "Round " + std::to_string(d.round) + " \xC2\xB7 " + kRes[std::min<int>(4, d.result)] +
                                (d.from == me ? " (your offer)" : " (their offer)");
             drawText(c, FONT_XS, x, y, fitText(FONT_XS, head, w), d.result == 1 ? theme::green : theme::dim);
             y += 13;
@@ -839,8 +848,8 @@ public:
             }
             return yy;
         };
-        int y1 = column(r.x + 14, playerName(g_, them) + " gives you", sideItems(g_, deal_.give, them, me), themCol);
-        int y2 = column(r.x + 20 + colW, "You give " + playerName(g_, them), sideItems(g_, deal_.get, me, them), theme::text);
+        int y1 = column(r.x + 14, playerName(g_, them) + " gives you", sideItems(g_, deal_.give, them, me, me), themCol);
+        int y2 = column(r.x + 20 + colW, "You give " + playerName(g_, them), sideItems(g_, deal_.get, me, them, me), theme::text);
         c.vline(r.x + 16 + colW, y, std::max(y1, y2), rgb(70, 80, 150));
         y = std::max(y1, y2) + 4;
         if (!deal_.promises.empty() && y + 15 <= bottom) {
@@ -1047,7 +1056,8 @@ public:
             for (const std::string& t : mood_.tags) {
                 if (n++ >= most) break;
                 const bool bad = t.find("broke") != std::string::npos || t.find("attacked") != std::string::npos || t == "Hostile" ||
-                                 t.find("lead") != std::string::npos;
+                                 t.find("lead") != std::string::npos || t.find("Ceasefire") != std::string::npos ||  // (0.91.55)
+                                 t.find("demand") != std::string::npos || t.find("threat") != std::string::npos;
                 const bool good = t.find("kept") != std::string::npos || t.find("deal") != std::string::npos || t == "Friendly";
                 const uint32_t tc = bad ? rgb(255, 130, 120) : good ? rgb(130, 230, 150) : rgb(170, 190, 230);
                 const int tw = std::min(w, textWidth(FONT_XS, t) + 10);
@@ -1442,7 +1452,7 @@ private:
                 r.key = pre + "note";
                 r.label = "Promissory note";
                 r.icon = "promissory";
-                r.value = st.note >= 0 ? noteNameOf(g_, st.note) : "None";
+                r.value = st.note >= 0 ? noteLabel(g_, st.note, d_.player) : "None";
                 if (st.note >= 0) r.cardText = noteTextOf(g_, st.note);
                 if (branchNoSpot(g_, st.note, other)) {  // 0.43.0 (D119)
                     r.value += " (no planet for it!)";

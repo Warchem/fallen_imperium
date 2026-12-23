@@ -92,6 +92,10 @@ bool promiseHasSystem(PromiseKind k);
 
 // Event::card for EventKind::Deal.
 enum DealEventType { kDealOffered = 0, kDealMade = 1, kDealDeclined = 2, kDealBroken = 3, kDealFailed = 4, kDealCountered = 5 };
+// (0.91.27, online deals between people) the answer to an offer's Accept / Decline question that means "the one who made the
+// offer took it back" (only the host's computer gives it, for the sender): picks {0} with data {kDealTakeBack}. Never the
+// AI's or the screens' answer, so nothing else changes.
+constexpr int kDealTakeBack = 7;
 
 // Axis Order cards (Discordant Stars, rules_ds5.cpp): name and text of card 0-7
 std::string axisOrderName(int i);

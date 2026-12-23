@@ -126,6 +126,7 @@ int aiTradeX1Response(const Game& g, int q, int p, int kind);  // 1 accept, 2 pa
 bool aiTradeX1Settle(const Game& g, int q, int p);             // send the commodities?
 float aiDealNet(const Game& g, int p, const struct Deal& d);  // what the deal is worth to p, in trade goods
 bool aiPromiseForbids(const Game& g, int p, int sys);  // p promised to stay out of this system (and means it)
+bool aiCeasefireStops(const Game& g, int p, int sys);  // (0.91.55) a known holder of p's Ceasefire has units there (Hard and up)
 bool aiMeansToKeep(const Game& g, int p, const struct Promise& pr, int index);  // personalities: some promises are hollow
 float aiPromisePlanValue(const Game& g, int p, int sys, int enemy, bool fight);  // plan adjustments from deals
 float aiMovePlanValue(const Game& g, int p, int sys);  // (0.44.7) the move planner's value of acting in sys now
@@ -297,7 +298,7 @@ float aiReach(const Game& g, int q, int viewer);  // q's expected points at the 
 // A target out of one turn's reach - Styx, Mecatol Rex held by a fleet, a home system (Kingslay, a secret,
 // Supremacy) - its fleet gathered in striking distance first, then the strike. Worked out from the board each time
 // (bots keep no memory); what has gathered already makes the same choice win again. TI4_AITUNE ops=0 turns it off.
-enum { kOpNone = 0, kOpStyx, kOpMecatol, kOpHome, kOpFleet, kOpCustodians };  // (0.54.0: Fleet, Custodians)
+enum { kOpNone = 0, kOpStyx, kOpMecatol, kOpHome, kOpFleet, kOpCustodians, kOpInvade };  // (0.54.0: Fleet, Custodians; 0.91.59: Invade)
 struct AiOp {
     int kind = kOpNone;
     int target = -1, foe = -1;  // the system; who defends it (a player, kNeutral, -1 nobody)
@@ -343,12 +344,34 @@ bool aiBetrayalMomentOk(const Game& g, int p);
 // ---- the Strategy Core (ai_core.cpp, 0.18.0) -----------------------------------
 // How the faction is best played (the owner's strategy guide): card priorities,
 // technology paths, units, trading; it suggests, the personality mostly follows.
+// (0.91.47) the tutorial's set moves (ai_tutorial.cpp): only when Game::tutorial, rounds 1-3, computer players
+bool aiTutorialBot(const Game& g, int p);
+bool aiTutorialSystemOk(const Game& g, int p, int sys);
+bool aiTutorialMoveOk(const Game& g, int p, const std::vector<int>& move);
+void aiTutorialFixMove(const Game& g, int p, std::vector<int>& move);
+int aiTutorialWanted(const Game& g, int p);
+bool aiTutorialAnswer(const Game& g, const Decision& d, Rng& rng, Answer& out);
 int aiCustodiansInf(const Game& g, int p);  // influence the custodians cost this bot (6; the Winnu with bloodties: 0)
 bool aiCoreOn(const Game& g, int p);
 std::vector<int> aiCoreTechPlan(const Game& g, int p);  // technologies in the order the plan wants them
 float aiCoreTechBonus(const Game& g, int p, int tech);  // the plan's next steps + answers to the neighbours
 int aiResolveTech(const Game& g, int p, const char* key);  // a generic key -> this faction's own (dn2 -> sdn2), or -1
 void aiCoreApply(Style& st, const Game& g, int p);      // folds the core into the personality's style
+// (0.91.57, ai_core.cpp) the faction guide's dials for p (1 = as usual each); false without a guide
+bool aiGuideDials(const Game& g, int p, float* mecatol, float* aggression, float* expansion, float* deals);
+// (0.91.57, ai_plan.cpp) Game plans: each computer player's road to victory, from its faction, personality, the board and a
+// temperament rolled once per game; re-planned as the board changes. They turn the dials of its style (aiStyle).
+enum class GamePlan : int8_t { None = -1, Throne, Scholar, Expand, Conquest, Broker, Count };
+struct PlanInfo {
+    GamePlan plan = GamePlan::None;
+    int target = -1;        // Conquest: the neighbour whose planets it wants
+    float strength = 0.f;   // 0 Easy (no plan), 0.5 Normal, 1 Hard and up
+};
+PlanInfo aiPlan(const Game& g, int p);
+float aiPlanStrength(const Game& g, int p);
+void aiPlanApply(Style& st, const Game& g, int p);
+const char* aiPlanName(GamePlan k);  // "Mecatol Rex and Imperial", ...
+const char* aiPlanKey(GamePlan k);   // "throne", ... (TI4_PLANFORCE)
 bool aiCoreWarSuns(const Game& g, int p);               // build war suns when it can
 float aiCoreSliceBias(const Game& g, int p, int slice);  // 0.43.0: the expedition slices the guide pays with
 bool aiCoreExpeditionLater(const Game& g, int p);         // the guide starts the expedition in a later round

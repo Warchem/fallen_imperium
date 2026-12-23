@@ -46,7 +46,8 @@ std::vector<Group> of(const ti::Game& g, int p, int viewer);
 
 void drawPiece(Canvas& c, const Piece& pc, float cx, float cy, float size, uint32_t now, int alpha = 255);
 // The tray in the bottom right of the faction sheet.
-void drawTray(Canvas& c, const std::vector<Group>& gs, Rect r, uint32_t now, bool hover);
+// hint: the words at its top right (nullptr: "Y: open" / "click to open"; "" none)
+void drawTray(Canvas& c, const std::vector<Group>& gs, Rect r, uint32_t now, bool hover, const char* hint = nullptr);
 // The large view (full screen). Returns the height of its contents (for scrolling).
 int drawDetail(Canvas& c, const ti::Game& g, int p, const std::vector<Group>& gs, Rect r, uint32_t now, int scroll);
 

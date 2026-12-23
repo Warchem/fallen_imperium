@@ -168,7 +168,7 @@ void Rules::secondaryAbility(int q, int card) {
     if (sieve && !useAcq && !freeTrade && !heshPrit_) {
         std::vector<Option> opts;
         for (int16_t n : pl.notes)
-            if (noteOwner(n) != w) opts.push_back({n, std::string("Give ") + noteNameOf(G, n), ""});
+            if (noteOwner(n) != w) opts.push_back({n, std::string("Give ") + noteNameWhose(G, n), ""});
         if (!opts.empty()) {
             opts.push_back({-1, canPay ? "Spend a command token" : "Don't use the secondary", ""});
             const int n = fpick(q, Ab::BtNaalu, "Mindsieve: give " + pn(w) + " a promissory note instead of a command token?", opts);
@@ -689,18 +689,17 @@ void Rules::warfare(int p, bool primary) {
     const Player& pl = G.players[p];
     int home = pl.homeSystem;
     // one space dock in the home system
+    // (0.91.19, fixes 62, owner 2026-12-13: the Vuil'raith's Dimensional Tear produced "up to 9" on Acheron through Warfare - a
+    // dock with a PRODUCTION value of its own (Dimensional Tear I 5, II 7) doesn't add the planet's resources; as productionCapacity)
+    auto dockCap = [&](int x) { return dockProduction(G, p, x); };
     std::vector<Option> opts;
     for (int16_t x : G.systems[home].planets)
-        if (G.planets[x].units[p].count(UnitType::SpaceDock))
-            opts.push_back({x, planetName(x),
-                            "Up to " + std::to_string(planetResources(G, x) + unitDef(G, p, UnitType::SpaceDock).production) + " units"});
+        if (G.planets[x].units[p].count(UnitType::SpaceDock)) opts.push_back({x, planetName(x), "Up to " + std::to_string(dockCap(x)) + " units"});
     if (G.systems[home].space[p].count(UnitType::SpaceDock))
-        opts.push_back({-1, "Floating factory", "Up to " + std::to_string(unitDef(G, p, UnitType::SpaceDock).production) + " units"});
+        opts.push_back({-1, "Floating factory", "Up to " + std::to_string(dockCap(-1)) + " units"});
     if (opts.empty()) return;
     int c = opts.size() == 1 ? opts[0].id : pick(p, Tag::WarfareDock, "Warfare: produce at which space dock?", opts);
-    int cap = c >= 0 ? planetResources(G, c) + unitDef(G, p, UnitType::SpaceDock).production
-                     : unitDef(G, p, UnitType::SpaceDock).production;
-    production(p, home, cap, true);
+    production(p, home, dockCap(c), true);
 }
 
 // ------------------------------------------------------------------ 7 Technology

@@ -586,6 +586,87 @@ void cabalTentacles(uint16_t* buf, int bw, int bh, float px, float py, float pr,
     }
 }
 
+// (0.91.21, owner's pick 2026-12-13: "Reaching Dark") the Vuil'raith's Dimensional Tear in pixels: a jagged black hole round the
+// dock's planet, its edge in neon, six pale tentacles reaching out of it and drawing back - shaded from the palette's ramps
+// and dithered, as the home tile's tentacles. (px, py) from the tile's centre, pr the tear's radius, in the buffer's pixels.
+void reachingTear(uint16_t* buf, int bw, int bh, float px, float py, float pr, uint32_t now, float k) {
+    Pack& pk = pack();
+    static int skin = -2, dark = -2, neon = -2;
+    if (skin == -2) {
+        skin = rampId("lavender");
+        dark = rampId("rift");
+        neon = rampId("neonp");
+    }
+    if (skin < 0 || dark < 0) return;
+    const std::vector<uint16_t>& S = pk.ramps[size_t(skin)];
+    const std::vector<uint16_t>& D = pk.ramps[size_t(dark)];
+    const std::vector<uint16_t>* N = neon >= 0 ? &pk.ramps[size_t(neon)] : nullptr;
+    const float t = float(now % 120000u) / 1000.f;
+    const float cx = px + float(bw) / 2.f, cy = py + float(bh) / 2.f;
+    auto hash = [](uint32_t n) {
+        n = (n << 13) ^ n;
+        return float((n * (n * n * 15731u + 789221u) + 1376312589u) & 0x7fffffffu) / 2147483647.f;
+    };
+    // the hole: its edge's radius at an angle (jagged), black inside, a neon rim
+    auto edge = [&](float a) {
+        const float u = (a < 0.f ? a + 2.f * 3.14159265f : a) / (2.f * 3.14159265f) * 22.f;
+        const int i0 = int(u) % 22, i1 = (i0 + 1) % 22;
+        auto at = [&](int i) { return ((i % 2 ? 0.86f : 1.04f) + 0.12f * hash(uint32_t(i) * 11u)) * (1.f + 0.04f * std::sin(t * 1.3f + float(i))); };
+        const float f = u - std::floor(u);
+        return at(i0) * (1.f - f) + at(i1) * f;
+    };
+    const int R = int(pr * 1.3f) + 2;
+    for (int yy = int(cy) - R; yy <= int(cy) + R; ++yy)
+        for (int xx = int(cx) - R; xx <= int(cx) + R; ++xx) {
+            if (xx < 0 || yy < 0 || xx >= bw || yy >= bh) continue;
+            uint16_t& o = buf[size_t(yy) * size_t(bw) + size_t(xx)];
+            if (o == 0) continue;  // outside the tile
+            const float dx = (float(xx) + 0.5f - cx) / 1.18f, dy = (float(yy) + 0.5f - cy) / 0.9f;
+            const float d = std::sqrt(dx * dx + dy * dy) / std::max(1.f, pr), e = edge(std::atan2(dy, dx));
+            if (d < e - 0.08f) o = shadeIdx(D, 0.02f, bayer(xx, yy));
+            else if (d < e + 0.04f && N) o = shadeIdx(*N, 0.55f + 0.3f * std::sin(t * 2.f), bayer(xx, yy));
+        }
+    // the tentacles
+    for (int a6 = 0; a6 < 6; ++a6) {
+        const float dir = a6 % 2 ? 1.f : -1.f;
+        const float reach = 0.6f + 0.4f * (0.5f + 0.5f * std::sin(t * 0.55f + float(a6) * 1.9f));
+        const float len = pr * (1.25f + 0.5f * hash(uint32_t(a6) * 7u)) * reach;
+        const float a0 = float(a6) / 6.f * 2.f * 3.14159265f + 0.4f;
+        const int segs = std::max(10, int(len * 0.5f));
+        float x = cx + std::cos(a0) * pr * 0.62f, y = cy + std::sin(a0) * pr * 0.5f, a = a0;
+        const float w0 = std::max(1.2f, pr * 0.17f);
+        std::vector<float> sx, sy, sw;
+        for (int sg = 0; sg <= segs; ++sg) {
+            const float u = float(sg) / float(segs);
+            sx.push_back(x);
+            sy.push_back(y);
+            sw.push_back(std::max(0.6f * k, w0 * (1.f - u * 0.85f)));
+            a += (dir * (0.03f + 0.22f * u * u) + 0.06f * std::sin(t * 1.4f + u * 5.f + float(a6))) * (std::max(12.f, len * 0.5f) / float(segs));
+            x += std::cos(a) * len / float(segs);
+            y += std::sin(a) * len / float(segs);
+        }
+        for (int pass = 0; pass < 2; ++pass)  // the dark outline first, then the pale skin over it
+            for (size_t i = 0; i < sx.size(); ++i) {
+                const float w = sw[i] + (pass == 0 ? 0.6f * k : 0.f), s01 = float(i) / float(sx.size());
+                const int x0 = int(std::floor(sx[i] - w)), x1 = int(std::ceil(sx[i] + w)), y0 = int(std::floor(sy[i] - w)), y1 = int(std::ceil(sy[i] + w));
+                for (int yy = y0; yy <= y1; ++yy)
+                    for (int xx = x0; xx <= x1; ++xx) {
+                        if (xx < 0 || yy < 0 || xx >= bw || yy >= bh) continue;
+                        const float ddx = float(xx) + 0.5f - sx[i], ddy = float(yy) + 0.5f - sy[i];
+                        if (ddx * ddx + ddy * ddy > w * w) continue;
+                        uint16_t& o = buf[size_t(yy) * size_t(bw) + size_t(xx)];
+                        if (o == 0) continue;
+                        const float b = bayer(xx, yy);
+                        if (pass == 0) o = shadeIdx(D, 0.25f, b);
+                        else {
+                            const float lit = 0.45f + 0.45f * (-ddx * 0.6f - ddy * 0.8f) / std::max(0.5f * k, w) + 0.25f * (1.f - s01);
+                            o = shadeIdx(S, lit, b);
+                        }
+                    }
+            }
+    }
+}
+
 Comp& compose(const Tile& t, uint32_t now, uint32_t periodMs) {
     static std::unordered_map<uint64_t, Comp> cache;
     static uint32_t sweep = 0;
@@ -652,7 +733,7 @@ Comp& compose(const Tile& t, uint32_t now, uint32_t periodMs) {
     }
     if (t.lanes) drawLanes(cp.px.data(), t.lanes, now);
     static int wh[2][5] = {{-2}};
-    static int ion[2] = {-2}, tear = -2;
+    static int ion[2] = {-2};
     if (wh[0][0] == -2) {
         const char* k[5] = {"alpha", "beta", "gamma", "delta", "epsilon"};
         for (int i = 0; i < 5; ++i) {
@@ -661,7 +742,6 @@ Comp& compose(const Tile& t, uint32_t now, uint32_t periodMs) {
         }
         ion[0] = animId("ion_alpha");
         ion[1] = animId("ion_beta");
-        tear = animId("tear");
     }
     // wormholes and tokens first, planets over them (pieces are in design pixels: kK pixels each)
     const float fk = float(kK);
@@ -671,8 +751,8 @@ Comp& compose(const Tile& t, uint32_t now, uint32_t periodMs) {
             drawSprite(cp.px.data(), kW, kH, 0, 0, wh[big ? 1 : 0][p.id], p.x * fk, p.y * fk, p.r / (big ? 14.f : 9.f), now);
         } else if (p.kind == Piece::IonStorm && p.id >= 0 && p.id < 2) {
             drawSprite(cp.px.data(), kW, kH, 0, 0, ion[p.id], p.x * fk, p.y * fk, p.r / 19.5f, now);
-        } else if (p.kind == Piece::Tear) {
-            drawSprite(cp.px.data(), kW, kH, 0, 0, tear, p.x * fk, p.y * fk, p.r / 19.5f, now);
+        } else if (p.kind == Piece::Tear) {  // (0.91.21: "Reaching Dark" - the old red-slit sprite stays in the pack, unused)
+            reachingTear(cp.px.data(), kW, kH, p.x * fk, p.y * fk, p.r * fk, now, fk);
         }
     }
     static int station[2] = {-2, -2};

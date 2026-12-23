@@ -30,6 +30,7 @@
 #include "ui/theme.h"
 
 std::unique_ptr<Scene> makeGameScene(std::unique_ptr<GameSession> session);
+bool openTileOfGameScene(Scene* s, int sys);  // (app/scene_game.cpp, 0.91.25)
 namespace {
 void savePpmE(const Canvas& c, const std::string& path) {
     FILE* f = std::fopen(path.c_str(), "wb");
@@ -263,7 +264,9 @@ int legendPlayCheck(const std::string& outDir) {
     using namespace ti;
     Engine e;
     int a = -1, b = -1;
+    uint32_t mapSeed = 0;
     for (uint32_t seed = 7171; seed < 7300 && a < 0; ++seed) {  // a map with another legendary planet on it
+        mapSeed = seed;
         Setup s;
         s.players = 6;
         s.human = -1;
@@ -319,5 +322,73 @@ int legendPlayCheck(const std::string& outDir) {
     savePpmE(c, outDir + "/edict_tokens_open.ppm");
     g.players[1].edict = 0;
     std::printf("legendplay: %d legendary planets owned, %d cards in the play area: %s\n", found, listed, listed == found && found > 0 ? "OK" : "WRONG");
-    return listed == found && found > 0 ? 1 : 0;
+    // (0.91.25, GitHub #25: "Not possible to view what a legendary planet's action card does before a player has taken the planet")
+    // the same map on the real game screen (watched): the close-up of the legendary planet's system names its card in the corner,
+    // X shows the card over the tile (nobody controls the planet yet); the card must change a good part of the screen
+    bool tileOk = false;
+    {
+        std::unique_ptr<Platform> plat = makeHeadlessPlatform("", outDir);
+        Settings settings;
+        settings.setInt("ai_speed", 2);
+        App app(*plat, settings);
+        GameSession::savePath() = outDir + "/legendplay.ti4";
+        std::unique_ptr<GameSession> session(new GameSession());
+        Setup s;
+        s.players = 6;
+        s.human = -1;
+        s.autoplay = true;
+        s.seed = mapSeed;
+        s.draft = 0;
+        s.modules = kModCodex;
+        if (session->startNew(s)) {
+            const Game& g2 = session->game();
+            int sys = -1, pl = -1;
+            for (size_t x = 0; x < g2.planets.size() && sys < 0; ++x) {
+                const std::string k = kPlanets[g2.planets[x].def].key;
+                if (k == "mallice" || !*legendaryName(g2.planets[x].def) || !*legendaryText(g2.planets[x].def)) continue;
+                for (size_t y = 0; y < g2.systems.size() && sys < 0; ++y)
+                    for (int16_t q : g2.systems[y].planets)
+                        if (size_t(q) == x) sys = int(y), pl = int(x);
+            }
+            std::unique_ptr<Scene> scene = makeGameScene(std::move(session));
+            Input in;
+            Canvas c2(640, 480, 1.f);
+            uint32_t t = 1000;
+            auto frames = [&](int n, Btn b) {
+                for (int k = 0; k < n; ++k) {
+                    in.beginFrame();
+                    in.update(t);
+                    if (k == 0 && b != Btn::None) in.handle(b, true, t);
+                    scene->update(app, in, t);
+                    scene->draw(app, c2, t);
+                    if (k == 0 && b != Btn::None) {
+                        in.beginFrame();
+                        in.handle(b, false, t + 1);
+                    }
+                    t += 33;
+                }
+            };
+            frames(10, Btn::None);
+            if (sys >= 0 && openTileOfGameScene(scene.get(), sys)) {
+                frames(10, Btn::None);
+                savePpmE(c2, outDir + "/legendplay_tile.ppm");
+                const std::vector<uint32_t> before(c2.pixels(), c2.pixels() + size_t(c2.pw()) * size_t(c2.ph()));
+                frames(10, Btn::X);
+                savePpmE(c2, outDir + "/legendplay_tile_card.ppm");
+                size_t changed = 0;
+                for (size_t i = 0; i < before.size(); ++i) changed += before[i] != c2.pixels()[i];
+                frames(10, Btn::B);  // the card goes; the tile stays
+                savePpmE(c2, outDir + "/legendplay_tile_back.ppm");
+                size_t back = 0;
+                for (size_t i = 0; i < before.size(); ++i) back += before[i] != c2.pixels()[i];
+                const double k = double(changed) / double(before.size()), kb = double(back) / double(before.size());
+                tileOk = k > 0.15 && kb < k / 3;
+                std::printf("legendplay: the close-up of %s (%s): X shows %s - %.0f%% of the screen changed, back %.0f%%: %s\n",
+                            kPlanets[g2.planets[size_t(pl)].def].name, legendaryName(g2.planets[size_t(pl)].def),
+                            "its card", k * 100.0, kb * 100.0, tileOk ? "OK" : "WRONG");
+            } else
+                std::printf("legendplay: no legendary planet's system to open: WRONG\n");
+        }
+    }
+    return listed == found && found > 0 && tileOk ? 1 : 0;
 }

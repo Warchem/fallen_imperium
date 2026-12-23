@@ -104,8 +104,8 @@ bool deviates(const Game& g, int p) {
     int pct = 10;
     switch (Arch(archNow(g, p))) {
         case Arch::Chaotic: pct = 35; break;
-        case Arch::Opportunist:
-        case Arch::Swindler: pct = 20; break;
+        case Arch::Opportunist: pct = 20; break;
+        case Arch::Swindler: pct = int(aiTune("swdev", 20.f)); break;
         case Arch::Betrayer: pct = 15; break;
         default: break;
     }
@@ -250,6 +250,16 @@ float aiCoreTechBonus(const Game& g, int p, int tech) {
     if (ships >= 6 && is("pds2")) v += 1.5f;                                                       // a fleet at the door
     if (ships >= 6 && is("md_base")) v += 1.f;
     return v;
+}
+
+bool aiGuideDials(const Game& g, int p, float* mecatol, float* aggression, float* expansion, float* deals) {
+    const FactionGuide* f = guideOf(g, p);
+    if (!f) return false;
+    if (mecatol) *mecatol = f->mecatol;
+    if (aggression) *aggression = f->aggression;
+    if (expansion) *expansion = f->expansion;
+    if (deals) *deals = f->deals;
+    return true;
 }
 
 void aiCoreApply(Style& st, const Game& g, int p) {

@@ -372,6 +372,16 @@ void Rules::persEndOfTurn(int p) {
 }
 
 void Rules::persRoundEnd() {
+    // (0.91.55, deal memory) a refused demand nobody acted on by the end of the next round was a bluff
+    for (int p = 0; p < G.numPlayers; ++p) {
+        if (G.players[size_t(p)].human) continue;
+        Personality& pe = G.players[size_t(p)].pers;
+        for (int q = 0; q < G.numPlayers && q < 8; ++q)
+            if (pe.pendRound[size_t(q)] > 0 && G.round >= pe.pendRound[size_t(q)] + 1) {
+                pe.bluffs[size_t(q)] = int8_t(std::min(100, pe.bluffs[size_t(q)] + 1));
+                pe.pendRound[size_t(q)] = 0;
+            }
+    }
     for (int p = 0; p < G.numPlayers; ++p) {
         if (!isBot(G, p) || G.players[p].eliminated) continue;
         Personality& pe = G.players[p].pers;
@@ -422,6 +432,11 @@ void Rules::persMoveNear(int p, int sys) {
 
 void Rules::persCombatStart(int att, int def, int sys, int planet) {
     if (att >= G.numPlayers || def >= G.numPlayers) return;  // (Thunder's Edge: a fight with neutral units isn't personal)
+    if (att >= 0 && att < 8 && def >= 0 && !G.players[size_t(def)].human && G.players[size_t(def)].pers.pendRound[size_t(att)] > 0) {
+        Personality& pe = G.players[size_t(def)].pers;  // (0.91.55, deal memory) the demand we refused was carried out
+        pe.carried[size_t(att)] = int8_t(std::min(100, pe.carried[size_t(att)] + 1));
+        pe.pendRound[size_t(att)] = 0;
+    }
     if (planet < 0) {
         persShips_[0] = G.systems[sys].space[att].nonFighterShips();
         persShips_[1] = G.systems[sys].space[def].nonFighterShips();
@@ -464,6 +479,11 @@ void Rules::persControl(int planet, int old, int p) {
         }
     }
     if (old < 0 || old == p) return;
+    if (p >= 0 && p < 8 && old < G.numPlayers && !G.players[size_t(old)].human && G.players[size_t(old)].pers.pendRound[size_t(p)] > 0) {
+        Personality& pe = G.players[size_t(old)].pers;  // (0.91.55, deal memory) a planet taken: the refused demand carried out
+        pe.carried[size_t(p)] = int8_t(std::min(100, pe.carried[size_t(p)] + 1));
+        pe.pendRound[size_t(p)] = 0;
+    }
     bfEvent(old, p, 3.f);  // a planet taken from a bot (with or without a fight)
     if (isBot(G, p)) {
         Personality& pe = G.players[p].pers;
@@ -487,6 +507,11 @@ float threatSting(const Game& g, int bot) {
 }  // namespace
 
 void Rules::persDealRefused(const Deal& d) {
+    // (0.91.55, deal memory) a refused demand: watched until the end of the next round - carried out or a bluff
+    if (d.threat >= 0 && d.to >= 0 && d.to < G.numPlayers && d.from >= 0 && d.from < 8 && !G.players[size_t(d.to)].human) {
+        Personality& pe = G.players[size_t(d.to)].pers;
+        if (pe.pendRound[size_t(d.from)] == 0) pe.pendRound[size_t(d.from)] = int8_t(G.round);
+    }
     if (isBot(G, d.from)) G.players[d.from].pers.refused[d.to] = int8_t(std::min(100, G.players[d.from].pers.refused[d.to] + 1));
     bfEvent(d.from, d.to, 1.f);
     // (owner 2026-11-15, fixes 28 - B-Factors drive the betrayals the engine hands out, so old games keep the old ones) a
@@ -495,6 +520,28 @@ void Rules::persDealRefused(const Deal& d) {
 }
 
 void Rules::persDealMade(const Deal& d) {
+    // (0.91.55, deal memory) what each computer player handed over: its own notes (its Ceasefire on its own, not swapped for the
+    // other's), and a demand paid
+    bool ownNote[2] = {false, false};
+    for (int side = 0; side < 2; ++side) {
+        const int b = side ? d.to : d.from, o = side ? d.from : d.to;
+        if (b < 0 || b >= G.numPlayers || o < 0 || o >= G.numPlayers || o >= 8 || G.players[size_t(b)].human) continue;
+        const DealSide& gave = side ? d.get : d.give;
+        const DealSide& got = side ? d.give : d.get;
+        if (gave.note < 0 || noteOwner(gave.note) != b) continue;
+        Personality& pe = G.players[size_t(b)].pers;
+        ownNote[side] = true;
+        pe.notesSold[size_t(o)] = int8_t(std::min(100, pe.notesSold[size_t(o)] + 1));
+        if (noteType(gave.note) == kNoteCeasefire && !(got.note >= 0 && got.note == makeNote(o, kNoteCeasefire))) {
+            pe.cfSold[size_t(o)] = int8_t(std::min(100, pe.cfSold[size_t(o)] + 1));
+            pe.cfSoldRound[size_t(o)] = int8_t(G.round);
+        }
+    }
+    if (d.threat >= 0 && d.to >= 0 && d.to < G.numPlayers && d.from >= 0 && d.from < 8 && !G.players[size_t(d.to)].human) {
+        Personality& pe = G.players[size_t(d.to)].pers;
+        pe.paid[size_t(d.from)] = int8_t(std::min(100, pe.paid[size_t(d.from)] + 1));
+        pe.paidRound[size_t(d.from)] = int8_t(G.round);
+    }
     // (owner 2026-11-15) a demand paid under a threat is not a fair deal: the bot that gave in holds a grudge (and
     // remembers it - attitudeScore), no trust gained; the one who threatened gets no credit either (fixes 28: see above)
     if (d.threat >= 0 && G.fixes >= 28) {
@@ -514,11 +561,16 @@ void Rules::persDealMade(const Deal& d) {
         const float received = side ? give : get, paid = side ? get : give;
         if (!d.contract()) {
             bfChange(b, o, -1.f);
-        } else if (received >= paid + 2.f) {  // a gift: -1 per trade good's worth
-            bfChange(b, o, -(received - paid));
-            pe.gifts[o] = int8_t(std::min(100, pe.gifts[o] + int(received - paid)));
         } else {
-            bfChange(b, o, -2.f);  // a fair deal
+            // (fixes 64, deal memory) one of its own notes sold to them again: less goodwill each time (buying the same Ceasefire
+            // over and over doesn't make friends)
+            const float again = G.fixes >= 64 && ownNote[side] ? 1.f / float(std::max(1, int(pe.notesSold[o]))) : 1.f;
+            if (received >= paid + 2.f) {  // a gift: -1 per trade good's worth
+                bfChange(b, o, -(received - paid) * again);
+                pe.gifts[o] = int8_t(std::min(100, pe.gifts[o] + int(received - paid)));
+            } else {
+                bfChange(b, o, -2.f * again);  // a fair deal
+            }
         }
     }
     // Pass their note on (betrayal): we handed a target's note to someone else
@@ -530,6 +582,15 @@ void Rules::persDealMade(const Deal& d) {
         if (pe.target >= 0 && pe.kind == int8_t(Betrayal::TradeAwayNote) && noteOwner(note) == pe.target && o != pe.target)
             betrayalDone(b, true);
     }
+}
+
+// (0.91.55, deal memory) holder played owner's Ceasefire: owner's move into the system was stopped
+void Rules::persCeasefire(int owner, int holder) {
+    if (owner < 0 || owner >= G.numPlayers || holder < 0 || holder >= G.numPlayers || holder >= 8 || G.players[size_t(owner)].human) return;
+    Personality& pe = G.players[size_t(owner)].pers;
+    pe.cfUsed[size_t(holder)] = int8_t(std::min(100, pe.cfUsed[size_t(holder)] + 1));
+    pe.cfUsedRound[size_t(holder)] = int8_t(G.round);
+    if (G.fixes >= 64) bfEvent(owner, holder, 2.f);  // (it stings a little)
 }
 
 void Rules::persOffered(const Deal& d) {

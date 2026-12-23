@@ -1751,7 +1751,7 @@ bool Rules::ds4Action(int p, Ab ab) {
                         std::vector<Option> pay;
                         if (ql.tradeGoods > 0) pay.push_back({0, "1 trade good", ""});
                         if (ql.commodities >= 2) pay.push_back({1, "2 commodities", ""});
-                        for (int16_t nt : ql.notes) pay.push_back({100 + nt, noteNameOf(G, nt), noteOwner(nt) == p ? "Their own note, back to them." : "A promissory note."});
+                        for (int16_t nt : ql.notes) pay.push_back({100 + nt, noteNameWhose(G, nt), noteOwner(nt) == p ? "Their own note, back to them." : "A promissory note."});
                         if (pay.empty()) continue;
                         const int c = pay.size() == 1 ? pay[0].id : fpick(q, Ab::DsPutrivPay, "Debts Come Due: what do you give " + pn(p) + "?", pay);
                         if (c == 0) {
@@ -1772,7 +1772,7 @@ bool Rules::ds4Action(int p, Ab ab) {
                     if (ql.tradeGoods > 0) opts.push_back({0, "1 trade good", ""});
                     if (ql.commodities >= 2) opts.push_back({1, "2 commodities", ""});
                     for (int16_t n : ql.notes)
-                        if (noteOwner(n) != p) opts.push_back({100 + n, noteNameOf(G, n), "A promissory note."});
+                        if (noteOwner(n) != p) opts.push_back({100 + n, noteNameWhose(G, n), "A promissory note."});
                     if (opts.empty()) continue;
                     const int c = opts.size() == 1 ? opts[0].id : fpick(q, Ab::DsPutrivPay, "Debts Come Due: what do you give " + pn(p) + "?", opts);
                     if (c == 0) {

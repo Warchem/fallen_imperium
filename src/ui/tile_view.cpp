@@ -2,6 +2,7 @@
 #include "ui/superweapon_ui.h"
 #include "ui/pharadn_ui.h"
 #include "ui/tile_view.h"
+#include "ui/tear.h"
 
 #include <algorithm>
 #include <cmath>
@@ -9,6 +10,7 @@
 #include <cstring>
 
 #include "engine/query.h"
+#include "engine/tf.h"
 #include "gfx/font.h"
 #include "ui/cards.h"
 #include "ui/decor_tiles.h"
@@ -682,6 +684,15 @@ void drawUnit(Canvas& c, UnitType t, float cx, float cy, float size, uint32_t co
 
 // ------------------------------------------------------------------ the tile
 // Where the expanded view puts planet i of n (offsets from the centre, R = corner radius).
+// (0.91.21) the planet has a space dock of a player whose docks are Dimensional Tears (the Vuil'raith; in Twilight's Fall, that card's owner)
+static bool tearDock(const Game& g, int sys, const PlanetState& ps) {
+    for (int q = 0; q < g.numPlayers; ++q)
+        if (ps.units[size_t(q)].count(UnitType::SpaceDock) && !g.players[size_t(q)].eliminated &&
+            (tfOn(g) ? dimensionalTearOf(g, sys, q) : isFaction(g, q, "cabal")))
+            return true;
+    return false;
+}
+
 static void planetPlace(int np, int i, bool nexus, bool mecatol, float R, float& px, float& py, float& pr) {
     px = 0.f;
     py = -R * 0.3f;
@@ -751,10 +762,12 @@ void draw(Canvas& c, const Game& g, int sys, Rect area, uint32_t now, const Comb
                 ++kk;
             }
         }
+        int tearAt = -1;
         if (dimensionalTear(g, sys)) {
             retro::Piece p;
             p.kind = retro::Piece::Tear;
             p.r = retro::kArtR * 0.3f;
+            tearAt = int(t.pieces.size());
             t.pieces.push_back(p);
         }
         const int np = int(s.planets.size());
@@ -770,6 +783,12 @@ void draw(Canvas& c, const Game& g, int sys, Rect area, uint32_t now, const Comb
             p.r *= k;
             p.dim = ps.exhausted;
             t.pieces.push_back(p);
+            // (0.91.21, owner's pick 2026-12-13) the tear under the space dock's planet, as the printed token under the dock
+            if (tearAt >= 0 && tearDock(g, sys, ps)) {
+                t.pieces[size_t(tearAt)].x = p.x;
+                t.pieces[size_t(tearAt)].y = p.y;
+                t.pieces[size_t(tearAt)].r = p.r * tear::kRadius;
+            }
         }
         if (!art) t.pieces.clear();
         if (vfSpecial) voidfall::draw(c, t, cx, cy, R, now);
@@ -781,6 +800,14 @@ void draw(Canvas& c, const Game& g, int sys, Rect area, uint32_t now, const Comb
         decor::fractureLook(c, std::atoi(d.key + 8), cx, cy, R, now, true);
     } else {
         drawBackground(c, d, s.home, s.home >= 0 ? pcol(g, s.home) : 0, cx, cy, R, now, s.def);
+        if (dimensionalTear(g, sys))  // (0.91.21) the Vuil'raith's tear round their dock's planet
+            for (size_t i = 0; i < s.planets.size(); ++i) {
+                const PlanetState& ps = g.planets[size_t(s.planets[i])];
+                if (ps.destroyed || !tearDock(g, sys, ps)) continue;
+                float px, py, pr;
+                planetPlace(int(s.planets.size()), int(i), nexus, !std::strcmp(kPlanets[size_t(ps.def)].key, "mr"), R, px, py, pr);
+                tear::draw(c, cx + px, cy + py, pr * tear::kRadius, now, 0, true);
+            }
     }
 
     if (s.breach) drawBreachMark(c, cx, cy, R, s.breach == 2, now);  // Crimson Rebellion's breach (Thunder's Edge)

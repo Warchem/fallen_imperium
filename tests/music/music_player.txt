@@ -6,6 +6,8 @@ press DOWN
 wait 2
 press DOWN
 wait 2
+press DOWN
+wait 2
 press A
 wait 5
 press DOWN

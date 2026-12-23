@@ -157,6 +157,9 @@ std::vector<int> moveUnitsOnly(const std::vector<int>& plan);              // th
 // before fixes 22, and the bots' own planning since (the game allows it from fixes 22; the extra ships are removed
 // right after the move - fixes 22 alone waited for a combat there)
 std::string checkMovePlan(const Game& g, int p, int active, const std::vector<int>& data, bool allowStrand = false, bool fleetStrict = false);
+// (0.91.39, fixes 63, GitHub #28) whether this move's automatic routes are the old way (a gravity rift before the +move), because
+// the rift-free ways with the +move fall short for the other ships
+bool movePlanOldRoutes(const Game& g, int p, int active, const std::vector<int>& data, bool allowStrand = false);
 std::string strandWarning(const Game& g, int p, int active, const std::vector<int>& data);
 // 0.58.5: a legal move that takes the active system over the fleet pool - what happens then ("" when it doesn't)
 std::string fleetOverWarning(const Game& g, int p, int active, const std::vector<int>& data);
@@ -1428,6 +1431,7 @@ private:
     void negotiate(int p, int partner);
     void negotiateWith(int p, int q);  // (negotiate, after Black Market Dealings may have been played)
     void finishDeal(const Deal& d, int r, bool original);
+    void takenBack(const Deal& d);  // (0.91.27, online) the sender took the offer back before it was answered
     void refusedEffects(const Deal& d);
     bool executeDeal(const Deal& d);
     void breakPromise(Promise& p, const std::string& how);
@@ -1466,6 +1470,7 @@ private:
     void persControl(int planet, int oldOwner, int p);
     void persDealRefused(const Deal& d);
     void persDealMade(const Deal& d);
+    void persCeasefire(int owner, int holder);  // (0.91.55) holder played owner's Ceasefire against them (deal memory)
     void persOffered(const Deal& d);
     void persPromise(const Promise& p, bool kept);
     void persLoanUnpaid(int by, int to);

@@ -362,10 +362,16 @@ protected:
         const Player& p = g_.players[human_];
         if (!p.hasTech(t) && (p.assimX == t || p.assimY == t)) {
             col = theme::green;
-            return p.assimX == t ? "Copied (Valefar X)" : "Copied (Valefar Y)";
+            return p.assimX == t ? "Copied (X)" : "Copied (Y)";  // (0.91.25: the token's mark is beside it; the longer one was cut)
         }
         if (p.hasTech(t)) {
             col = p.techExhausted(t) ? theme::dim : theme::green;
+            // (0.91.25, GitHub #24) the Nekro's Valefar Assimilator X / Y: which technology its token is on
+            const bool vx = !std::strcmp(kTechs[t].key, "vax"), vy = !std::strcmp(kTechs[t].key, "vay");
+            if (vx || vy) {
+                const int on = vx ? p.assimX : p.assimY;
+                return on >= 0 ? std::string("Owned \xC2\xB7 on ") + kTechs[on].name : std::string("Owned \xC2\xB7 not placed yet");
+            }
             return p.techExhausted(t) ? "Owned (exhausted)" : "Owned";
         }
         if (canResearchNow(g_, human_, t)) {
@@ -434,6 +440,19 @@ protected:
             valefarMark(c, r.x + r.w - 30, r.y + 30, v, 30);
             drawTextAligned(c, FONT_XS, r.x, r.y + r.h - 16, r.w - 14, Align::Right,
                             std::string("Valefar Assimilator ") + v + " is on this technology (the Nekro use it too).", rgb(255, 170, 160));
+        }
+        // (0.91.25, GitHub #24) the Valefar Assimilator X / Y card itself: the technology its token is on, and whose
+        const bool vx = !std::strcmp(d.key, "vax"), vy = !std::strcmp(d.key, "vay");
+        if ((vx || vy) && human_ >= 0 && g_.players[size_t(human_)].hasTech(t)) {
+            const int on = vx ? g_.players[size_t(human_)].assimX : g_.players[size_t(human_)].assimY;
+            std::string line = std::string("Token ") + (vx ? "X" : "Y") + ": ";
+            if (on < 0) line += "not placed yet - it goes on the next faction technology you copy.";
+            else {
+                line += std::string("on ") + kTechs[on].name;
+                if (kTechs[on].faction >= 0) line += std::string(" (") + kFactions[kTechs[on].faction].name + ")";
+                line += ".";
+            }
+            drawTextAligned(c, FONT_XS, r.x, r.y + r.h - 16, r.w - 14, Align::Right, line, rgb(255, 170, 160));
         }
         return;
         detailFrame(c, r, tc);

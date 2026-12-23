@@ -12,18 +12,21 @@
 #include <set>
 
 #include "engine/deal.h"
+#include "engine/personality.h"
 #include "engine/rules.h"
 
 namespace ti {
 
 namespace {
-void dealEvent(Engine& E, int type, int p, int other, const std::string& text) {
+// (0.91.55) label: the speaker's line on the deal card when its deal memory decided it (dealMemoryLine), else ""
+void dealEvent(Engine& E, int type, int p, int other, const std::string& text, const std::string& label = std::string()) {
     Event e;
     e.kind = EventKind::Deal;
     e.card = int16_t(type);
     e.player = int8_t(p);
     e.other = int8_t(other);
     e.text = text;
+    e.label = label;
     E.emit(std::move(e));
 }
 }  // namespace
@@ -136,7 +139,9 @@ int Rules::askResponse(int q, const Deal& deal, bool allowCounter) {
             if (o.id == a.picks[0]) return o.enabled ? "" : o.detail;
         return "Not one of the options.";
     };
-    return E.ask(std::move(d)).picks[0];
+    const Answer a = E.ask(std::move(d));
+    if (a.picks[0] == 0 && a.data.size() == 1 && a.data[0] == kDealTakeBack) return 3;  // (0.91.27) the sender took it back
+    return a.picks[0];
 }
 
 void Rules::recordDeal(const Deal& d, int result) {
@@ -179,19 +184,30 @@ void Rules::negotiateWith(int p, int q) {
     dealEvent(E, kDealOffered, p, q, pn(p) + " offers " + pn(q) + " a deal: " + dealText(G, d));
     persOffered(d);
     int r = askResponse(q, d, true);
+    if (r == 3) {  // (0.91.27) taken back before they answered: no deal, and not a refusal
+        takenBack(d);
+        return;
+    }
     if (r == 2) {
         Deal c;
         Deal base = d;
         if (askDeal(q, p, Tag::DealCounter, &base, c)) {
-            dealEvent(E, kDealCountered, q, p, pn(q) + " counters: " + dealText(G, c));
+            dealEvent(E, kDealCountered, q, p, pn(q) + " counters: " + dealText(G, c),
+                      dealMemoryLine(G, q, d, uint32_t(G.round) * 7919u + uint32_t(G.log.size())));  // (0.91.55)
             int r2 = askResponse(p, c, false);
-            finishDeal(c, r2, false);
+            if (r2 == 3) takenBack(c);
+            else finishDeal(c, r2, false);
             if (r2 != 1) refusedEffects(d);  // the original demand was not met either
             return;
         }
         r = 0;
     }
     finishDeal(d, r, true);
+}
+
+void Rules::takenBack(const Deal& d) {
+    recordDeal(d, 4);
+    dealEvent(E, kDealDeclined, d.from, d.to, pn(d.from) + " takes back the offer to " + pn(d.to) + ".");
 }
 
 void Rules::finishDeal(const Deal& d, int r, bool original) {
@@ -207,8 +223,9 @@ void Rules::finishDeal(const Deal& d, int r, bool original) {
         return;
     }
     recordDeal(d, 2);
-    persDealRefused(d);
-    dealEvent(E, kDealDeclined, d.to, d.from, pn(d.to) + " declines " + pn(d.from) + "'s offer.");
+    const std::string why = dealMemoryLine(G, d.to, d, uint32_t(G.round) * 7919u + uint32_t(G.log.size()));  // (0.91.55, before the
+    persDealRefused(d);                                                                                          //  refusal is noted)
+    dealEvent(E, kDealDeclined, d.to, d.from, pn(d.to) + " declines " + pn(d.from) + "'s offer.", why);
     if (original) refusedEffects(d);
 }
 

@@ -14,6 +14,7 @@
 
 #include "ai/ai_internal.h"
 #include "engine/data.h"
+#include "engine/deal.h"
 #include "engine/personality.h"
 #include "engine/query.h"
 
@@ -307,6 +308,44 @@ const AiOp& aiOp(const Game& g, int p) {
         v = std::min(v, kVP * aiTune("ophomecap", 1.5f));  // (about one objective's worth)
         cands.push_back({kOpHome, hs, defenderOf(g, p, hs), v});
     }
+    // (0.91.59, owner 2026-12-22: "Go ahead and do the next AI change as you see fit" - the livelier late game) Invade: another
+    // player's planets (not a home - kOpHome - nor Mecatol Rex) taken by a campaign: ships and the ground forces for the landing
+    // gathered over turns. 0.91.57's sims: from round 4 a bot's fleets stood next to such planets with no ground forces in reach
+    // (9,931 times against 2,382 landings it could plan, in 20 games) - its carriers empty at the front (1.3 of 1.7), the
+    // ground forces at home (5.2) - so planets changed hands 1-2 times a round. The operation's gathering brings the loaded
+    // carriers forward and its Plan Ahead builds the infantry (and a carrier) near the target.
+    if (!early && g.round >= int(aiTune("opinvround", 3.f)) && aiTune("opinvade", 1.f) > 0.f) {
+        const PlanInfo plan = aiPlan(g, p);
+        int leader = -1;  // (the points leader among the others)
+        for (int q = 0; q < g.numPlayers; ++q)
+            if (q != p && !g.players[size_t(q)].eliminated && (leader < 0 || g.players[size_t(q)].vp > g.players[size_t(leader)].vp)) leader = q;
+        const auto& play = g.players[size_t(p)].notesInPlay;
+        for (size_t s = 0; s < g.systems.size(); ++s) {
+            const SystemState& ss = g.systems[s];
+            if (ss.home >= 0 || int(s) == g.mecatol() || ss.isHyperlane() || ss.offBoard) continue;
+            int q = -1;
+            float v = 0.f;
+            for (int16_t pl : ss.planets) {
+                const PlanetState& ps = g.planets[size_t(pl)];
+                if (ps.owner < 0 || ps.owner == p || ps.destroyed) continue;
+                q = ps.owner;
+                const PlanetDef& d = kPlanets[ps.def];
+                v += float(planetResources(g, pl)) + float(planetInfluence(g, pl)) * 0.8f + 0.8f + (d.skip != TechColor::None ? 1.f : 0.f) +
+                     (d.legendary ? 2.f : 0.f);
+            }
+            if (q < 0 || g.players[size_t(q)].eliminated || aiPromiseForbids(g, p, int(s)) || aiCeasefireStops(g, p, int(s))) continue;
+            if (std::find(play.begin(), play.end(), int16_t(makeNote(q, kNoteSupportThrone))) != play.end()) continue;  // (a point lost)
+            bool pact = false;
+            for (const Promise* pr : activePromises(g, p, q))
+                if (pr->kind == PromiseKind::NoAttack || (pr->kind == PromiseKind::LetPass && pr->target == int(s))) pact = true;
+            if (pact || groundNeed(g, p, int(s)) > int(aiTune("opinvgf", 7.f))) continue;
+            v *= aiTune("opinvade", 1.f);
+            if (plan.plan == GamePlan::Conquest && plan.target == q) v *= 1.f + 0.6f * plan.strength;  // (its plan's target)
+            if (q == leader && g.players[size_t(q)].vp > g.players[size_t(p)].vp) v *= 1.2f;   // (the leader: worth slowing)
+            if (S.on) v *= std::max(0.6f, std::min(1.5f, S.aggression)) * std::max(0.5f, std::min(1.5f, S.vs[size_t(q)]));
+            cands.push_back({kOpInvade, int(s), defenderOf(g, p, int(s)), v});
+        }
+    }
     if (early) cands.erase(std::remove_if(cands.begin(), cands.end(), [](const Cand& c) { return c.kind != kOpCustodians; }), cands.end());
     static const bool debug = std::getenv("TI4_OPDEBUG") != nullptr;  // (test only)
     float bestScore = 0;
@@ -319,7 +358,8 @@ const AiOp& aiOp(const Game& g, int p) {
         o.value = c.value;
         o.dist = movesTo(g, p, c.target);
         if (c.foe >= 0) o.theirs = g.systems[size_t(c.target)].space[size_t(c.foe)];
-        if (o.theirs.ships() == 0 && c.kind != kOpStyx && c.kind != kOpCustodians) continue;  // (no fleet to beat: the planner's own landing plans do it)
+        if (o.theirs.ships() == 0 && c.kind != kOpStyx && c.kind != kOpCustodians && c.kind != kOpInvade)
+            continue;  // (no fleet to beat: the planner's own landing plans do it - but not a campaign's ground forces: Invade)
         o.gfNeed = groundNeed(g, p, c.target);
         const Muster m = muster(g, p, c.target, o.dist);
         for (int tr = 0; tr < 3; ++tr) o.tier[tr] = m.tier[tr];
@@ -340,7 +380,10 @@ const AiOp& aiOp(const Game& g, int p) {
         }
         // worth: the prize, how sure the whole gathering would be, how far along it is (what is in place already
         // counts: the operation sticks once begun)
-        const float score = c.value * std::min(1.f, o.oddsLater / 0.8f) * (aiTune("opbase", 0.5f) + o.readiness);
+        float score = c.value * std::min(1.f, o.oddsLater / 0.8f) * (aiTune("opbase", 0.5f) + o.readiness);
+        // (0.91.59) an invasion near our ships first - and so the same one from look to look while nothing is gathered yet
+        if (c.kind == kOpInvade)
+            score *= 1.f + aiTune("opinvnear", 0.08f) * std::min(4.f, float(m.ships[0]) + 0.5f * float(m.ships[1]) + 0.25f * float(m.ships[2]));
         if (debug)
             std::fprintf(stderr, "op cand p%d r%d kind %d target %s foe %d value %.1f ships %d/%d/%d (ready %d) odds %.2f/%.2f/%.2f readiness %.2f score %.1f\n",
                          p, int(g.round), c.kind, kSystems[g.systems[size_t(c.target)].def].name, c.foe, c.value, m.ships[0], m.ships[1], m.ships[2],
@@ -348,6 +391,7 @@ const AiOp& aiOp(const Game& g, int p) {
         if (score <= bestScore) continue;
         bestScore = score;
         o.strike = o.oddsReady >= aiTune("opneed", 0.65f) && canActivate(g, p, c.target);
+        if (c.kind == kOpInvade && m.ready.groundForces() < o.gfNeed) o.strike = false;  // (0.91.59: the landing's ground forces too)
         if (c.kind == kOpMecatol) o.watch = aiOpWatchers(g, p, o, m.ready);
         op = o;
     }
@@ -656,6 +700,11 @@ float aiOpReadinessAfter(const Game& g, int p, const AiOp& op, int sys, const st
             if (unitDef(g, p, t).capacity > 0 && (riderTo < 0 || to < riderTo)) riderTo = to;
         }
     }
+    int capIn = 0, riders = 0;  // (the room the moving ships bring, and what rides in it)
+    for (size_t i = 0; i + 3 < move.size(); i += 4) {
+        const UnitType t = UnitType(move[i + 2]);
+        if (move[i + 1] < 0 && isShip(t) && t != UnitType::Fighter) capIn += move[i + 3] * unitDef(g, p, t).capacity;
+    }
     for (size_t i = 0; i + 3 < move.size(); i += 4) {
         const UnitType t = UnitType(move[i + 2]);
         if (!(t == UnitType::Fighter || isGroundForce(t))) continue;
@@ -664,6 +713,17 @@ float aiOpReadinessAfter(const Game& g, int p, const AiOp& op, int sys, const st
         const int was = from >= 0 && from < int(op.tierAt.size()) ? op.tierAt[size_t(from)] : -1;
         if (was >= 0) tier[was].remove(as, k);
         if (riderTo >= 0) tier[riderTo].add(as, k);
+        riders += k;
+    }
+    // (0.91.59) a transport arriving where our ground forces wait with no ship to carry them (home, most often): they ride
+    // from here on the next move - the fetch counts for the gathering too
+    if (op.kind == kOpInvade && sys != op.target && riderTo >= 0 && sys < int(op.tierAt.size()) && op.tierAt[size_t(sys)] < 0 &&
+        aiTune("opfetch", 1.f) > 0.f) {
+        int spare = g.systems[size_t(sys)].space[size_t(p)].groundForces();
+        for (int16_t pl : g.systems[size_t(sys)].planets)
+            if (g.planets[size_t(pl)].owner == p) spare += std::max(0, g.planets[size_t(pl)].units[size_t(p)].groundForces() - 1);
+        const int k = std::min(spare, capIn - riders);
+        if (k > 0) tier[riderTo].add(UnitType::Infantry, k);
     }
     return aiOpReadinessOf(g, p, op, tier);
 }

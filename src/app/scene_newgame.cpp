@@ -35,6 +35,8 @@
 using namespace ti;
 
 std::unique_ptr<Scene> makeGameScene(std::unique_ptr<GameSession> session);
+std::unique_ptr<Scene> makeHostLobbyScene(const ti::Setup& s, const std::vector<int>& friendSeats, const std::vector<std::string>& labels,
+                                          const std::string& hostLabel);  // (0.91.19, scene_online.cpp)
 std::unique_ptr<Scene> makeEventsScene();  // scene_title.cpp (0.36.0): the galactic events list
 
 namespace {
@@ -107,7 +109,7 @@ struct SeatSetup {
 
 class NewGameScene : public Scene {
 public:
-    explicit NewGameScene(bool twilight = false) : twilight_(twilight) {
+    explicit NewGameScene(bool twilight = false, bool online = false) : twilight_(twilight), online_(online) {
         std::vector<int> fs;
         for (int f = 0; f < kFactionCount; ++f)
             if (kFactions[f].source != Source::ThundersEdge && kFactions[f].source != Source::Discordant &&
@@ -153,6 +155,12 @@ public:
         const int bottom = std::max(0, southernmostSeat(players_, layout()));
         seats_[size_t(bottom)].human = true;
         seats_[size_t(bottom)].color = myColor_;
+        if (online_) seats_[size_t((bottom + 1) % players_)].human = true;  // (0.91.19) a friend's seat to begin with
+    }
+    // (0.91.19) a seat as the online lobby shows it: "Seat 2 - Sol" / "Seat 2 - Random faction"
+    std::string seatLabel(int i) const {
+        const SeatSetup& st = seats_[size_t(i)];
+        return "Seat " + std::to_string(i + 1) + " - " + (st.faction < 0 ? std::string("Random faction") : choiceName(st.faction, st.tribunii));
     }
 
     // ---------------------------------------------------------------- the faction menu
@@ -180,7 +188,10 @@ public:
     void change(int step) {
         SeatSetup& s = seats_[size_t(seatSel_)];
         switch (Col(colSel_)) {
-            case kWho: s.human = !s.human; break;
+            case kWho:
+                if (online_ && seatSel_ == primary()) break;  // (0.91.19) the host's own seat stays theirs
+                s.human = !s.human;
+                break;
             case kFaction: {  // Random, then the factions in name order, skipping ones other seats took
                 const int count = int(factions_.size());
                 const int n = count + 1;
@@ -249,9 +260,8 @@ public:
         if (in.pressed(Btn::Right)) colSel_ = (colSel_ + 1) % kCols;
         if (in.pressed(Btn::A)) {
             if (colSel_ == kFaction) openPicker();  // 0.28.2 (owner): the faction picker
-            else if (colSel_ == kColour || ((colSel_ == kLevel || colSel_ == kPers) && !seats_[size_t(seatSel_)].human)) {
-                if (!(colSel_ == kPers && seats_[size_t(seatSel_)].level >= kAiLevelAI)) openOpt();
-            }
+            else if ((colSel_ == kLevel || colSel_ == kPers) && !seats_[size_t(seatSel_)].human) openOpponent(colSel_ == kLevel ? 0 : 1);  // (0.91.37)
+            else if (colSel_ == kColour) openOpt();
             else change(1);
         }
         if (in.pressed(Btn::Y)) change(-1);
@@ -313,6 +323,10 @@ public:
         }
         if (optOpen_) {  // (0.61.4) the colour / difficulty / personality window
             updateOpt(in);
+            return;
+        }
+        if (oppOpen_) {  // (0.91.37) the Opponent window
+            updateOpponent(in);
             return;
         }
         if (menuOpen_) {
@@ -411,7 +425,9 @@ public:
         s.fog = fog_ && !watch ? 1 : 0;                 // (0.89.88) fog of war: for the people at the table (watching: none)
         s.modules = (s.modules & ~ti::kModBlueReverie) | (brOn_ ? ti::kModBlueReverie : 0);  // (0.85.3: by the unlocks, not a box)
         s.brMask = brMask_;
-        if (s.modules & ti::kModThundersEdge) {  // galactic events (0.36.0): only the playable ones
+        // (0.91.55, owner 2026-12-21: "Twilights Fall shouldn't have galactic events (it conflicts with some elements of the game
+        // mode)") none in Twilight's Fall - the engine keeps them off too (Rules::tfSetupGame)
+        if ((s.modules & ti::kModThundersEdge) && !twilight_) {  // galactic events (0.36.0): only the playable ones
             const int ev = app.settings().getInt("events", 0);
             for (int k = 0; k < ti::kEventCount; ++k)
                 if (((ev >> k) & 1) && ti::galacticEvent(k).done) s.events |= 1 << k;
@@ -444,6 +460,22 @@ public:
             }
         }
         s.aiLevel = int(std::max_element(levelCount, levelCount + kLevelCount) - levelCount);  // the most common one
+        if (online_) {  // (0.91.19) the lobby: friends join with the code, then the game starts there
+            std::vector<int> friends;
+            std::vector<std::string> labels;
+            for (int i = 0; i < players_; ++i)
+                if (seats_[size_t(i)].human && i != s.human) {
+                    friends.push_back(i);
+                    labels.push_back(seatLabel(i));
+                }
+            if (friends.empty()) {
+                error_ = "Make at least one seat a Friend: Factions & seats, then A on Who.";
+                return;
+            }
+            error_.clear();
+            app.push(makeHostLobbyScene(s, friends, labels, seatLabel(s.human)));
+            return;
+        }
         // (0.80.11) rival commanders you have beaten: their personality, their name, their grudge from your Career games - and their
         // own faction when the seat's is Random and it's free
         for (int i = 0; i < players_; ++i) {
@@ -494,7 +526,8 @@ public:
                 lv = kLevels[l];
             }
         if (kinds > 1) lv = "mixed";
-        std::string who = h == 0 ? "computer only (watch)" : h == 1 ? "you + " + std::to_string(players_ - 1) + " computer"
+        std::string who = online_ ? "you + " + std::to_string(h - 1) + (h == 2 ? " friend + " : " friends + ") + std::to_string(players_ - h) + " computer"
+                          : h == 0 ? "computer only (watch)" : h == 1 ? "you + " + std::to_string(players_ - 1) + " computer"
                                                                     : std::to_string(h) + " people (hot-seat) + " +
                                                                           std::to_string(players_ - h) + " computer";
         return who + (players_ - h > 0 ? " - " + lv : std::string());
@@ -508,10 +541,10 @@ public:
     // on the highlighted cell (a click just under the Confirm button opened the faction picker); cells, rows and buttons still take it
     bool bareClickIsA(float x, float y) const override {
         (void)x, (void)y;
-        return !(menuOpen_ || pickerOpen_ || optOpen_);
+        return !(menuOpen_ || pickerOpen_ || optOpen_ || oppOpen_);
     }
     bool animating() const override {
-        if (pending_ != nullptr || retro::on() || retro::hd() || optOpen_ || (menuOpen_ && onConfirm_)) return true;
+        if (pending_ != nullptr || retro::on() || retro::hd() || optOpen_ || oppOpen_ || (menuOpen_ && onConfirm_)) return true;
         if (menuOpen_)  // (0.62.0) a seat in one of the new colours: its swatch moves
             for (int i = 0; i < players_; ++i)
                 if (seats_[size_t(i)].color >= 0 && pcolours::animated(seats_[size_t(i)].color)) return true;
@@ -535,7 +568,10 @@ public:
             c.fillRoundRect(240, 18, 160, 30, 10, rgb(10, 4, 18), 170);
             c.fillRoundRect(40, 368, 560, 20, 8, rgb(10, 4, 18), 175);
         }
-        drawTextAligned(c, FONT_LG, 0, 22, 640, Align::Center, twilight_ ? "Twilight's Fall" : "New game", theme::gold);
+        drawTextAligned(c, FONT_LG, 0, 22, 640, Align::Center, twilight_ ? "Twilight's Fall" : online_ ? "Host an online game" : "New game", theme::gold);
+        if (online_)  // (0.91.19)
+            drawTextAligned(c, FONT_XS, 0, 44, 640, Align::Center, "In Factions & seats, A on Who makes a seat a friend's. Then Invite friends: they join with a code.",
+                            rgb(150, 200, 230));
         if (twilight_ && twilightSaved_)  // (0.89.91) starting replaces the saved Twilight's Fall game (casual and league saves stay)
             drawTextAligned(c, FONT_XS, 0, 44, 640, Align::Center, "Starting replaces your saved Twilight's Fall game", rgb(240, 190, 110));
         Rect r{100, 58, 440, 284};  // (0.63.0: five rows - the rest went into the windows)
@@ -580,7 +616,8 @@ public:
         Rect b{r.x + (r.w - 180) / 2, y + 10, 180, 40};
         if (!covered) hits::add(b, [this]() { sel_ = kStart; });
         c.fillRoundRect(b.x, b.y, b.w, b.h, 10, sel ? theme::gold : theme::panelHi);
-        drawTextAligned(c, FONT_LG, b.x, b.y + 8, b.w, Align::Center, watch ? "Watch game" : "Start game", sel ? theme::black : theme::text);
+        drawTextAligned(c, FONT_LG, b.x, b.y + 8, b.w, Align::Center, online_ ? "Invite friends" : watch ? "Watch game" : "Start game",
+                        sel ? theme::black : theme::text);
         drawTextAligned(c, FONT_XS, 0, 372, 640, Align::Center,
                         keyLabel("A") + " on a row opens its window: the player count and its map, the seats, the galaxy, game options.",
                         theme::faint);
@@ -596,6 +633,7 @@ public:
                 drawPicker(c, now);
             }
             if (optOpen_) drawOpt(c, now);  // (0.61.4)
+            if (oppOpen_) drawOpponent(c, now);  // (0.91.37)
             return;
         }
         drawHintBar(c, {{"\xE2\x97\x80\xE2\x96\xB6", "Change"}, {"A", "Open"}, {"START", watch ? "Watch" : "Begin"}, {"B", "Back"}});
@@ -701,7 +739,7 @@ public:
                 if (popSel_ == 2 && (step || a)) speed_ = (speed_ + (step < 0 ? 3 : 1)) % 4;
                 // (0.88.2, owner: "Codex: let's move it" - from Modules) Thunder's Edge brings the Codex with it: no switch then
                 if (popSel_ == 3 && (step || a) && !teOn_) codexFlip_ = true;
-                if (popSel_ == 4 && a && teOn_) openEvents_ = true;  // the galactic events list (Thunder's Edge)
+                if (popSel_ == 4 && a && teOn_ && !twilight_) openEvents_ = true;  // the galactic events list (Thunder's Edge)
                 if (popSel_ == 5 && (step || a)) fog_ = !fog_;                     // (0.89.88) fog of war
                 if (popSel_ == 6 && twilight_ && (step || a)) veiled_ = !veiled_;  // (0.89.1) the Veiled Heart variant
                 break;
@@ -959,6 +997,7 @@ public:
     // each, and the chosen row explained in a box under the list - room for more rules later (Codex updates and the
     // galactic events came here from the Modules screen)
     std::string eventsValue() const {
+        if (twilight_) return "Not in Twilight's Fall";  // (0.91.55)
         if (!teOn_) return "Needs Thunder's Edge";
         int k = 0;
         for (int e = 0; e < ti::kEventCount; ++e)
@@ -1049,7 +1088,7 @@ public:
         y += tf ? 17 : 20;
         const bool codex = teOn_ || (modules_ & ti::kModCodex);
         optionRow(c, Rect{rx, y, rw, rh}, 3, "Codex updates", teOn_ ? "On with Thunder's Edge" : codex ? "On" : "Off", !teOn_, false);
-        optionRow(c, Rect{rx, y + gap, rw, rh}, 4, "Galactic events", eventsValue(), teOn_, true);
+        optionRow(c, Rect{rx, y + gap, rw, rh}, 4, "Galactic events", eventsValue(), teOn_ && !tf, !tf);
         optionRow(c, Rect{rx, y + 2 * gap, rw, rh}, 5, "Fog of war", fog_ ? "On" : "Off", true, false);  // (0.89.88)
         y += 3 * gap;
         if (tf) {
@@ -1091,7 +1130,9 @@ public:
                 break;
             case 4:
                 head = "Galactic events";
-                text = teOn_ ? "Optional rules that change the whole game, from Thunder's Edge. A opens the list to tick them one by one."
+                text = twilight_ ? "Not used in Twilight's Fall: the galactic events clash with its own rules (the kings, splices and "
+                                   "edicts), so a Twilight's Fall game is always played without them."
+                     : teOn_ ? "Optional rules that change the whole game, from Thunder's Edge. A opens the list to tick them one by one."
                              : "Optional rules that change the whole game. They come with Thunder's Edge: tick it on the Modules screen "
                                "first.";
                 break;
@@ -1124,7 +1165,7 @@ public:
         }
         popDone(c, Rect{r.x + r.w / 2 - 70, r.y + 380, 140, 30}, popRows() - 1);
         c.fillRect(0, 446, 640, 34, rgb(5, 8, 16));
-        drawHintBar(c, {{"D-PAD", "Move"}, {"\xE2\x97\x80\xE2\x96\xB6", "Change"}, {"A", popSel_ == popRows() - 1 ? "Done" : popSel_ == 4 ? "Open the list" : "Change"},
+        drawHintBar(c, {{"D-PAD", "Move"}, {"\xE2\x97\x80\xE2\x96\xB6", "Change"}, {"A", popSel_ == popRows() - 1 ? "Done" : popSel_ == 4 && !twilight_ ? "Open the list" : "Change"},
                         {"B", "Done"}});
     }
 
@@ -1444,7 +1485,8 @@ public:
                 }
                 drawText(c, FONT_SMB, tx, ty, fitText(FONT_SMB, text, x + w - tx - 4), colour);
             };
-            std::string who = !s.human ? "Computer" : i == me ? "You" : "Person " + std::to_string(++personNo);
+            std::string who = !s.human ? "Computer" : i == me ? (online_ ? "You (host)" : "You")
+                              : online_ ? "Friend " + std::to_string(++personNo - 1) : "Person " + std::to_string(++personNo);
             cell(kWho, who, s.human ? theme::text : theme::dim);
             if (modules_ & ti::kModTwilight) cell(kFaction, "Starting draft", theme::dim, -1);  // (0.89.0) Twilight's Fall deals the kings in play
             else cell(kFaction, choiceName(s.faction, s.tribunii), s.faction < 0 ? theme::dim : theme::gold, s.faction);
@@ -1486,9 +1528,10 @@ public:
         std::string info;
         switch (onConfirm_ ? kCols : Col(colSel_)) {
             case kWho:
-                info = s.human ? (seatSel_ == me ? "You play this seat."
-                                                 : "Another person plays this seat at the same device (hot-seat): the game asks you to pass it over before their turns.")
-                               : "The computer plays this seat.";
+                info = s.human ? (seatSel_ == me ? (online_ ? "You play this seat, and your computer hosts the game." : "You play this seat.")
+                                  : online_ ? "A friend plays this seat on their own computer, after joining with your code."
+                                            : "Another person plays this seat at the same device (hot-seat): the game asks you to pass it over before their turns.")
+                               : online_ ? "The computer plays this seat (on your computer, the host's)." : "The computer plays this seat.";
                 break;
             case kFaction:
                 if (s.faction < 0) info = "A random faction (never one another seat picked).";
@@ -1805,6 +1848,353 @@ public:
         c.fillRect(0, 446, 640, 34, rgb(5, 8, 16));  // (the table's own hints don't show through)
         drawHintBar(c, {{"\xE2\x96\xB2\xE2\x96\xBC", "Choose"}, {"A", "Take it"}, {"B", "Back"}});
     }
+    // ---------------------------------------------------------------- (0.91.37) the Opponent window
+    // (owner 2026-12-16, the draft "looks fine"; approved 12-08: "one window per computer seat: difficulty, personality and rival
+    // commander together"; rivals not yet beaten stay hidden; pointing only highlights, nothing scrolls under the pointer) A on a
+    // computer seat's Difficulty or Personality. The difficulty buttons on top (focus 0), then the cards of the open tab (focus 1):
+    // Personality - Random and the ten; Rival commanders - one league at a time (L2 / R2), the ones you have beaten. A rival keeps
+    // their own personality (the Personality tab shows it locked); the A.I. difficulty has none (both tabs greyed).
+    static uint32_t archColour(int a) {
+        static const uint32_t kCol[10] = {rgb(120, 170, 255), rgb(110, 210, 170), rgb(236, 96, 80),  rgb(200, 90, 200),  rgb(220, 170, 90),
+                                          rgb(240, 200, 90),  rgb(170, 150, 240), rgb(255, 130, 60), rgb(110, 190, 120), rgb(240, 110, 170)};
+        return a >= 0 && a < 10 ? kCol[a] : theme::dim;
+    }
+    void oppFill() {  // the shown league's beaten rivals
+        oppRivals_.clear();
+        if (oppLeague_ < 0 || oppLeague_ >= int(oppLeagues_.size())) return;
+        for (const league::RivalDef* r : commanders_)
+            if (oppLeagues_[size_t(oppLeague_)] == r->league) oppRivals_.push_back(r);
+    }
+    int oppCards() const { return oppTab_ == 0 ? 1 + int(Arch::Count) : int(oppRivals_.size()); }
+    void oppSelectCurrent() {  // the card for what the seat has now
+        const SeatSetup& s = seats_[size_t(oppSeat_)];
+        oppSel_ = 0;
+        if (oppTab_ == 0) {
+            const league::RivalDef* r = s.commander.empty() ? nullptr : league::rival(s.commander);
+            oppSel_ = r ? r->arch + 1 : s.arch + 1;
+        } else {
+            for (size_t k = 0; k < oppRivals_.size(); ++k)
+                if (oppRivals_[k]->id == s.commander) oppSel_ = int(k);
+        }
+        oppSel_ = std::max(0, std::min(std::max(0, oppCards() - 1), oppSel_));
+    }
+    void openOpponent(int focus) {
+        oppSeat_ = seatSel_;
+        oppOpen_ = true;
+        commanders_ = leaguerun::commanders();
+        oppLeagues_.clear();
+        for (const league::LeagueDef* d : league::all())
+            for (const league::RivalDef* r : commanders_)
+                if (r->league && !std::strcmp(r->league, d->id)) {
+                    oppLeagues_.push_back(d->id);
+                    break;
+                }
+        const SeatSetup& s = seats_[size_t(oppSeat_)];
+        oppLeague_ = 0;
+        oppTab_ = 0;
+        if (const league::RivalDef* r = s.commander.empty() ? nullptr : league::rival(s.commander))
+            for (size_t k = 0; k < oppLeagues_.size(); ++k)
+                if (oppLeagues_[k] == r->league) oppLeague_ = int(k), oppTab_ = 1;
+        oppFill();
+        oppSelectCurrent();
+        oppFocus_ = s.level >= kAiLevelAI ? 0 : focus;
+    }
+    int rivalSeat(const std::string& id) const {  // the other seat a rival sits at (-1 none)
+        for (int i = 0; i < players_; ++i)
+            if (i != oppSeat_ && seats_[size_t(i)].commander == id) return i;
+        return -1;
+    }
+    void oppTake() {
+        SeatSetup& s = seats_[size_t(oppSeat_)];
+        if (oppTab_ == 0) {
+            s.arch = oppSel_ - 1;
+            s.commander.clear();
+        } else {
+            if (oppSel_ < 0 || oppSel_ >= int(oppRivals_.size())) return;
+            const league::RivalDef* r = oppRivals_[size_t(oppSel_)];
+            if (rivalSeat(r->id) >= 0) {
+                audio::play(audio::Sfx::Back);
+                return;
+            }
+            s.commander = r->id;
+            s.arch = r->arch;
+        }
+        oppOpen_ = false;
+        audio::play(audio::Sfx::Confirm);
+    }
+    void oppSetLevel(int l) {
+        SeatSetup& s = seats_[size_t(oppSeat_)];
+        s.level = std::max(0, std::min(kLevelCount - 1, l));
+        if (s.level >= kAiLevelAI) s.commander.clear();  // (the A.I. difficulty plays with no personality, so no rival either)
+        audio::play(audio::Sfx::Toggle);
+    }
+    void updateOpponent(const Input& in) {
+        SeatSetup& s = seats_[size_t(oppSeat_)];
+        const bool ai = s.level >= kAiLevelAI;
+        const bool rivals = !oppLeagues_.empty();
+        if (oppTabClick_ >= 0) {
+            if (!ai && (oppTabClick_ == 0 || rivals)) oppTab_ = oppTabClick_, oppFocus_ = 1, oppSelectCurrent();
+            oppTabClick_ = -1;
+        }
+        if (oppLevelClick_ >= 0) {
+            oppSetLevel(oppLevelClick_);
+            oppLevelClick_ = -1;
+        }
+        if (oppLeagueClick_ != 0 && oppTab_ == 1 && rivals) {
+            oppLeague_ = (oppLeague_ + oppLeagueClick_ + int(oppLeagues_.size())) % int(oppLeagues_.size());
+            oppFill();
+            oppSelectCurrent();
+        }
+        oppLeagueClick_ = 0;
+        if (!ai && rivals && (in.pressed(Btn::L1) || in.pressed(Btn::R1))) {
+            oppTab_ ^= 1;
+            oppFocus_ = 1;
+            oppSelectCurrent();
+            audio::play(audio::Sfx::Toggle);
+        }
+        if (oppTab_ == 1 && rivals && (in.pressed(Btn::L2) || in.pressed(Btn::R2))) {
+            oppLeague_ = (oppLeague_ + (in.pressed(Btn::R2) ? 1 : int(oppLeagues_.size()) - 1)) % int(oppLeagues_.size());
+            oppFill();
+            oppSelectCurrent();
+            audio::play(audio::Sfx::Toggle);
+        }
+        const int n = oppCards();
+        if (oppFocus_ == 0) {
+            if (in.pressed(Btn::Left)) oppSetLevel((s.level + kLevelCount - 1) % kLevelCount);
+            if (in.pressed(Btn::Right)) oppSetLevel((s.level + 1) % kLevelCount);
+            if (in.pressed(Btn::Down) && !(s.level >= kAiLevelAI) && n > 0) oppFocus_ = 1;
+            if (in.pressed(Btn::A) || in.pressed(Btn::Start)) {
+                oppOpen_ = false;
+                audio::play(audio::Sfx::Confirm);
+                return;
+            }
+        } else if (n > 0) {
+            const int col = oppSel_ % 3;
+            if (in.pressed(Btn::Left)) oppSel_ = col == 0 ? std::min(n - 1, oppSel_ + 2) : oppSel_ - 1;
+            if (in.pressed(Btn::Right)) oppSel_ = col == 2 || oppSel_ + 1 >= n ? oppSel_ - col : oppSel_ + 1;
+            if (in.pressed(Btn::Up)) {
+                if (oppSel_ < 3) oppFocus_ = 0;
+                else oppSel_ -= 3;
+            }
+            if (in.pressed(Btn::Down) && oppSel_ + 3 < n) oppSel_ += 3;
+            if (in.pressed(Btn::A) || in.pressed(Btn::Start)) {
+                oppTake();
+                return;
+            }
+        }
+        if (in.pressed(Btn::B) || in.pressed(Btn::Menu)) {
+            oppOpen_ = false;
+            audio::play(audio::Sfx::Back);
+        }
+    }
+    void drawOpponent(Canvas& c, uint32_t now) {
+        const SeatSetup& s = seats_[size_t(oppSeat_)];
+        const bool ai = s.level >= kAiLevelAI;
+        const league::RivalDef* seated = s.commander.empty() ? nullptr : league::rival(s.commander);
+        hits::clear();  // (the table under the window doesn't take the mouse)
+        hits::addBackdrop(Rect{0, 0, 640, 446}, [this] { oppOpen_ = false; });
+        c.fillRect(0, 0, 640, 480, rgb(0, 0, 0), 130);
+        const Rect W{16, 12, 608, 428};
+        c.fillRect(W.x + 4, W.y + 5, W.w, W.h, rgb(0, 0, 0), 120);
+        drawPanel(c, W, rgb(12, 16, 30), theme::gold, 10, 250);
+        hits::addBlock(W);
+        const int L = W.x + 14, R = W.x + W.w - 14, IW = R - L;
+        drawText(c, FONT_MDB, L, W.y + 9, "Opponent - seat " + std::to_string(oppSeat_ + 1), theme::gold);
+        const std::string who = ai ? "no personality" : seated ? std::string(seated->name) : s.arch < 0 ? "Random personality" : kArchetypes[s.arch].name;
+        drawTextAligned(c, FONT_SM, L, W.y + 11, IW, Align::Right, std::string(kLevels[s.level]) + "  \xC2\xB7  " + who, theme::dim);
+        // the difficulty
+        drawText(c, FONT_XS, L, W.y + 34, "DIFFICULTY", theme::faint);
+        const int pw = (IW - 4 * 6) / kLevelCount;
+        for (int l = 0; l < kLevelCount; ++l) {
+            const Rect b{L + l * (pw + 6), W.y + 48, pw, 24};
+            const bool on = l == s.level, foc = on && oppFocus_ == 0;
+            c.fillRoundRect(b.x, b.y, b.w, b.h, 7, on ? rgb(34, 44, 72) : theme::panel, 245);
+            c.frameRoundRect(b.x, b.y, b.w, b.h, 7, foc ? theme::gold : on ? theme::goldDim : theme::border, 1);
+            drawTextAligned(c, FONT_SMB, b.x, b.y + 5, b.w, Align::Center, kLevels[l], on ? levelColour(l) : mix(levelColour(l), theme::panel, 90));
+            hits::addAction(b, [this, l] { oppLevelClick_ = l; });
+        }
+        drawText(c, FONT_XS, L, W.y + 78, kLevelInfo[s.level], theme::dim);
+        // the tabs
+        const bool rivals = !oppLeagues_.empty();
+        int tx = L;
+        for (int t = 0; t < (rivals ? 2 : 1); ++t) {
+            const bool on = t == oppTab_;
+            const std::string lab = t == 0 ? "PERSONALITY" : "RIVAL COMMANDERS";
+            const uint32_t col = ai ? theme::faint : on ? theme::gold : theme::dim;
+            drawText(c, FONT_SMB, tx, W.y + 98, lab, col);
+            int w = textWidth(FONT_SMB, lab);
+            if (t == 1) {
+                const std::string n = std::to_string(commanders_.size());
+                const int bw = textWidth(FONT_XS, n) + 14;
+                c.fillRoundRect(tx + w + 6, W.y + 97, bw, 14, 7, on && !ai ? rgb(40, 34, 18) : theme::panelHi);
+                drawTextAligned(c, FONT_XS, tx + w + 6, W.y + 99, bw, Align::Center, n, on && !ai ? theme::gold : theme::dim);
+                w += bw + 6;
+            }
+            if (on && !ai) c.fillRect(tx, W.y + 113, w, 2, theme::gold);
+            hits::addAction(Rect{tx - 4, W.y + 94, w + 8, 22}, [this, t] { oppTabClick_ = t; });
+            tx += w + 24;
+        }
+        if (rivals && !ai) drawTextAligned(c, FONT_XS, L, W.y + 99, IW, Align::Right, "L1 / R1  switch", theme::faint);
+        c.hline(L, R, W.y + 116, theme::border);
+        const int detailY = W.y + W.h - 100;
+        if (ai) {  // the A.I. difficulty: no personality, no rival
+            drawTextAligned(c, FONT_SM, L, W.y + 180, IW, Align::Center, "The A.I. difficulty plays only to win: it has no personality,", theme::dim);
+            drawTextAligned(c, FONT_SM, L, W.y + 198, IW, Align::Center, "so no rival commander can sit here. Pick another difficulty for them.", theme::dim);
+        } else if (oppTab_ == 0) {
+            const int cw = (IW - 2 * 8) / 3, ch = 43, gap = 6;
+            for (int k = 0; k < 1 + int(Arch::Count); ++k) {
+                const Rect r{L + (k % 3) * (cw + 8), W.y + 124 + (k / 3) * (ch + gap), cw, ch};
+                const bool sel = k == oppSel_ && oppFocus_ == 1;
+                const bool locked = seated && k == seated->arch + 1;
+                const bool cur = seated ? locked : k == s.arch + 1;
+                c.fillRoundRect(r.x, r.y, r.w, r.h, 7, sel ? rgb(34, 44, 72) : theme::panel, 245);
+                if (sel) {
+                    const float pulse = 0.5f + 0.5f * std::sin(float(now % 1500) / 1500.f * 6.2831853f);
+                    c.frameRoundRect(r.x, r.y, r.w, r.h, 7, mix(theme::goldDim, theme::gold, int(pulse * 255)), 1);
+                } else {
+                    c.frameRoundRect(r.x, r.y, r.w, r.h, 7, cur ? theme::goldDim : theme::border, 1);
+                }
+                const uint32_t ac = k == 0 ? theme::dim : archColour(k - 1);
+                c.fillCircle(float(r.x + 20), float(r.y + r.h / 2), 11.5f, mix(ac, theme::black, 170));
+                c.ring(float(r.x + 20), float(r.y + r.h / 2), 11.5f, 1.2f, ac);
+                drawTextAligned(c, FONT_SMB, r.x + 9, r.y + r.h / 2 - 7, 22, Align::Center, k == 0 ? "?" : std::string(1, kArchetypes[k - 1].name[0]), ac);
+                const std::string name = k == 0 ? "Random" : kArchetypes[k - 1].name;
+                drawText(c, FONT_SMB, r.x + 39, r.y + 6, name, sel ? theme::text : rgb(200, 205, 220));
+                static const char* const kShort[10] = {"Agendas and fair deals",      "Ceasefires and alliances", "Big fleets, all-out attack",
+                                                       "Alliances it means to break", "Promises freely, keeps some", "Trade and economy first",
+                                                       "Kind to the weak only",       "Races for Mecatol Rex",    "Fortifies its own slice",
+                                                       "A new archetype every round"};  // (Arch's order; the full line below)
+                const std::string sub = k == 0 ? (s.level == 3 ? "Any but Rusher and Chaotic" : "Any of the ten") : kShort[k - 1];
+                drawText(c, FONT_XS, r.x + 39, r.y + 24, fitText(FONT_XS, sub, r.w - 46 - (locked ? 16 : 0)), sel ? theme::dim : theme::faint);
+                if (locked) {  // the seated rival's own personality: a small padlock
+                    const float px = float(r.x + r.w - 14), py = float(r.y + 12);
+                    c.ring(px, py - 2.f, 3.f, 1.3f, theme::gold);
+                    c.fillRoundRect(int(px - 4.5f), int(py - 0.5f), 9, 7, 1, theme::gold);
+                }
+                hits::add(r, [this, k] { oppSel_ = k, oppFocus_ = 1; });
+            }
+            // the highlighted card, in full
+            drawPanel(c, Rect{L, detailY, IW, 92}, theme::panel, theme::border, 8, 245);
+            const int k = oppSel_;
+            const uint32_t ac = k == 0 ? theme::dim : archColour(k - 1);
+            c.fillCircle(float(L + 32), float(detailY + 34), 18.f, mix(ac, theme::black, 170));
+            c.ring(float(L + 32), float(detailY + 34), 18.f, 1.4f, ac);
+            drawTextAligned(c, FONT_LG, L + 14, detailY + 22, 36, Align::Center, k == 0 ? "?" : std::string(1, kArchetypes[k - 1].name[0]), ac);
+            drawText(c, FONT_MDB, L + 62, detailY + 8, k == 0 ? "Random personality" : kArchetypes[k - 1].name, theme::text);
+            std::string text = k == 0 ? std::string(s.level == 3 ? "Any archetype but Rusher and Chaotic (Competitive bots)." : "Any of the ten archetypes.") +
+                                            " Hidden from you until the end of round 3: you learn it by watching how they play."
+                                      : std::string(kArchetypes[k - 1].blurb) + ". You see it when the archetypes are revealed at the end of round 3.";
+            const bool lockedCard = seated && k == seated->arch + 1;
+            if (lockedCard)
+                text = std::string(seated->name) + " sits here and is always a " + kArchetypes[seated->arch].name + ". Taking another card takes " +
+                       seated->name + " off the seat.";
+            else if (seated)
+                text = (k == 0 ? std::string("Any archetype, hidden until the end of round 3.") : std::string(kArchetypes[k - 1].blurb) + ".") +
+                       " Taking it takes " + seated->name + " (always a " + kArchetypes[seated->arch].name + ") off the seat.";
+            int ly = detailY + 30;
+            for (const std::string& l : wrapText(FONT_SM, text, IW - 76)) {
+                if (ly > detailY + 74) break;
+                drawText(c, FONT_SM, L + 62, ly, l, lockedCard ? theme::gold : theme::dim);
+                ly += 15;
+            }
+            if (rivals && !seated) drawText(c, FONT_XS, L + 62, detailY + 76, "Or one of the rival commanders you have beaten in the Career: R1.", theme::faint);
+        } else {
+            // the league: a bar with its name, how many are beaten, a pip per league (L2 / R2 or click)
+            const league::LeagueDef* lg = league::find(oppLeagues_[size_t(oppLeague_)]);
+            const Rect bar{L, W.y + 122, IW, 24};
+            drawPanel(c, bar, theme::panel, theme::border, 7, 245);
+            drawText(c, FONT_SMB, bar.x + 10, bar.y + 5, "\xE2\x97\x80", theme::dim);
+            drawTextAligned(c, FONT_SMB, bar.x, bar.y + 5, bar.w - 10, Align::Right, "\xE2\x96\xB6", theme::dim);
+            hits::addAction(Rect{bar.x, bar.y, 26, bar.h}, [this] { oppLeagueClick_ = -1; });
+            hits::addAction(Rect{bar.x + bar.w - 26, bar.y, 26, bar.h}, [this] { oppLeagueClick_ = 1; });
+            const uint32_t lc = lg ? lg->color : theme::gold;
+            c.fillCircle(float(bar.x + 37), float(bar.y + 12), 5.f, lc);
+            const std::string lname = lg ? lg->name : "League";
+            drawText(c, FONT_SMB, bar.x + 48, bar.y + 5, lname, theme::text);
+            const int all = int(league::rivalsOf(oppLeagues_[size_t(oppLeague_)]).size()), left = std::max(0, all - int(oppRivals_.size()));
+            drawText(c, FONT_XS, bar.x + 56 + textWidth(FONT_SMB, lname), bar.y + 7,
+                     std::to_string(oppRivals_.size()) + " beaten" + (left ? "  \xC2\xB7  " + std::to_string(left) + " more to beat in the Career" : "  \xC2\xB7  all of them"),
+                     left ? theme::dim : theme::gold);
+            const int np = int(oppLeagues_.size());
+            for (int k = 0; k < np; ++k) {
+                const league::LeagueDef* d = league::find(oppLeagues_[size_t(k)]);
+                const float px = float(bar.x + bar.w - 32 - (np - 1 - k) * 13), py = float(bar.y + 12);
+                const uint32_t col = d ? d->color : theme::dim;
+                if (k == oppLeague_) {
+                    c.fillCircle(px, py, 4.5f, col);
+                    c.ring(px, py, 5.f, 1.f, theme::text);
+                } else {
+                    c.fillCircle(px, py, 3.f, mix(col, theme::black, 110));
+                }
+                hits::addAction(Rect{int(px) - 6, int(py) - 8, 12, 16}, [this, k] { oppLeagueClick_ = k - oppLeague_; }, hits::Light::Round);
+            }
+            // the league's beaten rivals, three across
+            const int cw = (IW - 2 * 6) / 3, ch = 38, gap = 5;
+            for (size_t k = 0; k < oppRivals_.size() && k < 12; ++k) {
+                const league::RivalDef* r = oppRivals_[k];
+                const Rect rr{L + int(k % 3) * (cw + gap), W.y + 152 + int(k / 3) * (ch + gap), cw, ch};
+                const bool sel = int(k) == oppSel_ && oppFocus_ == 1;
+                const int elsewhere = rivalSeat(r->id);
+                const bool here = s.commander == r->id;
+                c.fillRoundRect(rr.x, rr.y, rr.w, rr.h, 6, sel ? rgb(34, 44, 72) : theme::panel, 245);
+                if (sel) {
+                    const float pulse = 0.5f + 0.5f * std::sin(float(now % 1500) / 1500.f * 6.2831853f);
+                    c.frameRoundRect(rr.x, rr.y, rr.w, rr.h, 6, mix(theme::goldDim, theme::gold, int(pulse * 255)), 1);
+                } else {
+                    c.frameRoundRect(rr.x, rr.y, rr.w, rr.h, 6, here ? theme::goldDim : theme::border, 1);
+                }
+                const int f = r->faction && *r->faction ? findFaction(r->faction) : -1;
+                if (f >= 0) drawFactionIcon(c, f, rr.x + 5, rr.y + 4, 30, elsewhere >= 0 ? 110 : 255);
+                drawText(c, FONT_SMB, rr.x + 40, rr.y + 5, fitText(FONT_SMB, r->name, rr.w - 46),
+                         elsewhere >= 0 ? theme::faint : sel ? theme::gold : rgb(200, 160, 70));
+                const std::string sub = elsewhere >= 0 ? "Already at seat " + std::to_string(elsewhere + 1)
+                                                       : std::string(r->arch >= 0 ? kArchetypes[r->arch].name : "Hidden") + " \xC2\xB7 " +
+                                                             (f >= 0 ? factionShortName(f) : "?");
+                drawText(c, FONT_XS, rr.x + 40, rr.y + 21, fitText(FONT_XS, sub, rr.w - 46), elsewhere >= 0 ? theme::faint : theme::dim);
+                hits::add(rr, [this, k] { oppSel_ = int(k), oppFocus_ = 1; });
+            }
+            // the highlighted rival, in full
+            drawPanel(c, Rect{L, detailY, IW, 92}, theme::panel, theme::border, 8, 245);
+            if (oppSel_ >= 0 && oppSel_ < int(oppRivals_.size())) {
+                const league::RivalDef* r = oppRivals_[size_t(oppSel_)];
+                const int f = r->faction && *r->faction ? findFaction(r->faction) : -1;
+                if (f >= 0) drawFactionIcon(c, f, L + 10, detailY + 12, 48);
+                drawText(c, FONT_MDB, L + 68, detailY + 6, r->name, theme::gold);
+                drawText(c, FONT_SM, L + 68, detailY + 25,
+                         std::string(r->arch >= 0 ? kArchetypes[r->arch].name : "A hidden personality") + "  \xC2\xB7  plays " +
+                             (f >= 0 ? factionShortName(f) : "?") + "  \xC2\xB7  " + lname,
+                         theme::dim);
+                int ly = detailY + 42;
+                for (const std::string& l : wrapText(FONT_XS, std::string("Grudge: ") + r->grudge, IW - 82)) {
+                    if (ly > detailY + 54) break;
+                    drawText(c, FONT_XS, L + 68, ly, l, rgb(236, 140, 120));
+                    ly += 12;
+                }
+                drawText(c, FONT_XS, L + 68, detailY + 64, fitText(FONT_XS, std::string("\xE2\x80\x9C") + r->taunt + "\xE2\x80\x9D", IW - 82), theme::goldDim);
+                const leaguerun::Career k = leaguerun::career(r->id);
+                std::string rec = "With you: ";
+                rec += !k.games ? std::string("never met at a table")
+                                : std::to_string(k.games) + (k.games == 1 ? " game" : " games") + " together: you ahead " + std::to_string(k.youAbove) +
+                                      ", them ahead " + std::to_string(k.theyAbove) + ", " + std::to_string(k.broken) +
+                                      (k.broken == 1 ? " promise broken" : " promises broken");
+                drawText(c, FONT_XS, L + 68, detailY + 77, fitText(FONT_XS, rec, IW - 82), theme::text);
+            }
+        }
+        c.fillRect(0, 446, 640, 34, rgb(5, 8, 16));  // (the table's own hints don't show through)
+        std::vector<std::pair<std::string, std::string>> hints;
+        if (oppFocus_ == 0) hints = {{"\xE2\x97\x80\xE2\x96\xB6", "Difficulty"}, {"A", "Done"}};
+        else hints = {{"D-PAD", "Choose"}, {"A", "Take it"}};
+        if (oppTab_ == 1 && rivals && !ai) hints.push_back({"L2/R2", "League"});
+        if (rivals && !ai) hints.push_back({"L1/R1", "Personality / Rivals"});
+        hints.push_back({"B", "Back"});
+        drawHintBar(c, hints);
+    }
+    bool oppOpen_ = false;
+    int oppSeat_ = 0, oppTab_ = 0, oppSel_ = 0, oppFocus_ = 1, oppLeague_ = 0;
+    int oppTabClick_ = -1, oppLevelClick_ = -1, oppLeagueClick_ = 0;  // the mouse's clicks, done in the next update
+    std::vector<std::string> oppLeagues_;              // the leagues with a rival you have beaten, in the page's order
+    std::vector<const league::RivalDef*> oppRivals_;   // the shown league's
+
     std::vector<Opt> opts_;
     // (0.80.11) the personality picker's rival commanders: rows kCommanderBase + k, under a heading row; 14 rows show at once
     static constexpr int kCommanderHead = -100, kCommanderBase = 1000, kPersRows = 14;
@@ -1815,6 +2205,7 @@ public:
 
 private:
     bool twilight_ = false;  // (0.89.1) the Twilight's Fall game mode (from the Campaigns screen)
+    bool online_ = false;    // (0.91.19) hosting an online game: the seats people play are friends' on their own computers
     bool twilightSaved_ = GameSession::twilightSaved();  // (0.89.91) a Twilight's Fall game is saved: starting replaces it
     std::vector<std::pair<int, int>> factions_;  // (faction, Keleres home: -1 = random)
     bool freeTrade_ = true, draft_ = true;
@@ -1847,4 +2238,4 @@ private:
 
 }  // namespace
 
-std::unique_ptr<Scene> makeNewGameScene(bool twilight) { return std::unique_ptr<Scene>(new NewGameScene(twilight)); }
+std::unique_ptr<Scene> makeNewGameScene(bool twilight, bool online) { return std::unique_ptr<Scene>(new NewGameScene(twilight, online)); }

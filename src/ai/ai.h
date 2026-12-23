@@ -15,6 +15,10 @@ namespace ti {
 class Engine;
 
 Answer aiAnswer(const Game& g, const Decision& d, Rng& rng);
+// (0.91.27, online: "when a player drops offline, they are replaced by a competitive bot until they can reconnect") the
+// difficulty the computer plays a seat at, whatever the game says (-1: the game's own again). Only the host's computer answers
+// for a dropped friend - its answers travel like a person's - so this never has to match on the other computers.
+void aiSetSeatLevel(int seat, int level);
 // (0.74.0) The engine of the game being played, so the A.I. difficulty can play its options out on copies of it
 // (src/ai/ai_think.cpp). Set before asking the AI; null = no look-ahead (every other level ignores it).
 void aiSetEngine(const Engine* e);

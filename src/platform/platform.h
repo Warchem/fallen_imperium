@@ -39,6 +39,8 @@ constexpr int kRawPanFast = 0x10014, kRawMouseLeave = 0x10007;
 // (0.63.0) a digit typed on the keyboard (the top row or the number pad): kRawDigit0 + 0..9, key down only - for number
 // fields (the galaxy seed); the keys do nothing else
 constexpr int kRawDigit0 = 0x10020;
+// (0.91.35, typed chat) a character typed while a text field is open (KeyEvent::x = the character, 32..126)
+constexpr int kRawText = 0x10030;
 
 class Platform {
 public:
@@ -71,6 +73,10 @@ public:
     // 640x480), "controls" (0 keyboard & mouse, 1 controller), "fullscreen".
     // Called at start and whenever the Options screen changes one.
     virtual void configure(Settings& s) { (void)s; }
+    // (0.91.35, owner 2026-12-15: typed chat "a feature and not an option for multiplayer play") a text field is open: the keyboard
+    // types into it (kRawText) - its letter keys don't work the game's buttons, Enter is START (done), Backspace B (delete), Esc
+    // MENU (cancel), the arrows the D-pad; on the Steam Deck, its own keyboard can type too. Off: the keys as bound.
+    virtual void textEntry(bool on) { (void)on; }
     // Holding SELECT for 3 s swaps fbdev <-> sdl (a rescue for a blank screen
     // on the Miyoo). Backends with nothing to swap to turn it off.
     virtual bool screenRescue() const { return true; }

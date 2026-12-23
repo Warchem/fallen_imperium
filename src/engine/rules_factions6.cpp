@@ -1146,7 +1146,7 @@ bool Rules::factionAction7(int p, Ab ab) {
                 if (!buy) continue;
                 std::vector<Option> notes;
                 for (int16_t n : G.players[size_t(q)].notes)
-                    if (noteOwner(n) != p) notes.push_back({n, noteNameOf(G, n), ""});
+                    if (noteOwner(n) != p) notes.push_back({n, noteNameWhose(G, n), ""});
                 if (notes.empty()) continue;
                 const int n = fpick(q, Ab::BtDeepwrought, "Give " + pn(p) + " which promissory note?", notes);
                 G.players[size_t(q)].tradeGoods = int8_t(G.players[size_t(q)].tradeGoods - 3);

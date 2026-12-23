@@ -12,6 +12,7 @@
 #include <string>
 
 #include "ai/ai.h"
+#include "ai/ai_internal.h"
 #include "engine/deal.h"
 #include "engine/personality.h"
 #include "engine/engine.h"
@@ -285,6 +286,8 @@ int runSimulation(int games, int players, uint32_t seed, bool verbose) {
     int vpWins = 0, undos = 0;
     std::map<int, int> winRounds;                    // VP wins by the round they happened in
     std::map<std::string, int> vpAll, vpWinner;      // victory points by source (all players / winners)
+    // (0.91.53) the habits report: how alike the computer players play (the Improvement Plan's "sameness measures")
+    int hSftGain[12] = {}, hSftLoss = 0, hCust[12] = {}, hCustNone = 0, hFirstPick[8] = {}, hPick[8] = {}, hGames = 0;
     std::map<std::string, int> dealStats;            // negotiations: deals and promises
     struct ArchStat {
         int seats = 0, wins = 0, vp = 0, betrayals = 0, attacks = 0, offers = 0, received = 0, accepted = 0, broken = 0;
@@ -304,6 +307,14 @@ int runSimulation(int games, int players, uint32_t seed, bool verbose) {
     double galHomes = 0, galNearValue = 0, galNearAnom = 0, galSpread = 0, galLeg = 0, galLegNear = 0, galGames = 0;  // galaxy
     double carriersAt[12] = {}, gfAt[12] = {}, actsIn[12] = {};
     int winsBySeat[8] = {};
+    // (0.91.57) game plans: player-rounds on each road, each player's main road and its wins, re-plans; planets taken from another
+    // player by round (the late game: did anyone still fight for planets?)
+    double planRounds[int(GamePlan::Count)] = {};
+    double planByRound[10][int(GamePlan::Count)] = {};
+    int planSeats[int(GamePlan::Count)] = {}, planWins[int(GamePlan::Count)] = {}, planChanges = 0, planPlayers = 0;
+    double capturedIn[12] = {};
+    int capGames = 0;
+    int winsByPickPos[8] = {}, pickPosGames = 0;  // (0.91.57) wins by place in round 1's picking order (0 = the first speaker)
     int kingSeats[8] = {}, kingWins[8] = {}, kingVp[8] = {};  // (0.89.1) Twilight's Fall: per Mahact king
     int kingCommTg[8] = {}, kingPlanets[8] = {}, kingRounds[8] = {};
     if (const char* c = std::getenv("TI4_SIMTFCOMM")) { extern int g_tfCommodityTest; g_tfCommodityTest = std::atoi(c); }
@@ -540,6 +551,8 @@ int runSimulation(int games, int players, uint32_t seed, bool verbose) {
         Answer last;
         bool haveLast = false;
         int lastRound = 0;
+        int planHeld[8][int(GamePlan::Count)] = {}, planLast[8] = {-1, -1, -1, -1, -1, -1, -1, -1};
+        std::vector<int8_t> ownerBefore;
         static std::FILE* evalDump = std::getenv("TI4_EVALDUMP") ? std::fopen(std::getenv("TI4_EVALDUMP"), "a") : nullptr;
         int evalDumped = 0;  // the last round written
         // (0.86.0, self-play training) TI4_EVALDUMP: each player's position at the end of a round's status phase - where
@@ -562,6 +575,27 @@ int runSimulation(int games, int players, uint32_t seed, bool verbose) {
             if (e.game().round != lastRound) {  // a new round: note the VP standings
                 dumpEval(e.game().round - 1);
                 lastRound = e.game().round;
+                {  // (0.91.57) the plans this round; planets that changed hands between players last round
+                    const Game& gg = e.game();
+                    for (int q = 0; q < gg.numPlayers && q < 8; ++q) {
+                        const PlanInfo pi = aiPlan(gg, q);
+                        if (pi.plan == GamePlan::None) continue;
+                        const int k = int(pi.plan);
+                        ++planHeld[q][k];
+                        planRounds[k] += 1.0;
+                        if (lastRound >= 1 && lastRound <= 10) planByRound[lastRound - 1][k] += 1.0;
+                        if (planLast[q] >= 0 && planLast[q] != k) ++planChanges;
+                        planLast[q] = k;
+                    }
+                    if (!ownerBefore.empty() && lastRound - 2 >= 0 && lastRound - 2 < 12) {
+                        int n = 0;
+                        for (size_t x = 0; x < gg.planets.size() && x < ownerBefore.size(); ++x)
+                            if (ownerBefore[x] >= 0 && gg.planets[x].owner >= 0 && gg.planets[x].owner != ownerBefore[x]) ++n;
+                        capturedIn[lastRound - 2] += n;
+                    }
+                    ownerBefore.resize(gg.planets.size());
+                    for (size_t x = 0; x < gg.planets.size(); ++x) ownerBefore[x] = gg.planets[x].owner;
+                }
                 if (lastRound >= 2 && lastRound - 1 < 12) {
                     int hi = 0, sum = 0;
                     for (const Player& pl : e.game().players) {
@@ -1305,9 +1339,61 @@ int runSimulation(int games, int players, uint32_t seed, bool verbose) {
             }
             st.broken += g.players[q].promisesBroken;
         }
+        // (0.91.53) habits: Support for the Throne by round, the round Mecatol Rex's custodians go, the strategy cards picked
+        {
+            ++hGames;
+            int round = 0, picksThisRound = 0, firstSpeaker = -1;
+            bool cust = false;
+            for (const std::string& line : g.log) {
+                if (line.rfind("--- Round ", 0) == 0) {
+                    round = std::min(11, std::atoi(line.c_str() + 10));
+                    picksThisRound = 0;
+                    continue;
+                }
+                if (line.find("victory point (Support for the Throne from ") != std::string::npos) ++hSftGain[round];
+                if (line.find("Support for the Throne goes back") != std::string::npos) ++hSftLoss;
+                if (line.find("victory point (custodians token)") != std::string::npos && !cust) {
+                    cust = true;
+                    ++hCust[round];
+                }
+                const size_t tk = line.find(" takes ");
+                if (tk != std::string::npos && round >= 1 && line.size() > tk + 8 && line.back() == '.') {
+                    std::string what = line.substr(tk + 7, line.size() - tk - 8);
+                    // (0.91.57) "X takes Diplomacy and its 2 trade good(s)." - until 0.91.55 a card taken with trade goods on it wasn't
+                    // counted at all, so the cards left over (Diplomacy, Politics) looked even rarer than they were
+                    const size_t its = what.find(" and its ");
+                    if (its != std::string::npos) what.resize(its);
+                    for (int c = 0; c < 8; ++c)
+                        if (what == strategyName(c)) {
+                            ++hPick[c];
+                            if (round == 1 && picksThisRound == 0) {
+                                ++hFirstPick[c];
+                                for (int q = 0; q < g.numPlayers; ++q)  // (0.91.57) who picked first: the first speaker
+                                    if (line.compare(0, tk, playerName(g, q)) == 0) firstSpeaker = q;
+                            }
+                            ++picksThisRound;
+                        }
+                }
+            }
+            if (!cust) ++hCustNone;
+            if (firstSpeaker >= 0 && g.winner >= 0 && g.winner < g.numPlayers) {
+                ++winsByPickPos[((g.winner - firstSpeaker) % g.numPlayers + g.numPlayers) % g.numPlayers];
+                ++pickPosGames;
+            }
+        }
         // where the victory points came from
         ++vpGames;
         if (g.winner >= 0 && g.winner < 8) ++winsBySeat[g.winner];
+        ++capGames;
+        for (int q = 0; q < g.numPlayers && q < 8; ++q) {  // (0.91.57) each player's main plan
+            int main = -1, most = 0;
+            for (int k = 0; k < int(GamePlan::Count); ++k)
+                if (planHeld[q][k] > most) most = planHeld[q][k], main = k;
+            if (main < 0) continue;
+            ++planSeats[main];
+            ++planPlayers;
+            if (g.winner == q) ++planWins[main];
+        }
         if (tfOn(g))
             for (int q = 0; q < g.numPlayers; ++q) {
                 const int k = tfKingOf(g, q);
@@ -1421,6 +1507,35 @@ int runSimulation(int games, int players, uint32_t seed, bool verbose) {
         std::printf("wins by seat:");
         for (int q = 0; q < 8; ++q) std::printf(" s%d:%d", q, winsBySeat[q]);
         std::printf("\n");
+        if (planPlayers > 0) {  // (0.91.57)
+            double total = 0;
+            for (double v : planRounds) total += v;
+            std::printf("game plans (share of player-rounds %% / players whose main plan it was / their win %%):");
+            for (int k = 0; k < int(GamePlan::Count); ++k)
+                std::printf("  %s %.0f%%/%d/%.0f%%", aiPlanKey(GamePlan(k)), total > 0 ? 100.0 * planRounds[k] / total : 0.0, planSeats[k],
+                            planSeats[k] ? 100.0 * planWins[k] / planSeats[k] : 0.0);
+            std::printf("; re-plans per player per game %.1f\n", double(planChanges) / planPlayers);
+            std::printf("game plans by round (%% throne/scholar/expansion/conquest/broker):");
+            for (int r = 0; r < 9; ++r) {
+                double t = 0;
+                for (int k = 0; k < int(GamePlan::Count); ++k) t += planByRound[r][k];
+                if (t <= 0) continue;
+                std::printf("  r%d", r + 1);
+                for (int k = 0; k < int(GamePlan::Count); ++k) std::printf("%s%.0f", k ? "/" : " ", 100.0 * planByRound[r][k] / t);
+            }
+            std::printf("\n");
+        }
+        if (capGames > 0) {
+            std::printf("planets taken from another player per game, by round:");
+            for (int r = 0; r < 10; ++r) std::printf("  r%d %.1f", r + 1, capturedIn[r] / capGames);
+            std::printf("\n");
+        }
+        if (pickPosGames > 0) {  // (0.91.57) by place in round 1's picking order: 1st = the first speaker
+            std::printf("wins by round 1 pick (1st = the first speaker):");
+            for (int q = 0; q < 8; ++q)
+                if (winsByPickPos[q] || q < 6) std::printf(" %d%s:%d", q + 1, q == 0 ? "st" : q == 1 ? "nd" : q == 2 ? "rd" : "th", winsByPickPos[q]);
+            std::printf("\n");
+        }
         if (kingSeats[0] + kingSeats[1] + kingSeats[2] + kingSeats[3] + kingSeats[4] + kingSeats[5] + kingSeats[6] + kingSeats[7] > 0) {
             std::printf("Twilight's Fall kings (seats, win %%, avg VP):");
             for (int k = 0; k < 8; ++k)
@@ -1453,6 +1568,74 @@ int runSimulation(int games, int players, uint32_t seed, bool verbose) {
                         100 * psAcc[1] / std::max(1.0, psOff[1]), psToOff[0] / psGames, 100 * psToAcc[0] / std::max(1.0, psToOff[0]),
                         psToOff[1] / psGames, 100 * psToAcc[1] / std::max(1.0, psToOff[1]), psBroken / psGames, psMec / psGames,
                         psRaids / psGames);
+        if (hGames > 0) {  // (0.91.53) the habits report, with the ranges we aim for
+            auto mark = [](bool ok) { return ok ? "ok" : "OUT"; };
+            int sft = 0;
+            for (int r = 0; r < 12; ++r) sft += hSftGain[r];
+            const double r2 = double(hSftGain[2]) / hGames, sftPer = double(sft) / hGames;
+            std::printf("HABITS (%d games)\n", hGames);
+            std::printf("  Support for the Throne points per game %.2f (round 2: %.2f, aim <= 0.5 - %s); by round:", sftPer, r2, mark(r2 <= 0.5));
+            for (int r = 1; r < 10; ++r) std::printf(" r%d %.2f", r, double(hSftGain[r]) / hGames);
+            std::printf("; lost back %.2f per game\n", double(hSftLoss) / hGames);
+            int custBy3 = 0, custAll = 0;
+            double custSum = 0;
+            for (int r = 1; r < 12; ++r) {
+                custAll += hCust[r];
+                custSum += double(r) * hCust[r];
+                if (r <= 3) custBy3 += hCust[r];
+            }
+            const double custAvg = custAll ? custSum / custAll : 0;
+            std::printf("  Mecatol Rex first taken: average round %.1f (aim 2.5-4.5 - %s), by round 3 in %.0f%% of games, never in %d; by round:",
+                        custAvg, mark(custAvg >= 2.5 && custAvg <= 4.5), 100.0 * custBy3 / hGames, hCustNone);
+            for (int r = 1; r < 9; ++r) std::printf(" r%d %d", r, hCust[r]);
+            std::printf("\n");
+            int firsts = 0, top = 0, picks = 0;
+            for (int c = 0; c < 8; ++c) {
+                firsts += hFirstPick[c];
+                top = std::max(top, hFirstPick[c]);
+                picks += hPick[c];
+            }
+            const double topShare = firsts ? 100.0 * top / firsts : 0;
+            std::printf("  round 1's first strategy card pick (%%): most common %.0f%% (aim <= 45%% - %s):", topShare, mark(topShare <= 45.0));
+            for (int c = 0; c < 8; ++c) std::printf(" %s %.0f", strategyName(c), firsts ? 100.0 * hFirstPick[c] / firsts : 0.0);
+            int least = 0;
+            for (int c = 1; c < 8; ++c)
+                if (hPick[c] < hPick[least]) least = c;
+            const double leastShare = picks ? 100.0 * hPick[least] / picks : 0;
+            std::printf("\n  all picks (%%) - the least picked %s %.0f%% (aim >= 5%% - %s):", strategyName(least), leastShare, mark(leastShare >= 5.0));
+            for (int c = 0; c < 8; ++c) std::printf(" %s %.0f", strategyName(c), picks ? 100.0 * hPick[c] / picks : 0.0);
+            std::printf("\n");
+            if (!archStats.empty()) {
+                std::printf("  personalities' win %% (aim 9-27%% each with 6 players - fair share %.0f%%):", 100.0 / std::max(1, players));
+                int outs = 0;
+                for (const auto& kv : archStats) {
+                    const double w = 100.0 * kv.second.wins / std::max(1, kv.second.seats);
+                    const bool ok = kv.second.seats < 15 || (w >= 9.0 && w <= 27.0);
+                    outs += ok ? 0 : 1;
+                    std::printf(" %s %.0f%s", kArchetypes[kv.first].name, w, ok ? "" : "(OUT)");
+                }
+                std::printf(" - %s\n", mark(outs == 0));
+            }
+            // (0.91.57, the seat check: 0.91.53's 480 games had seat 2 at 57 wins of a fair 80) wins by seat and by place in round
+            // 1's picking order - aim: each within 0.6-1.4 times a fair share (only judged from 200 games: below that it's chance)
+            if (vpGames > 0 && players > 1) {
+                const double fair = double(vpGames) / players;
+                auto line = [&](const char* what, const int* wins, const char* const* names) {
+                    int outs = 0;
+                    std::printf("  %s (fair share %.0f each):", what, fair);
+                    for (int q = 0; q < players && q < 8; ++q) {
+                        const bool ok = vpGames < 200 || (wins[q] >= 0.6 * fair && wins[q] <= 1.4 * fair);
+                        outs += ok ? 0 : 1;
+                        std::printf(" %s %d%s", names[q], wins[q], ok ? "" : "(OUT)");
+                    }
+                    std::printf(" - %s\n", vpGames < 200 ? "too few games to judge" : mark(outs == 0));
+                };
+                static const char* const kSeat[8] = {"s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7"};
+                static const char* const kPick[8] = {"1st", "2nd", "3rd", "4th", "5th", "6th", "7th", "8th"};
+                line("wins by seat", winsBySeat, kSeat);
+                if (pickPosGames > 0) line("wins by round 1 pick (1st = the first speaker)", winsByPickPos, kPick);
+            }
+        }
         if (!archStats.empty()) {
             std::printf("archetypes (seats, win %%, avg VP, betrayals per seat):");
             for (const auto& kv : archStats)

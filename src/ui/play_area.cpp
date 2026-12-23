@@ -82,6 +82,21 @@ std::vector<Item> of(const Game& g, int p, int viewer) {
         it.text = relicText(r);
         out.push_back(it);
     }
+    // (0.91.55, owner 2026-12-21: "Enigmatic drive doesn't show in the play areas on the map or on the faction sheet menu") the
+    // Enigmatic Devices this player keeps (a frontier exploration card, purged as an action to research for 6 resources)
+    if (pl.enigmatic > 0) {
+        const int e = findExploreCard("ed");
+        Item it;
+        it.kind = Kind::Device;
+        it.name = "Enigmatic Device";
+        it.value = pl.enigmatic;
+        it.col = rgb(190, 150, 236);
+        it.detail = pl.enigmatic > 1 ? "Exploration card (" + std::to_string(int(pl.enigmatic)) + " kept)" : std::string("Exploration card (kept)");
+        it.kindLine = "Frontier exploration card - kept in the play area" +
+                      (pl.enigmatic > 1 ? std::string(" (") + std::to_string(int(pl.enigmatic)) + ")" : std::string());
+        it.text = e >= 0 ? exploreText(e) : "ACTION: Spend 6 resources and purge this card to research 1 technology.";
+        out.push_back(it);
+    }
     // (0.91.11, the tester: "If I have a legendary planet, I can't find the planet ability card anywhere ... not in the tile play area or
     // Faction sheet play area") the legendary planet ability cards of the planets this player controls (exhausted ones dimmed)
     for (size_t x = 0; x < g.planets.size(); ++x) {
@@ -365,6 +380,18 @@ void drawCard(Canvas& c, const Item& it, int x, int y, int w, int h, int alpha, 
                 c.fillCircle(float(cx), float(y + h / 2), float(big) / 3.f, rgb(196, 150, 255), a);
                 c.ring(float(cx), float(y + h / 2), float(big) / 3.f, 1.5f, rgb(240, 220, 255), a);
             }
+            break;
+        }
+        case Kind::Device: {  // (0.91.55) the Enigmatic Device: the frontier symbol, how many
+            const int is = it.value > 1 && h < 120 ? big * 4 / 5 : big;  // (smaller beside a count)
+            if (!icons::draw(c, "frontier", cx - is / 2 - (is < big ? w / 10 : 0), y + (h - is) / 2 - (h >= 30 ? h / 10 : 0) + (is < big && h >= 34 ? h / 10 : 0),
+                             is, a, it.col)) {
+                c.fillCircle(float(cx), float(y + h / 2), float(big) / 3.f, it.col, a);
+                c.ring(float(cx), float(y + h / 2), float(big) / 3.f, 1.5f, rgb(240, 225, 255), a);
+            }
+            if (it.value > 1)  // how many: top right on a big card, bottom right on a small one (clear of the symbol)
+                drawTextAligned(c, h >= 34 ? FONT_SMB : FONT_XS, x, h >= 34 ? y + 3 : y + h - FONT_XS.lineHeight, w - 2, Align::Right,
+                                "x" + std::to_string(it.value), theme::gold, a);
             break;
         }
         case Kind::Superweapon:  // (0.84.0) the sphere with its iris

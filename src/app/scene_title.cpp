@@ -25,6 +25,10 @@
 #include "core/log.h"
 #include "platform/platform.h"
 #include "game/session.h"
+#include "game/tutorial.h"
+#include "ui/tutorial_star.h"
+#include "ui/rules_codex.h"
+#include "app/rules_ref.h"
 #include "game/profile.h"
 #include "app/league_ui.h"
 #include "gfx/font.h"
@@ -39,6 +43,7 @@
 #include "ui/title_bg.h"
 #include "ui/title_war.h"
 #include "ui/widgets.h"
+#include "app/title_ui.h"
 
 std::unique_ptr<Scene> makeGameScene(std::unique_ptr<GameSession> session);
 
@@ -229,6 +234,7 @@ public:
             return;
         }
         buildItems();
+        if ((tutMenu_ >= 0 || tutAsk_) && tutorialUpdate(app, in)) return;  // (0.91.45: the Tutorial's window has the buttons)
         const int n = int(items_.size());
         if (in.pressed(Btn::Up)) sel_ = (sel_ + n - 1) % n;
         if (in.pressed(Btn::Down)) sel_ = (sel_ + 1) % n;
@@ -237,8 +243,21 @@ public:
         const Mouse& m = in.mouse();
         const float mx = m.x - float(theme::legacyX());  // (widescreen: the title screen is drawn centred)
         creditsHover_ = m.active && mx >= 8.f && mx < 104.f && m.y >= 4.f && m.y < 104.f;
+        // (0.91.45) the Tutorial star, its mirror in the top-right corner: the mouse, or Y (the Miyoo has no mouse)
+        tutHover_ = m.active && mx >= 536.f && mx < 632.f && m.y >= 4.f && m.y < 104.f && !credits_ && tutMenu_ < 0;
+        tutOpened_ = app.settings().getInt(tutorial::kOpenedKey, 0) != 0;
+        // (0.91.49) the Rules, under the black hole: the mouse, or X
+        rulesHover_ = m.active && mx >= 8.f && mx < 104.f && m.y >= 326.f && m.y < 428.f && !credits_ && tutMenu_ < 0 && !tutAsk_;
         if (credits_) {
             if (in.pressed(Btn::A) || in.pressed(Btn::B) || in.pressed(Btn::Menu) || in.pressed(Btn::Start)) credits_ = false;
+            return;
+        }
+        if (tutorialUpdate(app, in)) return;
+        if (in.pressed(Btn::X) || rulesClick_) {  // (0.91.49) the Rules Reference
+            rulesClick_ = false;
+            audio::play(audio::Sfx::Confirm);
+            error_.clear();
+            app.push(rulesref::makeRulesScene());
             return;
         }
         if (in.pressed(Btn::Menu)) app.quit();
@@ -280,6 +299,8 @@ public:
                 else error_ = "Couldn't load the saved game: " + err;
             } else if (id == "new") {
                 app.push(makeNewGameScene());
+            } else if (id == "online") {
+                app.push(makeOnlineScene());
             } else if (id == "tournament") {
                 app.push(makeTournamentScene());
             } else if (id == "campaigns") {
@@ -321,6 +342,8 @@ public:
         }
         framed_ = true;
         if (fade > 0) drawBlackHole(c, now, fade);
+        if (fade > 0) drawTutorialStar(c, now, fade);  // (0.91.45)
+        if (fade > 0) drawRulesCodex(c, now, fade);    // (0.91.49)
         drawName(c, opening ? t : -2);
         drawTextAligned(c, FONT_MD, 0, 88, c.width(), Align::Center, "Fourth Edition \xC2\xB7 Prophecy of Kings", theme::text, fade);
         drawTextAligned(c, FONT_SM, 0, 110, c.width(), Align::Center,
@@ -334,8 +357,9 @@ public:
         int n = int(items_.size());
         // 0.80.0 (owner 2026-11-19: "a row of the earned medals on the title screen, under the menu") - room for it
         const std::vector<std::pair<std::string, uint32_t>> medals = profile::earnedEmblems();
-        const int rowH = !medals.empty() && n > 6 ? 30 : n > 7 ? 33 : n > 5 ? 36 : 40;
-        Rect menu{150, n > 5 ? 148 : 160, 340, n * rowH};
+        // (0.91.19: nine rows with Online game - a little closer together, a little higher)
+        const int rowH = n > 8 ? (!medals.empty() ? 28 : 30) : !medals.empty() && n > 6 ? 30 : n > 7 ? 33 : n > 5 ? 36 : 40;
+        Rect menu{150, n > 8 ? 140 : n > 5 ? 148 : 160, 340, n * rowH};
         if (fade > 0) {
             titlePanel(c, Rect{menu.x - 14, menu.y - 12, menu.w + 28, menu.h + 18}, 12, fade);
             titleMenu(c, menu, items_, sel_, now, &sel_, rowH, fade);
@@ -398,12 +422,13 @@ public:
         }
         // the track playing, like a watermark (0.28.0, owner)
         if (audio::musicPlaying() && audio::musicTrack() >= 0)
-            drawTextAligned(c, FONT_XS, 0, 6, c.width() - 10, Align::Right,
+            drawTextAligned(c, FONT_XS, 0, 6, c.width() - 112, Align::Right,  // (0.91.45: left of the Tutorial star)
                             std::string("\xE2\x99\xAA ") + audio::trackTitle(audio::musicTrack()) + " / " +
                                 audio::trackAlbum(audio::musicTrack()) + " \xC2\xB7 Michael Keane",
                             rgb(70, 78, 104));  // top right (owner, 0.28.3)
-        drawHintBar(c, {{"A", "Open"}, {"\xE2\x86\x91\xE2\x86\x93", "Choose"}, {"MENU", "Quit"}});
+        drawHintBar(c, {{"A", "Open"}, {"\xE2\x86\x91\xE2\x86\x93", "Choose"}, {"Y", "Tutorial"}, {"X", "Rules"}, {"MENU", "Quit"}});
         if (credits_) drawCredits(c, now);
+        if (tutMenu_ >= 0 || tutAsk_) drawTutorialWindow(c, now);  // (0.91.45)
     }
 
 private:
@@ -563,6 +588,11 @@ private:
         ids_.push_back("tournament");
         items_.push_back({"Casual game", "3 to 8 players against the computer"});
         ids_.push_back("new");
+#if !defined(__arm__)
+        // (0.91.19) online play with friends on their own computers (not on the Miyoo)
+        items_.push_back({"Online game", "Play with friends on their own computers \xC2\xB7 experimental"});
+        ids_.push_back("online");
+#endif
         items_.push_back({"Modules", "Expansions and add-ons in your next game"});
         ids_.push_back("modules");
         items_.push_back({tilesetLabel(), "\xE2\x97\x80 \xE2\x96\xB6 Simplistic, Retrowave, Voidfall, Cosmic Hatred or Artificial"});
@@ -613,6 +643,143 @@ private:
         c.setView(ox, vw);
         c.setClip(clip);
     }
+    // ---- (0.91.45, owner 2026-12-19, the "3-Player Tutorial" doc) the Tutorial
+    void drawTutorialStar(Canvas& c, uint32_t now, int fade) const {
+        const float cx = 584.f, cy = 50.f;  // (the black hole's mirror: 640 - 56)
+        tutstar::draw(c, cx, cy, now, tutHover_, !tutOpened_, fade);
+        const float glow = tutOpened_ ? 0.f : 0.5f + 0.5f * std::sin(float(now % 2400U) / 2400.f * 6.2831853f);
+        const uint32_t col = tutHover_ ? rgb(140, 230, 255)
+                                       : rgb(120 + int(40.f * glow), 110 + int(110.f * glow), 150 + int(90.f * glow));
+        drawTextAligned(c, FONT_SMB, int(cx) - 40, int(cy) + 30, 80, Align::Center, "Tutorial", col, fade);
+        if (fade >= 255 && tutMenu_ < 0 && !tutAsk_)
+            hits::addAction(Rect{536, 4, 96, 100}, [this]() { tutClick_ = true; }, hits::Light::None);  // (its own glow)
+    }
+    // ---- (0.91.49, owner 2026-12-20: version A of the draft) the Rules: the holo-codex in the bottom-left corner
+    void drawRulesCodex(Canvas& c, uint32_t now, int fade) const {
+        const float cx = 56.f, cy = 380.f;  // (under the black hole, opposite the star's corner)
+        rulescodex::draw(c, cx, cy, now, rulesHover_, fade);
+        drawTextAligned(c, FONT_SMB, int(cx) - 40, int(cy) + 28, 80, Align::Center, "Rules",
+                        rulesHover_ ? rgb(250, 215, 120) : rgb(120, 110, 150), fade);
+        if (fade >= 255 && tutMenu_ < 0 && !tutAsk_)
+            hits::addAction(Rect{8, 326, 96, 102}, [this]() { rulesClick_ = true; }, hits::Light::None);  // (its own glow)
+    }
+    // the star's buttons and windows; true when they took this frame's input
+    bool tutorialUpdate(App& app, const Input& in) {
+        if (!tutAskDecided_ && introState_ == 0) {  // a first start: no game played, nothing saved - ask once
+            tutAskDecided_ = true;
+            const bool asked = app.settings().getInt("tutorial_asked", 0) != 0;
+            const bool fresh = app.settings().getInt("players", -1) < 0 && !GameSession::saveExists() && !tutorial::saved();
+            const bool tests = app.platform().headless() && !std::getenv("TI4_TUTASK");
+            tutAsk_ = !asked && fresh && !tests;
+            if (!asked && !tests) {
+                app.settings().setInt("tutorial_asked", 1);
+                app.settings().save();
+            }
+        }
+        if (tutAsk_) {
+            if (in.pressed(Btn::A) || in.pressed(Btn::Start) || in.pressed(Btn::Y)) {
+                tutAsk_ = false;
+                openTutorial(app);
+            } else if (in.pressed(Btn::B) || in.pressed(Btn::Menu)) {
+                tutAsk_ = false;
+                audio::play(audio::Sfx::Back);
+            }
+            return true;
+        }
+        if (tutMenu_ >= 0) {
+            if (in.pressed(Btn::Up) || in.pressed(Btn::Down)) tutMenu_ = 1 - tutMenu_;
+            if (in.pressed(Btn::A) || in.pressed(Btn::Start)) {
+                const int pick = tutMenu_;
+                tutMenu_ = -1;
+                audio::play(audio::Sfx::Confirm);
+                if (pick == 0) continueTutorial(app);
+                else startTutorial(app);
+            } else if (in.pressed(Btn::B) || in.pressed(Btn::Menu) || in.pressed(Btn::Y)) {
+                tutMenu_ = -1;
+                audio::play(audio::Sfx::Back);
+            }
+            return true;
+        }
+        if (in.pressed(Btn::Y) || tutClick_) {
+            tutClick_ = false;
+            openTutorial(app);
+            return true;
+        }
+        return false;
+    }
+    void openTutorial(App& app) {
+        audio::play(audio::Sfx::Confirm);
+        error_.clear();
+        if (!tutOpened_) {
+            app.settings().setInt(tutorial::kOpenedKey, 1);
+            app.settings().save();
+            tutOpened_ = true;
+        }
+        if (tutorial::saved()) {  // its own slot: continue it, or start again
+            tutMenu_ = 0;
+            return;
+        }
+        startTutorial(app);
+    }
+    void startTutorial(App& app) {
+        app.settings().setInt(tutorial::kSeenKey, 0);  // a new tutorial game: every lesson again
+        app.settings().setInt(tutorial::kOffKey, 0);
+        app.settings().setInt("tutorial_guided", 0);    // (0.91.47) every guided step, and the hand-over, again
+        app.settings().setInt("tutorial_handover", 0);
+        app.settings().save();
+        std::unique_ptr<GameSession> s(new GameSession());
+        s->setSavePath(tutorial::savePath());
+        if (!s->startNew(tutorial::setup())) {
+            LOG("tutorial: the engine failed to start: %s", s->engine().crashMessage().c_str());
+            error_ = "The tutorial could not start: " + s->engine().crashMessage();
+            return;
+        }
+        LOG("tutorial: a new tutorial game");
+        app.push(makeGameScene(std::move(s)));
+    }
+    void continueTutorial(App& app) {
+        std::unique_ptr<GameSession> s(new GameSession());
+        s->setSavePath(tutorial::savePath());
+        std::string err;
+        if (s->loadSaved(&err)) app.push(makeGameScene(std::move(s)));
+        else error_ = "Couldn't load the tutorial game: " + err;
+    }
+    // the window over the title: Continue / Start again, or the first start's question
+    void drawTutorialWindow(Canvas& c, uint32_t now) {
+        c.fillRect(0, 0, 640, 480, rgb(4, 6, 14), 150);
+        c.fillRect(0, c.height() - 28, c.width(), 28, rgb(5, 8, 16), 255);  // (the title's own hints don't show through this window's)
+        const Rect r{150, 150, 340, tutAsk_ ? 150 : 158};
+        drawPanel(c, r, theme::panel, theme::cyan, 10, 252);
+        hits::addBlock(r);
+        if (tutAsk_) {
+            drawTextAligned(c, FONT_LG, r.x, r.y + 14, r.w, Align::Center, "New to Twilight Imperium?", theme::cyan);
+            int yy = r.y + 46;
+            for (const std::string& l : wrapText(FONT_SM, "Try the Tutorial: a real 3-player game that teaches you as you play. The lessons take "
+                                                          "about 45 to 60 minutes.", r.w - 40)) {
+                drawTextAligned(c, FONT_SM, r.x, yy, r.w, Align::Center, l, theme::text);
+                yy += FONT_SM.lineHeight;
+            }
+            drawTextAligned(c, FONT_XS, r.x, yy + 6, r.w, Align::Center, keyText("You can start it any time: the star in the top-right corner, or Y."),
+                            theme::dim);
+            drawHintBar(c, {{"A", "Start the tutorial"}, {"B", "Not now"}});
+            return;
+        }
+        drawTextAligned(c, FONT_LG, r.x, r.y + 14, r.w, Align::Center, "Tutorial", theme::cyan);
+        static const char* const kRows[2][2] = {{"Continue the tutorial", "Your tutorial game, where you left it"},
+                                                {"Start again", "A new tutorial game, with every lesson"}};
+        for (int k = 0; k < 2; ++k) {
+            const Rect row{r.x + 20, r.y + 48 + k * 50, r.w - 40, 44};
+            const bool sel = k == tutMenu_;
+            c.fillRoundRect(row.x, row.y, row.w, row.h, 6, sel ? theme::panelHi : rgb(20, 26, 46), 255);
+            if (sel) c.frameRoundRect(row.x, row.y, row.w, row.h, 6, theme::cyan, 1, 220);
+            drawText(c, FONT_MDB, row.x + 12, row.y + 5, kRows[k][0], sel ? theme::text : theme::dim);
+            drawText(c, FONT_XS, row.x + 12, row.y + 26, kRows[k][1], theme::faint);
+            hits::add(row, [this, k]() { tutMenu_ = k; });
+        }
+        (void)now;
+        drawHintBar(c, {{"A", "Choose"}, {"B", "Back"}});
+    }
+
     // The Credits black hole (0.28.0): a dark heart, a turning ring of neon dust, a glow when the mouse is on it.
     // (0.59.70: fade < 255 while the opening's menu fades in)
     void drawBlackHole(Canvas& c, uint32_t now, int fade = 255) const {
@@ -711,6 +878,13 @@ private:
     bool framed_ = false;  // a first frame has been drawn
     bool creditsHover_ = false, creditsTest_ = false;
     mutable bool credits_ = false;
+    // (0.91.45) the Tutorial star: pointed at, opened before (else it glows now and then), clicked; the window that asks Continue
+    // or Start again (tutMenu_: the row, -1 closed); the one-time "New to Twilight Imperium?" on a first start (tutAsk_)
+    bool tutHover_ = false, tutOpened_ = true, tutAsk_ = false, tutAskDecided_ = false;
+    mutable bool tutClick_ = false;
+    int tutMenu_ = -1;
+    bool rulesHover_ = false;  // (0.91.49) the Rules: pointed at, clicked
+    mutable bool rulesClick_ = false;
     std::vector<MenuItem> items_;
     std::vector<std::string> ids_;
     std::string error_;
@@ -885,6 +1059,9 @@ private:
             profile::save();
         } else if (id == "endturn") {  // 0.91.0: the end-of-turn step
             st.setInt("end_turn_step", st.getInt("end_turn_step", 1) != 0 ? 0 : 1);
+        } else if (id == "summary") {  // (0.91.47) when "Since your last turn" opens by itself: Never / Continue / Concerns / Every turn
+            const int v = std::max(0, std::min(3, st.getInt("turn_summary", 1)));
+            st.setInt("turn_summary", (v + (dir == -1 ? 3 : 1)) % 4);
         } else if (id == "motion") {  // 0.91.8 (Step 4 part 2): screen shake and gliding cameras, or none
             st.setInt("motion", st.getInt("motion", 0) != 0 ? 0 : 1);
             motion::setReduced(st.getInt("motion", 0) != 0);
@@ -959,6 +1136,10 @@ private:
             c.line(cx - 10.f, cy, cx, cy + 6.f, col, 1.4f);
             c.line(cx, cy + 6.f, cx + 10.f, cy, col, 1.4f);
             c.fillCircle(cx, cy, 3.f, col);
+        } else if (id == "summary") {  // (0.91.47) a page of lines with a turning arrow: what happened since your turn
+            c.frameRoundRect(int(cx) - 7, int(cy) - 8, 12, 16, 2, col, 1, 255);
+            for (int k = 0; k < 3; ++k) c.line(cx - 4.f, cy - 4.f + float(k) * 4.f, cx + 2.f, cy - 4.f + float(k) * 4.f, col, 1.2f);
+            c.ring(cx + 6.f, cy + 5.f, 3.5f, 1.3f, col);
         } else if (id == "endturn") {  // an hourglass: the sand in the top half, the bottom half drawn
             const float xs[3] = {cx - 6.f, cx + 6.f, cx}, ys[3] = {cy - 8.f, cy - 8.f, cy};
             c.fillPolygon(xs, ys, 3, col);
@@ -1099,6 +1280,16 @@ private:
                                  et ? "On: your turn ends when you choose End turn - first you can still negotiate, or take back your "
                                       "last step (B). (Games started before 0.91.0 end turns as they did.)"
                                     : "Off: your turn ends as soon as your action is done, as before 0.91.0."));
+            {  // (0.91.47, owner 2026-12-19: "Since your last turn" - off unless you continue a game, adjustable here)
+                static const char* const kVal[4] = {"Never", "When you continue", "When it concerns you", "Every turn"};
+                static const char* const kWhy[4] = {
+                    "Never: it opens only from the game's menu (Since your last turn).",
+                    "When you continue a saved game: what the others did since your last turn, once. The game's menu has it any time.",
+                    "When it concerns you: an attack, a deal or a planet taken from you since your last turn - and when you continue.",
+                    "Every turn: what the others did since your last turn, at the start of each of your turns."};
+                const int v = std::max(0, std::min(3, st.getInt("turn_summary", 1)));
+                t.rows.push_back(row("summary", "Since your last turn", kVal[v], kWhy[v]));
+            }
             const bool red = st.getInt("motion", 0) != 0;  // 0.91.8 (Step 4 part 2): for players who prefer less movement
             t.rows.push_back(row("motion", "Motion", red ? "Reduced" : "Full",
                                  red ? "Reduced: no screen shake in battles; the map's camera and zoom jump where they go instead of "
@@ -1569,6 +1760,13 @@ private:
 }  // namespace
 
 std::unique_ptr<Scene> makeTitleScene() { return std::unique_ptr<Scene>(new TitleScene()); }
+// (0.91.19) the title's look for the Online game screens (title_ui.h)
+void titleScreenBackdrop(Canvas& c, uint32_t now) { titleBackdrop(c, now); }
+void titleScreenPanel(Canvas& c, Rect r, int radius) { titlePanel(c, r, radius); }
+void titleScreenMenu(Canvas& c, Rect r, const std::vector<MenuItem>& items, int selected, uint32_t now, int* pick, int rowH) {
+    titleMenu(c, r, items, selected, now, pick, rowH);
+}
+bool titleScreenAnimated() { return artTitle(); }
 std::unique_ptr<Scene> makeTestsMenuScene() { return std::unique_ptr<Scene>(new TestsMenuScene()); }
 std::unique_ptr<Scene> makeOptionsScene() { return std::unique_ptr<Scene>(new OptionsScene()); }
 

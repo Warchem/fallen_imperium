@@ -1,5 +1,12 @@
-RULES-CHECK - version 0.91.17 (rules level 61: Z4; Z1-Z3 from 0.91.15, Y1-Y3 from 0.91.11, X1-X2 from 0.91.10, W1 from 0.91.9 and T1 from 0.90.02 still open)
+RULES-CHECK - version 0.91.21 (rules level 62: Z5; Z4 from 0.91.17, Z1-Z3 from 0.91.15, Y1-Y3 from 0.91.11, X1-X2 from 0.91.10, W1 from 0.91.9 and T1 from 0.90.02 still open)
 ================================================================================================================================================
+
+0.91.21 - rules level 62 for new games (your report, 13 Dec 2026). Saved games keep what they did.
+Z5 Warfare's secondary at a Dimensional Tear (the Vuil'raith). "Use the PRODUCTION ability of 1 of your space docks in your home
+   system." Dimensional Tear I has PRODUCTION 5 and II has 7: a fixed value, not the planet's resources plus a number (the
+   faction sheet; normal production has used 5 / 7 since your 2026-11-25 report). 62: Warfare's secondary uses the same value -
+   up to 5 units on Acheron (7 with Dimensional Tear II). Until 62 it added Acheron's 4 resources (up to 9). The Celdauri's
+   Trade Port takes the higher of the planet's resources and influence there too, as it does in normal production.
 
 0.91.17 - rules level 61 for new games (GitHub pull request #17 by nellthu). Saved games keep what they did.
 Z4 Mitosis (the Arborec). "Your space docks cannot produce infantry." tirules2 (F_arborec, Mitosis note 1, sourced): "any
@@ -51,6 +58,8 @@ Y3 (a question): GitHub #7 (Warfare "sometimes does not remove the command token
    versions"). I checked the original Warfare on the game's own screens (keys, the pointer, one or two tokens): it always takes
    the token back. 0.91.11 only names the card in the question ("Warfare (Thunder's Edge card)"). Is that what happened, or did
    it happen in a game without Thunder's Edge?
+   (0.91.29: 24 whole games where every seat is a person's, base Warfare played 93 times - the token came off and the token
+   screen followed every time; 8 of those games run with every test now.)
    Also fixed (from the card words, no question):
    - Experimental Battlestation (#9): "After the active player moves ships into the active system" - only when ships did move
      in; the question now says who moved what ("Sol has moved 1 Carrier into ... - the movement is done").

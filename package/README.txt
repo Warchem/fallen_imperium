@@ -1,7 +1,389 @@
 FALLEN IMPERIUM - for Windows, the Steam Deck and the Miyoo Mini Plus
 (an unofficial fan project of Twilight Imperium)
 Not affiliated with or endorsed by Asmodee or Fantasy Flight Games.
-Version 0.91.17 - Beta
+Version 0.91.53 - Beta
+
+NEW IN 0.91.59 - invasions planned over several turns
+  - From round 3, computer players run invasion campaigns against other
+    players' planets: they pick a target near their fleets, build the
+    infantry and a carrier for it, bring loaded carriers forward and go
+    in once the landing force is ready. Before, their fleets often stood
+    next to a planet they wanted with empty carriers and the infantry
+    back home. Conquest plans, the points leader and their personality
+    decide whose planets they go after; they keep their peace pacts and
+    never give up a Support for the Throne point for it.
+    Normal does a little of it, Hard and up all of it.
+
+NEW IN 0.91.57 - computer players with a plan
+  - Each computer player now picks a way to win: Mecatol Rex and the
+    Imperial card, technology and objectives, expansion, conquest of a
+    neighbour, or trade and politics. The choice comes from its faction,
+    its personality, its part of the map and a roll of the dice, so the
+    same faction plays differently from game to game. It changes plans
+    when the board changes: no free planets left near home, someone
+    else dug in on Mecatol Rex, a weak neighbour, the agendas starting.
+    A bot set on conquering you won't sign a peace pact with you.
+    Easy has no plans, Normal follows them loosely, Hard and up fully.
+  - Politics and Diplomacy are now taken when they're worth it: Politics
+    by the players who pick late (the speaker token) and by those with
+    room for action cards, Diplomacy by a player whose home or best
+    system is in reach of enemy fleets.
+
+NEW IN 0.91.55 - computer players remember your deals
+  - Each computer player now remembers what you've had out of it in
+    deals, and the memory fades over a few rounds:
+      * Its Ceasefire costs more each time you buy it. If you play it
+        against them, they won't sell it to you again for a while -
+        Warlords and Betrayers never again; Peacekeepers and Merchants
+        only hold it against you that round.
+      * Once they've sold you their Ceasefire, they keep out of your
+        systems instead of walking into it.
+      * Each demand they pay makes the next one harder. After two or
+        three (four for a Peacekeeper or Merchant) they call your bluff.
+        Threats you carried out keep their weight; empty ones lose it.
+      * Buying the same note from them over and over no longer makes
+        them like you more each time.
+      * When their memory is the reason they decline or ask for more,
+        they say so ("You've had my Ceasefire twice already..."). The
+        offer screen lists it too.
+    Easy remembers nothing, Normal only raises its prices, Hard,
+    Competitive and the A.I. do all of it.
+  - The Enigmatic Device shows in the play areas: on the map and on the
+    faction sheet.
+  - Twilight's Fall is always played without galactic events: the New
+    Game screen no longer offers them for it.
+
+NEW IN 0.91.53 - smarter computer players, part 1
+  - Support for the Throne is a pact now, not a reflex. The computer
+    players no longer all swap it in round 2: each has its own moment
+    for it, depending on its personality, and weighs what it costs -
+    holding your card means it can't enter your systems without losing
+    the point, so it thinks twice about a neighbour it may need to
+    attack, the player on Mecatol Rex or the leader. Peacekeepers and
+    Turtlers swap early (your card in their hands keeps you out of
+    their systems too); Warlords rarely swap with neighbours; a
+    Betrayer swaps early with the player it means to strike. Nobody
+    hands a point to a player close to winning.
+  - The Swindler, the weakest personality, now treats its own Support
+    for the Throne as a shield. In 240 test games it won 17% of the
+    time (was 9%; a fair share is 17%).
+  - A habits report checks how alike the computer players play in every
+    version.
+
+NEW IN 0.91.51 - the Rules Reference, part 2
+  - Three more books in the Rules Reference, beside the Living Rules
+    Reference 2.0 - L1 / R1 on its list switches between them:
+      * Thunder's Edge: the expedition, breakthroughs and synergy, The
+        Fracture, neutral units, space stations, entropic scars,
+        coexisting, galactic events, setup and the rulebook's
+        clarifications (23 topics).
+      * Twilight's Fall: the starting draft, splicing, paradigms, edicts
+        and the benediction phase, capture, the Veiled Heart variant
+        (12 topics).
+      * Discordant Stars: each of the 34 factions - abilities, home
+        system, units, technologies, promissory note, leaders, mech,
+        breakthrough, starting units and pieces - with the official
+        clarifications for 17 of them, and the general rulings.
+  - Newer rulings on the older topics: Gravity Rift shows Thunder's
+    Edge's change (the +1 only once per ship), and Warfare and Abilities
+    show its clarifications. Construction and Warfare say which card the
+    game uses when Thunder's Edge is on.
+  - The question you are answering opens its own page there too: the
+    expedition, The Fracture, a splice, an edict, a genome or a paradigm.
+  - Search looks through every book.
+
+NEW IN 0.91.49 - the Rules Reference
+  - The Living Rules Reference 2.0 is in the game: all 101 topics,
+    Complete Setup, the errata and the FAQ. Each topic starts with
+    "In short" - one or two plain sentences - then "In this game" when
+    the game handles something its own way, then the official text.
+  - On the title screen: the holo-codex in the bottom-left corner (an
+    open book with a hologram of the galaxy). Click it, or press X.
+  - In a game: MENU > Rules Reference opens at the rule for the question
+    you are answering (moving ships opens Movement, a battle opens Space
+    Combat, voting opens the Agenda Phase ...).
+  - In the tutorial every lesson card names its rule: R1 (E on a
+    keyboard) - Why? - opens it, and the lesson waits for you. The gold
+    GOAL panel names the rule too.
+  - Reading: left / right picks a section (A-Z, Turns, Map, Combat,
+    Units, Planets, Cards, Strategy, Setup & FAQ), A reads a topic. In a
+    topic, left / right and A follow the related topics, L1 / R1 go to
+    the previous / next one, Y shows every topic, B goes back. Y on the
+    list searches (a word or two: a unit, a card, a term).
+  - Thunder's Edge and Discordant Stars rules come in a later version.
+
+NEW IN 0.91.47 - the Tutorial (part 2), and "Since your last turn"
+  - Guided first steps: the first time you pick strategy cards, activate
+    a system, move, land and build, a gold GOAL panel says exactly what
+    to do, and the step must meet it. Y (V on a keyboard) - Show me -
+    does it for you. After the first time you are free.
+  - Mistake checks: before a choice that would hurt a beginner (every
+    ship leaving your home, passing with an objective to score, building
+    only fighters) a card says why. A goes back, X does it anyway.
+  - The opponents follow a few set moves in rounds 1 to 3: the Hacan
+    use Trade early, leave a lone carrier you can attack, and take
+    Mecatol Rex in round 3; the Xxcha pick Diplomacy. Nobody attacks
+    you before round 4.
+  - At the start of round 4 a last card hands the game over: keep
+    playing to 10 points, or go back to the menu (it stays saved).
+  - MENU > Lessons: START restarts the current round (it asks first).
+  - In the tutorial the computer players move slowly and every card
+    waits for you.
+  - The turn summary is now called "Since your last turn". It opens by
+    itself only when you continue a saved game; Options > Game > Since
+    your last turn sets it to Never, When it concerns you or Every turn.
+    The game's menu always has it.
+
+NEW IN 0.91.45 - the Tutorial (part 1)
+  - A Tutorial star in the top-right corner of the title screen: a
+    pulsar with the Sol, Hacan and Xxcha emblems circling it. Click it,
+    or press Y (V on a keyboard), to play a real 3-player game that
+    teaches as it goes: the Federation of Sol against the Hacan and the
+    Xxcha (Easy computer players), always on the same map.
+  - 24 lesson cards: each comes up the first time its moment happens
+    (your first strategy card pick, your first move, your first battle,
+    your first vote ...). The part of the screen it talks about is
+    ringed in gold. A closes a card; X turns the lessons off for that
+    game (it asks first). MENU > Lessons reads them again.
+  - The tutorial keeps its own save: it never replaces your Continue
+    game. Opening the star again offers Continue or Start again.
+  - On a first start the title screen asks once whether you are new to
+    Twilight Imperium and offers the tutorial.
+  - The game's bottom bar now always shows how to view the map (Tab on
+    the keyboard, R2 on a controller) while the computer players move.
+  - Still to come in part 2: guided first moves, the opponents' set
+    moves for rounds 1 to 3, and the hand-over card at round 4.
+
+NEW IN 0.91.43 - online lobby fixes
+  - The lobby's buttons no longer react to the mouse just passing over
+    them. Before, resting the pointer on Ready, the faction / colour
+    arrows or the host's faction draft line kept pressing them.
+  - Friends joining a game now get the same faction and colour windows
+    as the host: A (or a click) on "Your faction" or "Your colour" opens
+    a window with every faction (with its summary and difficulty) or
+    every colour. Taken ones are greyed and say who has them.
+  - Ready is now its own row: A on it, START from anywhere, or a click.
+    Left / Right still step through factions and colours quickly.
+  - Twilight's Fall: a card on the sheet no longer opens from the mouse
+    moving over it; a click (or A) opens it.
+
+NEW IN 0.91.41
+  - Rival commanders keep their name at the table. When "Our Enemies'
+    Ambitions have been Revealed!" comes up at the end of round 3, the
+    card names them (The Broker, with their faction under the name), and
+    from then on MENU > Players shows their personality under their name.
+  - Landing ground forces (GitHub #30): the suggested split now puts a
+    mech on a hazardous planet nobody controls yet, when no fight needs
+    it elsewhere. Exploring such a planet often asks for a mech there
+    (Volatile Fuel Source, Expedition, Core Mine) - otherwise you lose an
+    infantry. Each planet still gets as many ground forces as before.
+    Computer players land the same way.
+
+NEW IN 0.91.39 - fixes for GitHub #28 and #29
+  - Gravity rifts (#28): with Gravity Drive, a ship that can reach the
+    system the safe way using the drive's +1 now takes that way, instead
+    of flying through a gravity rift and rolling for it. The rift way is
+    still used when it's the only one, when the +1 is needed by another
+    ship of the same move, or when the ship ignores rifts anyway (the
+    Crucible). The arrows on the map show the way it will really take.
+  - Ground forces on a planet in the system you activate (#29): by the
+    rules (95.1), only a ship that moves picks them up - a ship already
+    there that stays put doesn't. The message now says so, and when a
+    ship there has enough move it tells you how: fly it out of the system
+    and back in (rule 58.4e) by setting its route with Waypoints (X on
+    the ship's row), then pick up the ground forces.
+  - The Miyoo Mini Plus build has both fixes.
+
+NEW IN 0.91.37 - While you were away, the game's story, the Opponent window
+  - "While you were away" (games you play alone against the computer -
+    Casual, Career and Twilight's Fall; not hot-seat or online): a moment
+    after "Your turn", a panel says what the others did since your last
+    turn - anything aimed at you first (attacks, planets taken, broken
+    promises, your losses), then each player (strategy cards, systems
+    activated, fleets moved, battles, production, research), then the
+    table (objectives scored, laws, new objectives). A replays it on the
+    map: the camera goes to each system in order while the fleets fly in
+    (A the next stop, B back). X sets when it opens by itself - when it
+    concerns you (the default), always, or off. The game menu has it too.
+  - The game's story: after the winner, A shows two pages - the victory
+    points of every player round by round, the key moments (the first and
+    the biggest battle, Mecatol Rex, the lead taken for good, the winning
+    point), and the players' numbers (planets, battles won and lost, units
+    destroyed and lost, trade goods, deals, promises kept and broken) with
+    awards (Warlord, Conqueror, Tycoon, Diplomat, Scholar, Backstabber). A
+    Career game adds your place and league points. Every offline game has
+    it, hot-seat and watched games too.
+  - The Opponent window (New Game > Factions & seats): A on a computer
+    seat's Difficulty or Personality opens one window for that seat - the
+    five difficulties on top, then the personalities as cards, and the
+    rival commanders you have beaten in the Career, one league at a time
+    (L1 / R1 switch, L2 / R2 the league): their grudge, their words and
+    your record together. A rival always keeps their own personality (the
+    card shows a lock); the A.I. difficulty has none, so no rival sits
+    there. The mouse only highlights - nothing scrolls under it.
+  - The Miyoo Mini Plus build has all of it.
+
+NEW IN 0.91.35 - chat and a faction draft for online games
+  - Typed chat, always on in online games: MENU > Chat shows the last
+    messages, then "Type a message..." and the quick messages. A real
+    keyboard types straight in (Enter sends, Backspace deletes, Esc
+    cancels); with a controller or on the Steam Deck the on-screen
+    keyboard has letters, numbers and punctuation (X Shift, Y Space,
+    START Send). Up to 120 characters, to everyone in the game.
+  - A faction draft for the whole group, the host's choice: X in the
+    lobby turns it on (it's remembered for next time). Friends then only
+    pick a colour and say Ready. When the host starts, everyone sees the
+    draft: players + 3 factions on offer, a random seat picks first, then
+    round the table, and the last to pick is the speaker. People pick on
+    their own screens; the host's computer picks for the computer seats
+    (A hurries them). If a friend drops out on their turn, the host can
+    let the computer pick for them. The Council Keleres always keep a home
+    (one of the Mentak, Xxcha and Argent Flight stays out). B stops the
+    draft and goes back to the lobby. Not with Twilight's Fall (it deals
+    its own kings) or a game going on from another night.
+  - The League's draft screen showed "?" between the seats - arrows now.
+  - Online play: everyone updates to 0.91.35 together.
+  - Miyoo Mini Plus: a new Miyoo build with every fix since 0.91.17 (the
+    Vuil'raith reports and their new Dimensional Tear, GitHub #24 to #27,
+    the League draft's arrows). Online play stays on Windows, Linux and
+    the Steam Deck. Copy the "TwilightImperium" folder into "App" on the
+    SD card over the old one (let it replace the files; your saved game
+    and Career are kept in it).
+
+NEW IN 0.91.33 - the rivals' cards (GitHub #27)
+  - Tournament > a league > Rivals: each card's record with you fits now
+    ("1 game: you +1, them +0, 0 broken"), and A - or a click on a card -
+    opens that rival's whole card: their grudge, what they say, and your
+    record together in full. B goes back. (A used to leave the screen.)
+  - Online play: everyone updates to 0.91.33 together.
+
+NEW IN 0.91.31 - your own faction, and the internet
+  - Online lobby: each friend picks their own faction (and colour) on
+    their Join screen - Up/Down for faction or colour, Left/Right to
+    change - then presses A for Ready. A faction another person plays is
+    skipped; a computer seat's swaps with them. The host can start once
+    every friend is ready.
+  - Playing over the internet without Tailscale: when you host, the game
+    asks your router to open its port by itself (UPnP) and shows a code
+    for friends anywhere, first on the lobby. If the router won't, the
+    lobby says so: open TCP port 27360 to your computer in the router's
+    settings (the code works once it is open). If your internet provider
+    shares one address among many homes, the lobby says that too - then
+    Tailscale or ZeroTier is the way. (When no router answers, the game
+    asks a public STUN server - Google's or Cloudflare's - for your
+    home's internet address.) The port is closed again when you stop
+    hosting.
+  - Online play: everyone updates to 0.91.31 together.
+
+NEW IN 0.91.29 - another night
+  - Online play: Continue online game. The host's last online game is
+    kept; another night, Online game > Continue online game (first on the
+    menu) opens it where it stopped. Friends Join a game with the new code
+    and the name they played with, and get their own seat and colour back.
+    The host can go on before everyone is there: the computer plays for
+    anyone missing until they join.
+  - Warfare (GitHub #7): checked again in 8 more whole games every time
+    the tests run - the original card always takes the token back. The
+    Thunder's Edge card (in Career leagues with Thunder's Edge) never
+    does: its words say so.
+  - Online play: everyone updates to 0.91.29 together.
+
+NEW IN 0.91.27 - online play, the next step
+  - A friend drops out: a Competitive computer player takes over their
+    seat at once on the host's computer, so the game never stops for a
+    lost connection. Everyone's screen says so (a line in the feed, and
+    "Computer playing for Ana (Sol)" at the top while it lasts). When
+    they join again with the same code and name, they take their seat
+    back at their next question.
+  - Deals between people: an offer to a friend goes to their screen and
+    waits for them to accept, decline or counter, as with a computer
+    player but at their own pace. While you wait ("Ana is considering
+    your offer"), START takes the offer back. Computer players still
+    answer at once. The Negotiations history shows "taken back".
+  - Online play: everyone updates to 0.91.27 together.
+
+NEW IN 0.91.25 - the GitHub reports
+  - The Nekro's Valefar Assimilator X and Y (GitHub #24): when you copy a
+    technology with a token that is already on another card, the choice
+    says which card it leaves ("X is on Advanced Carrier II now: it
+    moves"), and the log says where it went. On the Technology screen
+    the X and Y cards say which technology their token is on. (The
+    faction overview's pieces corner shows both tokens for any Nekro
+    player, computer ones too.)
+  - Legendary planet cards before anyone owns them (GitHub #25): open a
+    system with a legendary planet (A on the map). Its card is named in
+    the corner and X shows it large, with who has it - or that nobody
+    does yet.
+  - Promissory notes with the same name (GitHub #26): in negotiations
+    each note says whose it is - "Ceasefire (Sol)", "Ceasefire (yours)".
+    Other choices that list notes (Debts Come Due, Mindsieve and the
+    rest) and the deal's line in the log name the owner too.
+  - Online play: everyone updates to 0.91.25 together.
+
+NEW IN 0.91.23 - your online test
+  - Online play: each friend picks their own colour. While waiting in the
+    host's lobby, Left and Right (or the arrows beside "Your colour")
+    change it, from the colours unlocked on that friend's own computer.
+    A colour another person plays is skipped; one a computer player has
+    swaps with the friend's old one. The host's lobby shows everyone's
+    colour, and the game starts with them.
+  - Online play: friends need the same version, so everyone updates to
+    0.91.23 together.
+
+NEW IN 0.91.21 - your Vuil'raith reports
+  - The command token counts beside each faction's home (the info tiles on
+    the map) were missing for players in an unlockable colour with an
+    effect (Bronze and the others that shimmer) on Windows and the Steam
+    Deck. They show again. The "+N" after a row of mechs on a planet and
+    the "+N" and engine glow of fleets flying across the map had the same
+    problem in those colours.
+  - Warfare's secondary at the Vuil'raith home: a Dimensional Tear produces
+    5 units (7 with Dimensional Tear II), not Acheron's 4 resources + 5.
+    Rules level 62 for new games; saved games keep what they did.
+  - Faction pieces on the faction overview (Windows and the Steam Deck): a
+    corner under the command sheet shows the faction's own tokens, dice and
+    cards - captured units, assimilator tokens, wormhole tokens, Omen dice
+    and the rest - as the pieces themselves. Down from the command sheet
+    (or the mouse) reaches it; A opens them large. Factions without pieces
+    don't have the corner. On the Faction abilities page, the Faction pieces
+    box no longer prints its line over the pieces.
+  - The Vuil'raith's Dimensional Tear has a new look, picked from seven
+    drafts: "Reaching Dark" - a jagged hole in space round the planet with
+    their space dock (the printed token lies under the dock), pale tentacles
+    reaching out of it and drawing back. In every tileset: Cosmic Hatred's
+    are black-red flesh, Artificial's magenta strands, Retrowave's in pixels.
+  - Online play: friends need the same version, so everyone updates to
+    0.91.21 together.
+
+NEW IN 0.91.19 - online play with friends (experimental)
+  - Online game on the title screen: play with friends on their own
+    computers. One player hosts, up to seven friends join, and computer
+    players take the other seats. Windows, Linux and the Steam Deck play
+    together in the same game. Everyone needs version 0.91.19.
+  - Hosting: Online game > Host a game opens New Game. In Factions & seats,
+    A on Who makes a seat a friend's. Then Invite friends: the screen shows
+    an invite code and starts the game once every friend has joined.
+  - Joining: Online game > Join a game, type the host's code (the number
+    keys, or the number pad on the screen with a controller or the Steam
+    Deck), then Join. Set the name the others see under Your name.
+  - Where you can play:
+      * At home, on the same network: nothing to set up.
+      * Over the internet: everyone installs the same free virtual LAN app -
+        Tailscale, ZeroTier or Radmin VPN - and joins one network in it. The
+        host's screen then shows a code for that network too.
+      * Straight over the internet without such an app (port forwarding,
+        the router opening the port by itself) comes in a later version.
+  - Playing: each person answers their own questions, and the screen says
+    whom the game is waiting for ("Waiting for Ben (Letnev)"). MENU > Send
+    a message sends a quick message to everyone. Undo is off online.
+  - Dropping out: if a friend's connection drops, the game waits for them.
+    They Join a game again with the same code and take their seat back. If
+    the host leaves, the game ends for everyone.
+  - Windows may ask the first time you host whether Fallen Imperium may use
+    the network: allow it on private networks. The game uses TCP port 27360.
+  - Being experimental, an online game can't be continued another day yet,
+    and deals between two people, turn timers and typed chat come later.
+    Please report anything odd on GitHub.
 
 NEW IN 0.91.17 - splitting new ground forces, from a player's pull request
   - The production screen splits new infantry and mechs between planets

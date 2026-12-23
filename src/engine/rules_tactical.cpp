@@ -439,6 +439,10 @@ void Rules::movement(int p, int sys) {
     const bool strand = G.fixes >= 2 && G.players[p].human;
     d.validate = [gp, p, sys, strand](const Answer& a) { return checkMovePlan(*gp, p, sys, a.data, strand); };
     Answer a = E.ask(std::move(d));
+    // (0.91.39, fixes 63, GitHub #28) the automatic routes as the plan check took them: a rift-free way with the +move, or - when
+    // the +move falls short for the other ships - the old way (through the rift). Held for the move only (released below)
+    std::unique_ptr<RiftOldWayScope> oldRoutes;
+    if (movePlanOldRoutes(G, p, sys, a.data, strand)) oldRoutes.reset(new RiftOldWayScope());
     // Waypoints (0.56.0, owner): the routes the player chose - the units part is moved as before
     const std::map<int, std::vector<int>> routes = moveRoutes(a.data);
     if (!routes.empty()) a.data = moveUnitsOnly(a.data);
@@ -617,6 +621,7 @@ void Rules::movement(int p, int sys) {
         else
             say(p, "The ships from " + sysName(rt.first) + " took the route through " + via + ".", sys);
     }
+    oldRoutes.reset();  // (fixes 63)
     persMoveNear(p, sys);
     if (G.fx.crucible) riftShips.clear();  // Crucible: no gravity rift rolls this movement
     // (fixes 28, the Myko-Mentori review) with the Myko-Mentori in the game a gravity rift roll is "a die" for their Omen dice

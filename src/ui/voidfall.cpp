@@ -1,4 +1,5 @@
 #include "ui/voidfall.h"
+#include "ui/tear.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1487,19 +1488,9 @@ void drawWormhole(Built& b, float wx, float wy, float rv, int kind, uint32_t now
 }
 
 void drawTear(Built& b, float tx, float ty, float r, uint32_t now, Canvas& f) {
-    // the Vuil'raith Dimensional Tear: a red wound in space, breathing
-    const float br = 1.f + 0.08f * std::sin(float(now % 100000u) * 0.004f);
-    f.fillCircle(tx, ty, r * 1.25f * br, rgb(200, 20, 40), 40);
-    f.fillCircle(tx, ty, r * 0.85f * br, rgb(255, 60, 60), 50);
-    float xs[12], ys[12];
-    for (int k = 0; k < 12; ++k) {
-        const float a = float(k) / 12.f * 2.f * kPi;
-        const float rr = (k % 2 ? 0.28f : 0.36f) * r * br * (std::fabs(std::sin(a)) * 0.6f + 0.4f);
-        xs[k] = tx + std::cos(a) * r * 0.95f * br * (0.55f + 0.45f * std::fabs(std::cos(a)));
-        ys[k] = ty + std::sin(a) * rr;
-    }
-    f.fillPolygon(xs, ys, 12, rgb(10, 0, 4), 240);
-    f.line(tx - r * 0.9f * br, ty, tx + r * 0.9f * br, ty, rgb(255, 120, 100), 1.2f, 200);
+    // the Vuil'raith Dimensional Tear (owner's pick of the 2026-12-13 drafts: "Reaching Dark") - in Cosmic Hatred's and
+    // Artificial's colours there, as their home tiles' tentacles
+    tear::draw(f, tx, ty, r, now, pack().st.look);
     (void)b;
 }
 

@@ -1,7 +1,7 @@
 # Title screen and the device tests.
 wait 5
 shot title
-# (0.80.0: the cursor starts on Casual game; Campaigns is two up, Modules one down)
+# (0.80.0: the cursor starts on Casual game; Campaigns is two up, Modules two down since 0.91.19 - Online game)
 press UP
 wait 2
 press UP
@@ -15,6 +15,8 @@ press DOWN
 wait 2
 press DOWN
 wait 2
+press DOWN
+wait 3
 press DOWN
 wait 3
 press A

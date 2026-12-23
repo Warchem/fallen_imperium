@@ -107,7 +107,7 @@ bool Rules::absolGiveNote(int p, int to, const std::string& why) {
     const std::vector<int16_t>& h = G.players[size_t(p)].notes;
     if (h.empty()) return false;
     std::vector<Option> opts;
-    for (int16_t n : h) opts.push_back({n, noteNameOf(G, n), noteOwner(n) == to ? "Their own note: it goes back to them." : ""});
+    for (int16_t n : h) opts.push_back({n, noteNameWhose(G, n), noteOwner(n) == to ? "Their own note: it goes back to them." : ""});
     const int prevF = curFor_;
     curFor_ = to;
     const int n = opts.size() == 1 ? opts[0].id

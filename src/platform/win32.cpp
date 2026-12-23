@@ -128,6 +128,12 @@ public:
         return true;
     }
 
+    void textEntry(bool on) override {  // (0.91.35)
+        if (on == textOn_) return;
+        releaseAll();  // (keys held across the change: let go as they were pressed)
+        textOn_ = on;
+    }
+
     void configure(Settings& s) override {
         settings_ = &s;
         sharp_ = s.getInt("screen", 1) == 1;
@@ -793,8 +799,27 @@ private:
     // goes down with the first and up with the last.
     void key(WPARAM vk, bool down) {
         if (vk >= 256) return;
+        if (textOn_ && vk == VK_BACK && down && keyDown_[vk]) {  // (0.91.35) holding Backspace in a text field deletes on
+            button(Btn::B, false, int(vk));
+            button(Btn::B, true, int(vk));
+            return;
+        }
         if (keyDown_[vk] == down) return;  // Windows' own key repeat: the game repeats by itself
         keyDown_[vk] = down;
+        if (textOn_) {  // (0.91.35) a text field: the text comes as WM_CHAR; these keys still work it
+            Btn b = Btn::None;
+            if (vk == VK_RETURN) b = Btn::Start;
+            else if (vk == VK_BACK) b = Btn::B;
+            else if (vk == VK_ESCAPE) b = Btn::Menu;
+            else if (vk == VK_UP) b = Btn::Up;
+            else if (vk == VK_DOWN) b = Btn::Down;
+            else if (vk == VK_LEFT) b = Btn::Left;
+            else if (vk == VK_RIGHT) b = Btn::Right;
+            const int m = down ? int(b) : keyMapped_[vk];
+            if (down) keyMapped_[vk] = m;
+            if (Btn(m) != Btn::None) button(Btn(m), down, int(vk));
+            return;
+        }
         if (down && ((vk >= '0' && vk <= '9') || (vk >= VK_NUMPAD0 && vk <= VK_NUMPAD9)))  // (0.63.0) a digit for number fields
             pending_.push_back({Btn::None, true, kRawDigit0 + int(vk >= VK_NUMPAD0 ? vk - VK_NUMPAD0 : vk - '0')});
         if (down) keymap::noteKey(portableKey(vk));  // (0.72.0: "press a key" in the key bindings)
@@ -978,6 +1003,9 @@ private:
             case WM_SYSKEYUP:
                 key(wp, false);
                 return 0;
+            case WM_CHAR:  // (0.91.35) typed into an open text field
+                if (textOn_ && wp >= 32 && wp < 127) pending_.push_back({Btn::None, true, kRawText, float(wp), 0});
+                return 0;
             case WM_SYSCHAR:
                 return 0;  // no beep for Alt+Enter
             default:
@@ -1024,6 +1052,7 @@ private:
     std::vector<KeyEvent> pending_;
     bool keyDown_[256] = {};
     int keyMapped_[256] = {};
+    bool textOn_ = false;  // (0.91.35) a text field open
     int btnKeys_[kBtnCount] = {};
     bool mouseL_ = false, mouseR_ = false;
     bool tracking_ = false;  // (0.72.0) TrackMouseEvent asked for WM_MOUSELEAVE

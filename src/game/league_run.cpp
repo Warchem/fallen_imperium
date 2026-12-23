@@ -604,6 +604,12 @@ bool recordGame(GameSession& gs) {
     return true;
 }
 
+bool peekOutcome(Outcome& o) {
+    if (!pending_) return false;
+    o = outcome_;
+    return true;
+}
+
 bool takeOutcome(Outcome& o) {
     if (!pending_) return false;
     o = outcome_;

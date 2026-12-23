@@ -34,6 +34,12 @@ shot rivals
 press RIGHT
 wait 2
 shot rivals2
+# (0.91.33, GitHub #27) A opens the rival's whole card; B back to the rivals, then B to the hub
+press A
+wait 3
+shot rivals_card
+press B
+wait 3
 press B
 wait 3
 press RIGHT

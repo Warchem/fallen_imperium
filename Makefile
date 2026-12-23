@@ -1,6 +1,7 @@
 # Fallen Imperium - Windows and Steam Deck, and the Miyoo Mini Plus (brought back in 0.91.11, owner 2026-12-05: "update the miyoo
 # mini version with all the bug fixes up until this point"; retired 2026-12-07; back again in 0.91.17, owner 2026-12-12: "can we
-# also get the miyoo mini one updated to the most recent version to include all the bug fixes?")
+# also get the miyoo mini one updated to the most recent version to include all the bug fixes?"; and 0.91.35, 2026-12-15: "go ahead
+# and update the miyoo version this time to accomodate the new bug fixes")
 #
 #   make toolchain   download the ARM cross-compiler (Linux x86-64 only, ~300 MB)
 #   make miyoo       build the Miyoo program        -> build/miyoo/ti4
@@ -22,6 +23,8 @@
 #   make cards       Mobius's objective / relic cards -> assets/cards/ (the same tools; in git)
 #   make portraits   faction codec portraits -> assets/art/portraits-pc.png (tools/portraits; in git)
 #   make lines       negotiation lines tools/lines/*.txt -> src/ui/gen/lines.inc (in git)
+#   make rules       the Rules Reference docs/rules/*.txt -> src/app/gen/rules_lrr.inc (in git)
+#   make habits      the computer players' habits report (60 games, about 3 minutes)
 #   make music       re-encode the owner's music tracks -> assets/music/ (ffmpeg; not in git; *_SRC=...)
 
 VERSION   := $(shell sed -n 's/^\#define TI4_VERSION "\(.*\)"/\1/p' src/app/app.h)
@@ -51,7 +54,7 @@ APPDIR    := TwilightImperium
 PKGROOT   := build/package
 ZIP       := dist/TI4-Miyoo-$(VERSION).zip
 
-.PHONY: art monuments cards portraits lines all host miyoo package windows windows-package windows-toolchain test font icons retro voidfall hatred artificial music linux linux-package toolchain clean
+.PHONY: art monuments cards portraits lines rules habits all host miyoo package windows windows-package windows-toolchain test font icons retro voidfall hatred artificial music linux linux-package toolchain clean
 
 all: host
 
@@ -120,7 +123,7 @@ linux-package: build/linux/ti4
 # One .exe with everything linked in: it only needs Windows 10 or 11.
 windows: build/win/TwilightImperium.exe
 build/win/TwilightImperium.exe: $(WIN_OBJS) build/win/obj/resources.o
-	$(WINCROSS)g++ $^ -o $@ -static -mwindows -s -Wl,--stack,8388608 -Wl,-Map=build/win/TwilightImperium.map -lgdi32 -luser32 -lwinmm
+	$(WINCROSS)g++ $^ -o $@ -static -mwindows -s -Wl,--stack,8388608 -Wl,-Map=build/win/TwilightImperium.map -lgdi32 -luser32 -lwinmm -lws2_32 -liphlpapi
 build/win/obj/%.o: src/%.cpp
 	@mkdir -p $(dir $@)
 	$(WINCROSS)g++ $(COMMON) -c $< -o $@
@@ -172,9 +175,9 @@ test: build/host/ti4
 	  || { echo "FAILED: music player"; tail -5 build/test/music/stdout.txt; exit 1; }; echo "ok   music player (Options: your own MP3s)"
 	@mkdir -p build/test/rivalhover && printf "unlock_all=1\n" > build/test/rivalhover/profile.cfg \
 	  && ./build/host/ti4 --headless tests/rivals/rivals_hover.txt build/test/rivalhover > build/test/rivalhover/stdout.txt 2>&1 \
-	  && python3 tools/ppm_same.py build/test/rivalhover/rv_m1.ppm build/test/rivalhover/rv_m2.ppm 290 70 510 340 \
+	  && python3 tools/ppm_same.py build/test/rivalhover/rv_m1.ppm build/test/rivalhover/rv_m2.ppm 30 342 610 432 \
 	  || { echo "FAILED: the rivals list moved under a still mouse"; tail -5 build/test/rivalhover/stdout.txt; exit 1; }; echo "ok   the rivals list holds still under the mouse (0.91.13)"
-	@mkdir -p build/test/issues0915 && rm -f build/test/issues0915/stdout.txt && for t in issues cabal deepwrought olergodt splitui; do TI4_UITEST_ONLY=$$t ./build/host/ti4 --uitest build/test/issues0915 >> build/test/issues0915/stdout.txt 2>&1 || { echo "FAILED: $$t"; grep -E "WRONG|problems|NO |FAILED" build/test/issues0915/stdout.txt | tail -8; exit 1; }; done \
+	@mkdir -p build/test/issues0915 && rm -f build/test/issues0915/stdout.txt && for t in issues cabal deepwrought olergodt splitui nekro notewhose; do TI4_UITEST_ONLY=$$t ./build/host/ti4 --uitest build/test/issues0915 >> build/test/issues0915/stdout.txt 2>&1 || { echo "FAILED: $$t"; grep -E "WRONG|problems|NO |FAILED" build/test/issues0915/stdout.txt | tail -8; exit 1; }; done \
 	  && grep -q "issues: 0 problems" build/test/issues0915/stdout.txt && grep -q "cabal: [0-9]* cases, 0 wrong" build/test/issues0915/stdout.txt \
 	  && grep -q "deepwrought: [0-9]* cases, 0 wrong" build/test/issues0915/stdout.txt \
 	  || { echo "FAILED: the 0.91.15 issues"; grep -E "WRONG|problems" build/test/issues0915/stdout.txt | tail -8; exit 1; }; echo "ok   the 0.91.15 issues (Keleres home, Carrina, ground forces split, It Feeds on Carrion's log, Olergodt's panel)"
@@ -205,7 +208,7 @@ test: build/host/ti4
 	  && grep -q "splitfx: 2 cases, 0 wrong" build/test/splitfx/stdout.txt \
 	  || { echo "FAILED: split ground forces moved on"; grep "splitfx" build/test/splitfx/stdout.txt | tail -8; exit 1; }; echo "ok   split ground forces moved on (Trilossa Aun Mirik, Lakoe's Roots: one from each planet)"
 	@mkdir -p build/test/tripcheck && TI4_UITEST_ONLY=tripcheck ./build/host/ti4 --uitest build/test/tripcheck > build/test/tripcheck/stdout.txt 2>&1 \
-	  && grep -q "tripcheck: 8 cases, 0 wrong" build/test/tripcheck/stdout.txt \
+	  && grep -q "tripcheck: 9 cases, 0 wrong" build/test/tripcheck/stdout.txt \
 	  || { echo "FAILED: out of the active system and back"; grep "tripcheck" build/test/tripcheck/stdout.txt | tail -8; exit 1; }; echo "ok   out of the active system and back (rule 58.4e: the move screen, Waypoints, the computer, capacity)"
 	@mkdir -p build/test/endturn && TI4_UITEST_ONLY=endturn ./build/host/ti4 --uitest build/test/endturn > build/test/endturn/stdout.txt 2>&1 \
 	  && grep -q "endturn: 3 cases, 0 wrong" build/test/endturn/stdout.txt \
@@ -233,8 +236,57 @@ test: build/host/ti4
 	  || { echo "FAILED: the map recorded for the graphics card"; grep "drawlist" build/test/drawlist/stdout.txt | tail -6; exit 1; }; echo "ok   the map and the battles recorded for the graphics card (drawn back: the same pixels, every tileset and zoom)"
 	@mkdir -p build/test/layered && TI4_UITEST_ONLY=layered ./build/host/ti4 --uitest build/test/layered > build/test/layered/stdout.txt 2>&1 \
 	  || { echo "FAILED: the map under the interface"; grep "layered" build/test/layered/stdout.txt | tail -6; exit 1; }; echo "ok   the map under the interface, and the whole game screen recorded for the card (= drawn the old way)"
+	@mkdir -p build/test/online && cd build/test/online && ../../host/ti4 --online-test 3 > stdout.txt 2>&1 \
+	  && grep -q "online: 0 wrong" stdout.txt \
+	  || { echo "FAILED: online play"; grep "online" build/test/online/stdout.txt | tail -8; exit 1; }; echo "ok   online play (3 games over the network: friends join, a wrong code is refused, a dropped friend's seat is played by the computer until he rejoins, a game out of step is mended)"
+	@mkdir -p build/test/heldsims && TI4_UITEST_ONLY=heldsims ./build/host/ti4 --uitest build/test/heldsims > build/test/heldsims/stdout.txt 2>&1 \
+	  && grep -q "heldsims: 0 wrong" build/test/heldsims/stdout.txt \
+	  || { echo "FAILED: the computer in people's seats"; grep "heldsims" build/test/heldsims/stdout.txt | grep -v ": OK" | tail -8; exit 1; }; echo "ok   the computer plays people's seats for whole games (6 games at Competitive, as for a dropped friend)"
+	@mkdir -p build/test/warsweep && TI4_WARGAMES=8 TI4_UITEST_ONLY=warsweep ./build/host/ti4 --uitest build/test/warsweep > build/test/warsweep/stdout.txt 2>&1 \
+	  && grep -q "warsweep: 0 wrong" build/test/warsweep/stdout.txt \
+	  || { echo "FAILED: Warfare taking its token back"; grep "warsweep" build/test/warsweep/stdout.txt | tail -8; exit 1; }; echo "ok   Warfare takes its command token back every time (GitHub #7: 8 whole games, every seat a person's)"
+	@mkdir -p build/test/tear && TI4_UITEST_ONLY=tear ./build/host/ti4 --uitest build/test/tear > build/test/tear/stdout.txt 2>&1 \
+	  && grep -q "tear: 10 pictures, 0 wrong" build/test/tear/stdout.txt \
+	  || { echo "FAILED: the Vuil'raith's tear"; grep "tear:" build/test/tear/stdout.txt | tail -8; exit 1; }; echo "ok   the Vuil'raith's tear in every tileset (Reaching Dark, round the dock's planet)"
+	@mkdir -p build/test/onlineui && TI4_UITEST_ONLY=onlineui ./build/host/ti4 --uitest build/test/onlineui > build/test/onlineui/stdout.txt 2>&1 \
+	  && grep -q "onlineui: 0 wrong" build/test/onlineui/stdout.txt \
+	  || { echo "FAILED: the online screens"; grep "onlineui" build/test/onlineui/stdout.txt | grep -v ": OK" | tail -8; exit 1; }; echo "ok   the online screens (Online game, your name, Join a game, Host a game, the lobby, waiting for a friend, quick messages, the host leaving)"
+	@mkdir -p build/test/onlinedraft && TI4_UITEST_ONLY=onlinedraft ./build/host/ti4 --uitest build/test/onlinedraft > build/test/onlinedraft/stdout.txt 2>&1 \
+	  && grep -q "onlinedraft: 0 wrong" build/test/onlinedraft/stdout.txt \
+	  || { echo "FAILED: the online faction draft"; grep "onlinedraft" build/test/onlinedraft/stdout.txt | grep -v ": OK" | tail -8; exit 1; }; echo "ok   the online faction draft (X in the lobby, picks on each screen, the computer seats, the game starts with them)"
+	@mkdir -p build/test/riftroute && TI4_UITEST_ONLY=riftroute ./build/host/ti4 --uitest build/test/riftroute > build/test/riftroute/stdout.txt 2>&1 \
+	  && grep -q "riftroute: 0 wrong" build/test/riftroute/stdout.txt \
+	  || { echo "FAILED: gravity rift routes (GitHub #28)"; grep "riftroute:" build/test/riftroute/stdout.txt | grep -v ": OK" | tail -8; exit 1; }; echo "ok   gravity rift routes: a rift-free way with Gravity Drive before a rift's roll (GitHub #28)"
+	@mkdir -p build/test/hazardmech && TI4_UITEST_ONLY=hazardmech ./build/host/ti4 --uitest build/test/hazardmech > build/test/hazardmech/stdout.txt 2>&1 \
+	  && grep -q "hazardmech: 0 wrong" build/test/hazardmech/stdout.txt \
+	  || { echo "FAILED: mechs onto unexplored hazardous planets (GitHub #30)"; grep "hazardmech:" build/test/hazardmech/stdout.txt | grep -v ": OK" | tail -8; exit 1; }; echo "ok   landing: a mech onto an unexplored hazardous planet when no fight needs it (GitHub #30)"
+	@mkdir -p build/test/tutorial && TI4_UITEST_ONLY=tutorial ./build/host/ti4 --uitest build/test/tutorial > build/test/tutorial/stdout.txt 2>&1 \
+	  && grep -q "tutorial: 0 wrong" build/test/tutorial/stdout.txt \
+	  || { echo "FAILED: the tutorial"; grep "tutorial:" build/test/tutorial/stdout.txt | grep -v ": OK\|picture" | tail -8; exit 1; }; echo "ok   the tutorial: the fixed game, the lesson cards once each and in order, MENU > Lessons, its own save, the star on the title screen"
+	@mkdir -p build/test/rules && TI4_UITEST_ONLY=rules ./build/host/ti4 --uitest build/test/rules > build/test/rules/stdout.txt 2>&1 \
+	  && grep -q "rules: 0 wrong" build/test/rules/stdout.txt \
+	  || { echo "FAILED: the Rules Reference"; grep "rules:" build/test/rules/stdout.txt | grep -v ": OK\|picture" | tail -8; exit 1; }; echo "ok   the Rules Reference: every topic, links and search, the codex on the title screen, MENU > Rules Reference at the question, the lessons' Why?"
+	@mkdir -p build/test/dealmemory && TI4_UITEST_ONLY=dealmemory ./build/host/ti4 --uitest build/test/dealmemory > build/test/dealmemory/stdout.txt 2>&1 \
+	  && grep -q "dealmemory: [0-9]* cases, 0 wrong" build/test/dealmemory/stdout.txt \
+	  || { echo "FAILED: the bots' deal memory"; grep "dealmemory:" build/test/dealmemory/stdout.txt | grep -v ": OK" | tail -8; exit 1; }; echo "ok   the bots' deal memory: Ceasefires dearer each time and refused after one is used on them, demands resisted and bluffs called, no walking into a Ceasefire, the reasons said (0.91.55)"
+	@mkdir -p build/test/tfnoevents && TI4_UITEST_ONLY=tfdebug ./build/host/ti4 --uitest build/test/tfnoevents > build/test/tfnoevents/stdout.txt 2>&1 \
+	  && grep -q "20c no galactic events in Twilight's Fall, even when ticked.*: OK" build/test/tfnoevents/stdout.txt \
+	  || { echo "FAILED: galactic events in Twilight's Fall"; grep "20c" build/test/tfnoevents/stdout.txt; exit 1; }; echo "ok   no galactic events in a Twilight's Fall game (0.91.55)"
+	@mkdir -p build/test/rivalreveal && TI4_UITEST_ONLY=rivalreveal ./build/host/ti4 --uitest build/test/rivalreveal > build/test/rivalreveal/stdout.txt 2>&1 \
+	  && grep -q "rivalreveal: 0 wrong" build/test/rivalreveal/stdout.txt \
+	  || { echo "FAILED: the rival reveal"; grep "rivalreveal:" build/test/rivalreveal/stdout.txt | grep -v ": OK\|picture" | tail -8; exit 1; }; echo "ok   a rival commander by name in the round-3 reveal, their personality under the name in Players after it"
+	@mkdir -p build/test/recap && TI4_UITEST_ONLY=recap ./build/host/ti4 --uitest build/test/recap > build/test/recap/stdout.txt 2>&1 \
+	  && grep -q "recap: 0 wrong" build/test/recap/stdout.txt \
+	  || { echo "FAILED: the recap and the summary"; grep "recap:" build/test/recap/stdout.txt | grep -v ": OK\|picture" | tail -8; exit 1; }; echo "ok   Since your last turn and the end-of-game summary (one person, the replay, the menu, opens on Continue; hot-seat and watched games)"
 	@TI4_SIMWAYPOINTS=1 ./build/host/ti4 --simulate 8 6 77 2>/dev/null | grep -E "waypoints|simulated"
-	@./build/host/ti4 --simulate 30 0 1 2>/dev/null | tail -1
+	@./build/host/ti4 --simulate 30 0 1 2>/dev/null > build/test/sim30.txt; tail -1 build/test/sim30.txt
+	@awk '/Support for the Throne points per game/ { gsub(/[(),]/, " "); for (i = 1; i <= NF; ++i) if ($$i == "2:") r2 = $$(i + 1) } \
+	  END { if (r2 == "" || r2 + 0 > 0.6) { print "FAILED: Support for the Throne swapped by reflex in round 2 (" r2 " a game, aim <= 0.6)"; exit 1 } \
+	  else print "ok   Support for the Throne in round 2: " r2 " a game (0.91.53: no reflex swaps)" }' build/test/sim30.txt
+	@awk '/^game plans \(share/ { for (i = 1; i <= NF; ++i) if ($$i ~ /^(throne|scholar|expansion|conquest|broker)$$/) { split($$(i + 1), v, "%"); \
+	  share[$$i] = v[1] + 0; ++n; if (v[1] + 0 < 2 || v[1] + 0 > 55) bad = bad " " $$i " " v[1] "%" } } \
+	  END { if (n != 5 || bad != "") { print "FAILED: the bots'"'"' game plans (" (n != 5 ? "missing" : bad) ", aim 2-55% each)"; exit 1 } \
+	  else print "ok   game plans: all five roads taken, none above 55% (throne " share["throne"] "%, scholar " share["scholar"] "%, expansion " share["expansion"] "%, conquest " share["conquest"] "%, broker " share["broker"] "%) (0.91.57)" }' build/test/sim30.txt
 	@python3 tools/ppm2png.py build/test
 
 font:
@@ -261,6 +313,17 @@ cards:
 # the faction codec portraits (0.57.0): every animated portrait -> one atlas + the key list
 portraits:
 	python3 tools/portraits/bake_atlas.py assets/art/portraits-pc.png src/ui/gen/portrait_keys.inc
+
+# (0.91.53, the Improvement Plan's step 5) the computer players' habits: 60 Competitive 6-player games (about 3 minutes) and
+# how alike they play - Support for the Throne by round, the round Mecatol Rex is taken, the strategy cards picked, each
+# personality's wins - each against the range we aim for ("ok" / "OUT"). Run it for every version; the numbers go in the notes.
+habits: host
+	cd /tmp && TI4_SIMLEVEL=3 $(CURDIR)/build/host/ti4 --simulate 60 6 9101 | sed -n '/^HABITS/,/personalities/p'
+
+# the Rules Reference (0.91.49): docs/rules/lrr20.txt (tools/rules_extract.py from the owner's Living Rules Reference 2.0 PDF,
+# which stays out of git) + docs/rules/rules_short.txt (our "In short" and "In this game") -> src/app/gen/rules_lrr.inc (in git)
+rules:
+	python3 tools/gen_rules.py docs/rules/lrr20.txt docs/rules/rules_short.txt src/app/gen/rules_lrr.inc
 
 # the negotiation lines (0.57.0): tools/lines/*.txt -> src/ui/gen/lines.inc
 lines:

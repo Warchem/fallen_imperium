@@ -66,6 +66,7 @@ int indexOf(const std::vector<LadderEntry>& v, const char* id) {
 }  // namespace
 
 int leagueDraftScreens(const std::string& outDir) {
+    int rivalWrong = 0;  // (0.91.33, GitHub #27)
     const int frames = std::getenv("TI4_LEAGUE_FRAMES") ? std::max(1, std::atoi(std::getenv("TI4_LEAGUE_FRAMES"))) : 1;
     const league::LeagueDef* gold = league::find("gold");
     const league::LeagueDef* silver = league::find("silver");
@@ -289,6 +290,34 @@ int leagueDraftScreens(const std::string& outDir) {
         cards.push_back(k);
     }
     shot("league_rivals", [&](Canvas& c, uint32_t now) { drawRivals(c, gold, cards, 1, now); });
+    // (0.91.33, GitHub #27: "1 Games together: you ahead 1, the..." cut short) a beaten rival with one game: the record fits beside
+    // the star; A opens the whole card
+    {
+        std::vector<RivalCard> one = cards;
+        one[0].games = 1, one[0].youAbove = 1, one[0].theyAbove = 0, one[0].broken = 0, one[0].commander = true;
+        one[1].games = 12, one[1].youAbove = 7, one[1].theyAbove = 5, one[1].broken = 3, one[1].commander = true;
+        shot("league_rivals_beaten", [&](Canvas& c, uint32_t now) { drawRivals(c, gold, one, 0, now); });
+        shot("league_rival_card", [&](Canvas& c, uint32_t now) {
+            drawRivals(c, gold, one, 0, now);
+            drawRivalDetail(c, one[0], now);
+        });
+        int bad = 0;
+        for (const RivalCard& k : one) {
+            const std::string longRec = rivalRecord(k, false), shortRec = rivalRecord(k, true);
+            const int room = 306 - 20 - (k.commander ? 92 : 0);
+            const bool fits = textWidth(FONT_XS, longRec) <= room || textWidth(FONT_XS, shortRec) <= room;
+            if (!fits) {
+                ++bad;
+                std::printf("league: the rival record \"%s\" doesn't fit its card: WRONG\n", shortRec.c_str());
+            }
+        }
+        if (rivalRecord(one[0], false).find("1 game together") != 0) {
+            ++bad;
+            std::printf("league: \"%s\" (one game): WRONG\n", rivalRecord(one[0], false).c_str());
+        }
+        rivalWrong += bad;
+        std::printf("league: the rivals' records fit their cards (GitHub #27): %s\n", bad ? "WRONG" : "OK");
+    }
     shot("league_emblems", [&](Canvas& c, uint32_t now) { drawEmblemSheet(c, now); });
     // (0.85.2) the Blue Reverie leagues: their cards in the ladder (open - the faction a secret), a win (the faction revealed)
     {
@@ -328,7 +357,7 @@ int leagueDraftScreens(const std::string& outDir) {
     }
     hits::clear();
     std::printf("uitest: %d league draft screens\n", n);
-    return n;
+    return rivalWrong ? 0 : n;
 }
 
 // 0.81.0 drafts (owner 2026-11-21 09:20): the unlock banner for each kind of unlock, over the Tournament's backdrop, on a 16:9

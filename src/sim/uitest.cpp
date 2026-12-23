@@ -546,11 +546,11 @@ static int choiceScreens(const std::string& outDir) {
     auto wantsLeft = [&] {
         for (const auto& w : want)
             if (!done.count(w.second)) return true;
-        for (const char* n : {"size_research", "size_negotiate"})
+        for (const char* n : {"size_research", "size_negotiate", "choice_play_card_l2"})
             if (!done.count(n)) return true;
         return !component || !overScreens;
     };
-    for (int guard = 0; guard < 400000 && wantsLeft() && !sp->over() && sp->game().round <= 5; ++guard) {
+    for (int guard = 0; guard < 400000 && wantsLeft() && !sp->over() && sp->game().round <= 7; ++guard) {
         t += 33;
         in.beginFrame();
         in.update(t);
@@ -564,12 +564,15 @@ static int choiceScreens(const std::string& outDir) {
         if (!name.empty()) {
             settle(20);  // let the question's screen settle (fades), then the shot
             shot(name);
-            if (d.tag == ti::Tag::PlayActionCard && sp->game().currentAgenda >= 0) {  // the votes on the right: L2 shows the card
-                press(Btn::L2);
-                settle(3);
-                shot("choice_play_card_l2");
-                press(Btn::L2);
-            }
+        }
+        // the votes on the right: L2 shows the card (0.91.57: at the first card played during an agenda, whenever it comes - the
+        // first card of the game is no longer always played in the agenda phase)
+        if (d.tag == ti::Tag::PlayActionCard && sp->game().currentAgenda >= 0 && !done.count("choice_play_card_l2")) {
+            if (name.empty()) settle(20);
+            press(Btn::L2);
+            settle(3);
+            shot("choice_play_card_l2");
+            press(Btn::L2);
         }
         if ((d.tag == ti::Tag::Research && !done.count("size_research")) || (d.tag == ti::Tag::Negotiate && !done.count("size_negotiate"))) {
             settle(20);
@@ -4710,6 +4713,7 @@ int playAreaScreens(const std::string& outDir) {
         }
         if (!e.answer(aiAnswer(g, d, rng))) break;
     }
+    e.g().players[0].enigmatic = 2;  // (0.91.55, owner: "Enigmatic drive doesn't show in the play areas") two kept, shown in the area
     const Game& g = e.game();
     int n = 0;
     for (int p = 0; p < g.numPlayers; ++p) {
@@ -4795,6 +4799,11 @@ int playAreaScreens(const std::string& outDir) {
                 }
             }
         }
+    }
+    if (factable::available()) {  // (0.91.55) the faction sheet's play area: the Enigmatic Device with its own symbol
+        drawInfo(*factable::make(g, 0, -1, factable::kZPlay, false), outDir + "/playarea_sheet.ppm", {});
+        drawInfo(*factable::make(g, 0, -1, factable::kZPlay, true), outDir + "/playarea_sheet_open.ppm", {});
+        n += 2;
     }
     return n;
 }
@@ -5011,8 +5020,19 @@ int pieceScreens(const std::string& outDir) {
             if (key == "sol" || key == "hacan" || key == "lizho" || key == "axis") continue;
             drawInfo(*makeFactionSheet(g, p), outDir + "/pieces_" + key + ".ppm", {});
             drawInfo(*makeFactionSheet(g, p), outDir + "/pieces_" + key + "_open.ppm", {Btn::Y});
+            // (0.91.21, owner 2026-12-13) the PC overview: the Faction pieces corner under the command sheet - reached from the
+            // command sheet with Down, opened large with A; the Faction abilities card with its tray (no text under it)
+            if (factable::available()) {
+                drawInfo(*factable::make(g, p, p, factable::kZTokens, false), outDir + "/pieces_table_" + key + ".ppm", {Btn::Down});
+                drawInfo(*factable::make(g, p, p, factable::kZTokens, false), outDir + "/pieces_table_" + key + "_open.ppm", {Btn::Down, Btn::A});
+                drawInfo(*factable::make(g, p, p, factable::kZAbilities, true), outDir + "/pieces_table_" + key + "_abilities.ppm", {});
+            }
             ++n;
         }
+        // a faction without pieces: no corner, Down from the command sheet goes to the play area
+        for (int p = 0; p < 6 && factable::available(); ++p)
+            if (std::string(kFactions[size_t(g.players[size_t(p)].faction)].key) == "sol")
+                drawInfo(*factable::make(g, p, p, factable::kZTokens, false), outDir + "/pieces_table_sol_down.ppm", {Btn::Down});
         if (gi == 0) {  // (owner 2026-11-15) Valefar Assimilator Z: the Nekro breakthrough gained, 1 Z token on the Vuil'raith sheet
             Game g2 = g;
             const int nk = playerOfFaction(g2, "nekro"), cb = playerOfFaction(g2, "cabal");
@@ -5225,6 +5245,18 @@ static double monotonicUs() {
 int leagueDraftScreens(const std::string& outDir);  // sim/league_drafts.cpp
 int leagueRunTest(const std::string& outDir);       // sim/league_test.cpp (0.80.0)
 int endTurnSceneCheck(const std::string& outDir);  // sim/endturn_scene.cpp (0.91.11)
+int onlineUiTest(const std::string& outDir);
+int heldSeatSims(const std::string& outDir);  // sim/online_test.cpp (0.91.27)
+int onlineDraftTest(const std::string& outDir);  // sim/online_test.cpp (0.91.35)
+int recapTest(const std::string& outDir);        // sim/recap_test.cpp (0.91.37)
+int rivalRevealTest(const std::string& outDir);  // sim/rival_reveal_test.cpp (0.91.41)
+int tutorialTest(const std::string& outDir);     // sim/tutorial_test.cpp (0.91.45)
+int rulesTest(const std::string& outDir);        // sim/rules_test.cpp (0.91.49)
+int dealMemoryTest(const std::string& outDir);   // sim/deal_memory_test.cpp (0.91.55)
+int hazardMechTest();                            // sim/hazard_mech_test.cpp (0.91.41)
+int riftRouteTest();                             // sim/rift_route_test.cpp (0.91.39, GitHub #28)
+int warfareSweep(const std::string& outDir);  // sim/warfare_sweep.cpp (0.91.29, GitHub #7)       // sim/online_test.cpp (0.91.19)
+int tearScreens(const std::string& outDir);       // sim/tear_test.cpp (0.91.21 the Vuil'raith's tear in every tileset)
 int leakPipsCheck(const std::string& outDir);      // sim/endturn_scene.cpp (0.91.11)
 int legendPlayCheck(const std::string& outDir);    // sim/endturn_scene.cpp (0.91.11)
 int issueTests(const std::string& outDir);          // sim/issue_tests.cpp (0.80.1: the players' GitHub reports)
@@ -5562,7 +5594,9 @@ int negoDraftScreens(const std::string& outDir) {
                     const char* faction;
                     const char* name;
                     int broke, attacks, kept, deals;
-                } kWho[] = {{"hacan", "partner", 0, 0, 0, 2}, {"sol", "broken", 1, 0, 0, 1}, {"l1z1x", "clash", 0, 2, 0, 0}, {"ghost", "kept", 0, 0, 1, 1}};
+                    int cfSold = 0, paid = 0, bluffs = 0;  // (0.91.55) deal memory
+                } kWho[] = {{"hacan", "partner", 0, 0, 0, 2}, {"sol", "broken", 1, 0, 0, 1}, {"l1z1x", "clash", 0, 2, 0, 0}, {"ghost", "kept", 0, 0, 1, 1},
+                            {"jolnar", "memory", 0, 0, 0, 3, 2, 2, 1}};
                 for (int look = std::getenv("TI4_NEGO_LOOK1") ? 1 : 2; look <= 2; ++look)  // (the owner chose 2; 1 on request)
                     for (const auto& w : kWho) {
                         Game g = e.game();
@@ -5574,6 +5608,8 @@ int negoDraftScreens(const std::string& outDir) {
                         Personality& pe = g.players[size_t(them)].pers;
                         pe.broke[size_t(me)] = int8_t(w.broke), pe.attacks[size_t(me)] = int8_t(w.attacks);
                         pe.kept[size_t(me)] = int8_t(w.kept), pe.deals[size_t(me)] = int8_t(w.deals);
+                        pe.cfSold[size_t(me)] = int8_t(w.cfSold), pe.cfSoldRound[size_t(me)] = int8_t(g.round);
+                        pe.paid[size_t(me)] = int8_t(w.paid), pe.paidRound[size_t(me)] = int8_t(g.round), pe.bluffs[size_t(me)] = int8_t(w.bluffs);
                         if (w.broke || w.attacks) pe.bf[size_t(me)] += 22.f;  // (a grudge to go with it)
                         dealLook() = look;
                         MapView map;
@@ -5910,6 +5946,55 @@ int drawListCheck(const std::string& outDir) {
             savePpm(b, outDir + "/dl_anim_t" + std::to_string(art) + "_replay.ppm");
             if (!islands || far > a.pw() * a.ph() / 200) ++differ;
         }
+    }
+    // (0.91.19, owner: Vuil'raith's command tokens in Bronze "not showing") the info tiles beside each home in the animated colours:
+    // what is drawn beside an element with a finish (the counts beside the command tokens) must come through the graphics card's
+    // list too - no text lost (a text pixel drawn directly that the list's picture doesn't have)
+    {
+        Game ga = g;
+        int c = pcolours::kClassic;
+        for (int p = 0; p < ga.numPlayers; ++p) {
+            while (c < pcolours::kCount && !pcolours::animated(c)) ++c;
+            ga.players[size_t(p)].color = c < pcolours::kCount ? c++ : ga.players[size_t(p)].color;
+        }
+        retro::setTileset(0);
+        const float scale = 2.25f;
+        Canvas::screenScale() = scale;
+        ++Canvas::scaleGeneration();
+        int worst = 0;
+        for (int p = 0; p < ga.numPlayers; ++p)
+            for (int z : {2, 3}) {
+                MapView map;
+                map.setViewport(Rect{0, 24, 640, 456});
+                map.setInfoTiles(true);
+                map.setZoom(z);
+                map.setCursor(ga, MapView::kInfoBase + p);
+                pcolours::setNow(5000);
+                Canvas a(640, 480, scale);
+                a.clear(rgb(6, 8, 16));
+                map.draw(a, ga, 5000);
+                dl::DrawList l;
+                Canvas r(640, 480, scale, a.pw(), a.ph(), &l);
+                r.clear(rgb(6, 8, 16));
+                map.draw(r, ga, 5000);
+                Canvas b(640, 480, scale);
+                dl::replay(b, l);
+                int lost = 0;
+                for (int i = 0; i < a.pw() * a.ph(); ++i) {
+                    const uint32_t pa = a.pixels()[i] & 0xffffff, pb = b.pixels()[i] & 0xffffff;
+                    if (pa != (theme::text & 0xffffff)) continue;
+                    int d = 0;
+                    for (int sh = 0; sh < 24; sh += 8) d = std::max(d, std::abs(int((pa >> sh) & 255) - int((pb >> sh) & 255)));
+                    lost += d > 64;
+                }
+                if (lost > worst) {
+                    worst = lost;
+                    savePpm(a, outDir + "/dl_info_direct.ppm");
+                    savePpm(b, outDir + "/dl_info_replay.ppm");
+                }
+            }
+        std::printf("drawlist: info tiles in the animated colours: %d text pixels lost on the graphics card at worst\n", worst);
+        if (worst > 12) ++differ;
     }
     // (0.91.5, Step 3 part 3) the battles: the same fight twice in step, one drawn directly, one recorded (its layers: the
     // backdrop, the chunky / grade pass, the ripple, the hex cut) and drawn back - pixel for pixel, every tileset
@@ -9629,6 +9714,11 @@ int tripCheck(const std::string& outDir) {
             }
             if (d.kind == DecisionKind::Move && d.tag == Tag::Movement && activated && !moveAsked) {
                 moveAsked = true;
+                if (kase == 8 && d.validate) {  // (0.91.39, GitHub #29) A's infantry with no ship chosen: the game says how a ship here can
+                    Answer t;                    // carry them - fly out and back in (rule 58.4e) with Waypoints
+                    t.data = {X, A, int(UnitType::Infantry), 1};
+                    why1 = d.validate(t);
+                }
                 if (kase == 4 || kase == 8) return false;  // (the computer answers)
                 const std::vector<int> viaY = {X, -1, int(UnitType::Carrier), 1, Y, YP, int(UnitType::Infantry), 2, kWaypointTuple, X, Y, 0};
                 const std::vector<int> noRoute = {X, -1, int(UnitType::Carrier), 1, Y, YP, int(UnitType::Infantry), 2};
@@ -9729,6 +9819,9 @@ int tripCheck(const std::string& outDir) {
         } else if (kase == 8) {
             report("8 rules 55: the same - the Movement question is asked", r.setUp && r.acted && moveAsked && r.refused.empty(),
                    std::string(moveAsked ? "move asked" : "NO move question") + refused);
+            report("8 ... A's infantry with no ship chosen: refused, the game says how - fly out and back (58.4e), Waypoints (GitHub #29)",
+                   why1.find("95.1") != std::string::npos && why1.find("58.4e") != std::string::npos && why1.find("Waypoints") != std::string::npos,
+                   why1.empty() ? std::string("accepted") : why1);
         } else {
             report("6 5 infantry aboard ride along: 1 more fits, 2 more don't; 1 from a planet here fits too (GitHub #4)",
                    r.setUp && r.acted && moveAsked && why1.empty() && !why2.empty() && why3.empty() && r.refused.empty(),
@@ -46737,7 +46830,7 @@ int cymiaeCheck(const std::string&) {
 
 // The Nekro Virus (faction debug pass, owner 2026-11-14 "Let's do the nekro next"; TI4_UITEST_ONLY=nekro, TI4_NEKROFIXES=26 the
 // old rules): every Nekro card against its text. Seat 0 the Letnev, 1 the Nekro, 2 Sol.
-int nekroCheck(const std::string&) {
+int nekroCheck(const std::string& outDir) {
     using namespace ti;
     int bad = 0, done = 0;
     const int lvl = std::getenv("TI4_NEKROFIXES") ? std::atoi(std::getenv("TI4_NEKROFIXES")) : 27;
@@ -47593,7 +47686,131 @@ int nekroCheck(const std::string&) {
         report("N23 Nekro Acidos (no card for a token)", r.acted && on && !lineWith(r, "(Nekro Acidos)"),
                std::string(on ? "X on Advanced Carrier II" : "NO token") + (lineWith(r, "(Nekro Acidos)") ? ", a card DRAWN" : ", no card"));
     }
+    // ---- N24. (0.91.25, GitHub #24: "you must either remember which token was placed on which techs (or risk moving the incorrect
+    // token)") X already on Sol's Advanced Carrier II, Sol also has Spec Ops II: the choice says which card each token leaves,
+    // and the log says where it went
+    {
+        Inv iv;
+        const int SO2 = findTech("so2");
+        std::string label, detail;
+        Game atAsk;
+        Decision ask;
+        MuCase c = fight("valefar move", 0, {{UnitType::Dreadnought, 3}}, {{UnitType::Destroyer, 3}},
+                         [&](Game& g) {
+                             onlyTechs(g, o, {"ac2", "so2"});
+                             onlyTechs(g, f, {"dxa", "vax", "vay"});
+                             g.players[f].assimX = int16_t(AC2);
+                         },
+                         [&](const Game& g, const Decision& d, Answer& a) {
+                             if (d.player == f && fab(d, Ab::TechSingularity)) {
+                                 for (const Option& op : d.options)
+                                     if (op.id == 10000 + SO2) label = op.label, detail = op.detail;
+                                 if (ask.options.empty()) atAsk = g, ask = d;
+                                 return pickOne(a, has(d, 10000 + SO2) ? 10000 + SO2 : d.options[0].id);
+                             }
+                             return false;
+                         },
+                         iv);
+        MuResult r = muRun(c);
+        const bool moved = r.end.players[f].assimX == SO2;
+        const bool says = label == "Valefar X on Spec Ops II" && detail.rfind("X is on Advanced Carrier II now: it moves", 0) == 0;
+        const bool logged = lineWith(r, "moves Valefar Assimilator X from Advanced Carrier II to Spec Ops II");
+        if (!ask.options.empty()) {  // the pictures: the choice, and the Nekro's technologies after
+            MapView map;
+            map.setViewport(Rect{0, 22, 420, 430});
+            std::unique_ptr<DecisionUI> ui = makeDecisionUI(atAsk, ask, map);
+            saveUi(atAsk, *ui, map, outDir + "/nekro_valefar_move.ppm");
+            drawInfo(*makeTechScreen(r.end, f), outDir + "/nekro_valefar_techs.ppm", {});
+            for (int k = 0; k < 6; ++k) {
+                std::vector<Btn> b(size_t(k), Btn::Right);
+                b.push_back(Btn::A);
+                drawInfo(*makeTechScreen(r.end, f), outDir + "/nekro_valefar_tech" + std::to_string(k) + ".ppm", b);
+            }
+        }
+        report("N24 moving Valefar X names the card it leaves", r.acted && moved && says && logged,
+               "\"" + label + "\": " + detail.substr(0, 44) + " / " + (logged ? "logged" : "NOT logged") + (moved ? ", X on Spec Ops II" : ", X NOT moved"));
+    }
     std::printf("nekro: %d cases, %d wrong\n", done, bad);
+    return bad == 0 ? 1 : 0;
+}
+
+// (0.91.25, GitHub #26: "if you are holding the same promissory note from multiple factions you cannot tell which faction's
+// promissory you are trading away (E.g. On entering negotiations with 3 different Ceasefires ...)") TI4_UITEST_ONLY=notewhose:
+// seat 0 holds the Ceasefires of seats 1, 2 and 3 and negotiates with a neighbour: the deal text names whose each note is, and the
+// composer's note row is shot as it cycles through them (notewhose_<n>.ppm)
+int noteWhoseCheck(const std::string& outDir) {
+    using namespace ti;
+    int bad = 0, done = 0;
+    auto report = [&](const char* what, bool ok, const std::string& how) {
+        ++done;
+        if (!ok) ++bad;
+        std::printf("notewhose: %s - %s: %s\n", what, how.c_str(), ok ? "OK" : "WRONG");
+    };
+    Engine e;
+    Setup s;
+    s.players = 4;
+    s.human = -1;
+    s.seed = 22;
+    s.factions = {findFaction("hacan"), findFaction("letnev"), findFaction("naalu"), findFaction("sol")};
+    e.start(s);
+    Rng rng(4);
+    if (!toSeat0Action(e, rng)) {
+        report("set-up", false, "no action turn for seat 0");
+        std::printf("notewhose: %d cases, %d wrong\n", done, bad);
+        return 0;
+    }
+    Game& g = e.g();
+    auto& notes = g.players[0].notes;
+    for (int q = 1; q < 4; ++q) {  // the other three's Ceasefires: theirs no more
+        const int16_t n = int16_t(makeNote(q, kNoteCeasefire));
+        for (int r = 0; r < 4; ++r) {
+            auto& h = g.players[size_t(r)].notes;
+            h.erase(std::remove(h.begin(), h.end(), n), h.end());
+        }
+        notes.push_back(n);
+    }
+    // the deal's words (the log, the counter-offer view) and the note choices
+    DealSide side;
+    side.note = makeNote(2, kNoteCeasefire);
+    const std::string txt = sideText(g, side);
+    report("the deal text names the note's owner", txt == "Ceasefire (" + playerName(g, 2) + ")", "\"" + txt + "\"");
+    report("noteNameWhose", noteNameWhose(g, makeNote(3, kNoteCeasefire)) == "Ceasefire (" + playerName(g, 3) + ")",
+           noteNameWhose(g, makeNote(3, kNoteCeasefire)));
+    // the composer: Negotiate, a partner, then the note row (shot as it cycles)
+    bool ok = false;
+    for (const Option& o : e.decision().options)
+        if (o.id == 650 && o.enabled) ok = true;
+    int shots = 0;
+    if (ok) {
+        Answer a;
+        a.picks = {650};
+        e.answer(a);
+        e.takeEvents();
+        for (int k = 0; k < 4 && e.waiting() && e.decision().player == 0 && e.decision().tag == Tag::Negotiate; ++k) {
+            Answer b;
+            for (const Option& o : e.decision().options)
+                if (o.enabled && o.id >= 1 && o.id <= 3 && b.picks.empty()) b.picks = {o.id};
+            if (b.picks.empty()) break;
+            e.answer(b);
+            e.takeEvents();
+        }
+        if (e.waiting() && e.decision().player == 0 && e.decision().kind == DecisionKind::Deal) {
+            const Decision& d = e.decision();
+            for (int down = 0; down < 4; ++down)
+                for (int right = 1; right <= 3; ++right) {
+                    MapView map;
+                    map.setViewport(Rect{0, 22, 420, 430});
+                    std::unique_ptr<DecisionUI> ui = makeDecisionUI(e.game(), d, map);
+                    std::vector<Btn> keys(size_t(down), Btn::Down);
+                    for (int k = 0; k < right; ++k) keys.push_back(Btn::Left);  // (back from None: the last notes held - the three Ceasefires)
+                    pressKeys(*ui, keys);
+                    saveUi(e.game(), *ui, map, outDir + "/notewhose_d" + std::to_string(down) + "_r" + std::to_string(right) + ".ppm");
+                    ++shots;
+                }
+        }
+    }
+    report("the composer was shot", shots > 0, std::to_string(shots) + " pictures");
+    std::printf("notewhose: %d cases, %d wrong\n", done, bad);
     return bad == 0 ? 1 : 0;
 }
 
@@ -61061,7 +61278,8 @@ int runUiTest(const std::string& outDir) {
         if (std::string(only) == "reclaim") return reclaimCheck(outDir) > 0 ? 0 : 1;              // LRR 23.4a (0.61.1)
         if (std::string(only) == "minor") return minorCheck(outDir) > 0 ? 0 : 1;                  // Minor Factions (0.61.2)
         if (std::string(only) == "mapfixes") return mapFixesCheck(outDir) > 0 ? 0 : 1;            // the map list (0.61.2)
-        if (std::string(only) == "nekro") return nekroCheck(outDir) > 0 ? 0 : 1;             // Nekro review
+        if (std::string(only) == "nekro") return nekroCheck(outDir) > 0 ? 0 : 1;
+        if (std::string(only) == "notewhose") return noteWhoseCheck(outDir) > 0 ? 0 : 1;  // (0.91.25, GitHub #26)             // Nekro review
         if (std::string(only) == "augers") return augersCheck(outDir) > 0 ? 0 : 1;           // Augurs review (Discordant Stars)
         if (std::string(only) == "axis") return axisCheck(outDir) > 0 ? 0 : 1;               // Axis review (Discordant Stars)
         if (std::string(only) == "bentor") return bentorCheck(outDir) > 0 ? 0 : 1;           // Bentor review (Discordant Stars)
@@ -61208,6 +61426,18 @@ int runUiTest(const std::string& outDir) {
         if (std::string(only) == "leaguedrafts") return leagueDraftScreens(outDir) > 0 ? 0 : 1;  // (0.80.0, sim/league_drafts.cpp)
         if (std::string(only) == "leaguerun") return leagueRunTest(outDir) > 0 ? 0 : 1;          // (0.80.0, sim/league_test.cpp)
         if (std::string(only) == "endturnscene") return endTurnSceneCheck(outDir) > 0 ? 0 : 1;  // (0.91.11, sim/endturn_scene.cpp)
+        if (std::string(only) == "heldsims") return heldSeatSims(outDir) == 0 ? 0 : 1;              // (0.91.27, sim/online_test.cpp)
+        if (std::string(only) == "warsweep") return warfareSweep(outDir) == 0 ? 0 : 1;              // (0.91.29, sim/warfare_sweep.cpp)
+        if (std::string(only) == "onlineui") return onlineUiTest(outDir) == 0 ? 0 : 1;            // (0.91.19, sim/online_test.cpp)
+        if (std::string(only) == "onlinedraft") return onlineDraftTest(outDir) == 0 ? 0 : 1;      // (0.91.35, sim/online_test.cpp)
+        if (std::string(only) == "recap") return recapTest(outDir) == 0 ? 0 : 1;                  // (0.91.37, sim/recap_test.cpp)
+        if (std::string(only) == "rivalreveal") return rivalRevealTest(outDir) == 0 ? 0 : 1;  // (0.91.41, sim/rival_reveal_test.cpp)
+        if (std::string(only) == "tutorial") return tutorialTest(outDir) == 0 ? 0 : 1;  // (0.91.45, sim/tutorial_test.cpp)
+        if (std::string(only) == "rules") return rulesTest(outDir) == 0 ? 0 : 1;  // (0.91.49, sim/rules_test.cpp)
+        if (std::string(only) == "dealmemory") return dealMemoryTest(outDir) == 0 ? 0 : 1;  // (0.91.55, sim/deal_memory_test.cpp)
+        if (std::string(only) == "hazardmech") return hazardMechTest() == 0 ? 0 : 1;  // (0.91.41, sim/hazard_mech_test.cpp)
+        if (std::string(only) == "riftroute") return riftRouteTest() == 0 ? 0 : 1;               // (0.91.39, GitHub #28)
+        if (std::string(only) == "tear") return tearScreens(outDir) == 0 ? 0 : 1;                // (0.91.21 the Vuil'raith's tear, sim/tear_test.cpp)
         if (std::string(only) == "leakpips") return leakPipsCheck(outDir) > 0 ? 0 : 1;          // (0.91.11, sim/endturn_scene.cpp)
         if (std::string(only) == "legendplay") return legendPlayCheck(outDir) > 0 ? 0 : 1;      // (0.91.11, sim/endturn_scene.cpp)
         if (std::string(only) == "issues") return issueTests(outDir) > 0 ? 0 : 1;

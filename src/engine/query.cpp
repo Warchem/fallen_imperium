@@ -1569,6 +1569,15 @@ std::vector<int> playersWithShips(const Game& g, int sys) {
     return v;
 }
 
+int dockProduction(const Game& g, int p, int planet) {
+    const UnitDef& dock = unitDef(g, p, UnitType::SpaceDock);
+    if (planet < 0) return dock.production;  // (a floating factory)
+    if (g.fixes >= 62 && !dock.productionPlusResources) return dock.production;  // (Dimensional Tear: 5, or 7)
+    if (g.fixes >= 62 && !std::strncmp(dock.key, "celdauri_spacedock", 18))  // (Trade Port: resources or influence, the higher)
+        return dock.production + std::max(planetResources(g, planet), planetInfluence(g, planet));
+    return planetResources(g, planet) + dock.production;
+}
+
 int productionCapacity(const Game& g, int p, int sys) {
     const SystemState& s = g.systems[sys];
     int cap = 0;
@@ -2127,6 +2136,13 @@ namespace { thread_local int g_noRiftBonus = 0, g_noMyru = 0; }  // shipReachNoR
 // ships"): while a reach is worked out for one of p's other ships, the active system it heads for (when the flagship
 // can get there itself) - its delta wormhole is there once it has moved first; -1 = no such link
 namespace { thread_local int g_colishTo = -1, g_colishOff = 0; }
+// (0.91.39, fixes 63, GitHub #28 "the game will occasionally plot a course through a gravity rift even when you have sufficient
+// movement to make it to a tile through another route ... I had grav drive") the automatic route: a rift-free one with the
+// +move (Gravity Drive and the like) rather than a gravity rift the ship must roll for. Off (the old way: a rift before the +move)
+// while a move plan checks whether the +move is then short for the other ships - see checkMovePlan.
+namespace { thread_local int g_riftOldWay = 0; }
+RiftOldWayScope::RiftOldWayScope() { ++g_riftOldWay; }
+RiftOldWayScope::~RiftOldWayScope() { --g_riftOldWay; }
 int colishOrigin(const Game& g, int p) {
     if (g.fixes < 24 || p < 0 || p >= g.numPlayers) return -1;
     if (!isFaction(g, p, "ghost") && !(g.fixes >= 13 && flagshipAbility(g, p, "ghost"))) return -1;
@@ -2898,6 +2914,17 @@ Reach shipReachCore(const Game& g, int p, int from, int to, UnitType t, int bonu
                                  (rift.exits > 0 || fromRift)
                              ? 1
                              : 0;  // (0.89.0: Twilight's Fall's Crucible card - always)
+    // (fixes 63, GitHub #28) a rift the ship would roll for, when a rift-free route is in range with the +move: that route
+    const bool rollsInRift = rift.rolls > 0 || (fromRift && riftRolls(g, p, from));
+    if (g.fixes >= 63 && !g_riftOldWay && bonus > 0 && safe.cost > mv && safe.cost <= mv + bonus && rift.cost <= mv + crucible &&
+        rollsInRift && !crucible) {
+        r.ok = true;
+        r.needsBonus = true;
+        r.bonus = int8_t(safe.cost - mv);
+        r.viaStorm = safe.storm;
+        r.viaWormhole = safe.wormhole;
+        return r;
+    }
     for (int b = 0; b <= bonus; ++b) {
         int budget = mv + b;
         // A ship takes a rift-free route whenever one is in range; it only uses
@@ -3373,6 +3400,13 @@ std::string noteNameOf(const Game& g, int note) {
     if (type < kNoteTypes) return noteName(type);
     int owner = noteOwner(note);
     return owner >= 0 && owner < g.numPlayers ? factionNoteName(g.players[owner].faction, type) : "";
+}
+
+std::string noteNameWhose(const Game& g, int note) {
+    const int owner = noteOwner(note);
+    std::string s = noteNameOf(g, note);
+    if (owner >= 0 && owner < g.numPlayers) s += " (" + playerName(g, owner) + ")";
+    return s;
 }
 
 std::string noteTextOf(const Game& g, int note) {

@@ -8,6 +8,7 @@
 // about kVP. The rest of the AI adds these wants to its own estimates.
 #include "ai/ai_internal.h"
 
+#include <atomic>
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
@@ -97,13 +98,23 @@ uint64_t fingerprint(const Game& g, int p) {
 thread_local int g_aiSeat = -1;  // the player the AI is answering for (set by aiAnswer; per thread: 0.91.x)
 // Difficulty of the computer player being answered for (0.19.0: per seat from the
 // New Game faction menu), else the game's.
+namespace {
+std::atomic<int> s_seatLevel[kMaxPlayers];  // (0.91.27) level + 1; 0 = the game's own
+}
+void aiSetSeatLevel(int seat, int level) {
+    if (seat >= 0 && seat < kMaxPlayers) s_seatLevel[seat].store(level < 0 ? 0 : level + 1, std::memory_order_relaxed);
+}
 int aiLevelOf(const Game& g) {
+    if (g_aiSeat >= 0 && g_aiSeat < kMaxPlayers)
+        if (const int o = s_seatLevel[g_aiSeat].load(std::memory_order_relaxed)) return o - 1;
     if (g_aiSeat >= 0 && g_aiSeat < g.numPlayers && g.players[size_t(g_aiSeat)].aiLevel >= 0) return g.players[size_t(g_aiSeat)].aiLevel;
     return g.aiLevel;
 }
 bool aiIsAI(const Game& g) { return aiLevelOf(g) >= kAiLevelAI; }
 bool aiIsAISeat(const Game& g, int p) {
     if (p < 0 || p >= g.numPlayers) return false;
+    if (p < kMaxPlayers)
+        if (const int o = s_seatLevel[p].load(std::memory_order_relaxed)) return o - 1 >= kAiLevelAI;
     const int l = g.players[size_t(p)].aiLevel;
     return (l >= 0 ? l : int(g.aiLevel)) >= kAiLevelAI;
 }

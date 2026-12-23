@@ -73,6 +73,11 @@ struct DraftView {
     bool done = false;             // everyone has picked
     bool pickOnly = false;         // a league where you keep one faction: only you pick, once
     std::vector<int> locked;       // (0.85.2) factions you can't take yet (Blue Reverie: finish its league first)
+    // (0.91.35) the online group draft (no league): its heading, the offer's note, factions that can't be taken now (the Council
+    // Keleres without a home left), the hint bar
+    std::string title, subtitle, offerNote;
+    std::vector<int> blocked;
+    std::vector<std::pair<std::string, std::string>> hints;
 };
 void drawDraft(Canvas& c, const DraftView& v, uint32_t now);
 
@@ -108,6 +113,9 @@ struct RivalCard {
     bool commander = false;  // (0.80.11) beaten: can sit in a Casual Game
 };
 void drawRivals(Canvas& c, const LeagueDef* league, const std::vector<RivalCard>& cards, int sel, uint32_t now);
+// (0.91.33, GitHub #27) a rival's record with you ("3 games together: ...", or a short form that fits a card), and their whole card
+std::string rivalRecord(const RivalCard& k, bool shortForm);
+void drawRivalDetail(Canvas& c, const RivalCard& k, uint32_t now);
 // the league's rules: points, bonuses, its table and content, the reward
 void drawRules(Canvas& c, const LeagueDef* league, uint32_t now);
 // a yes / no question over the screen (A yes, B no)

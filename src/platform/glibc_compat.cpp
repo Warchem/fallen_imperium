@@ -17,6 +17,9 @@ unsigned long ti4_strtoul_old(const char* s, char** end, int base) __asm__("strt
 
 long __isoc23_strtol(const char* s, char** end, int base) { return ti4_strtol_old(s, end, base); }
 unsigned long __isoc23_strtoul(const char* s, char** end, int base) { return ti4_strtoul_old(s, end, base); }
+// (0.91.19: strtoull too - reading an invite code)
+unsigned long long ti4_strtoull_old(const char* s, char** end, int base) __asm__("strtoull");
+unsigned long long __isoc23_strtoull(const char* s, char** end, int base) { return ti4_strtoull_old(s, end, base); }
 
 int ti4_vsscanf_old(const char* s, const char* fmt, va_list ap) __asm__("vsscanf");
 int __isoc23_sscanf(const char* s, const char* fmt, ...) {
@@ -67,6 +70,15 @@ uint32_t arc4random(void) {
 
 extern "C" {
 int clock_gettime(clockid_t id, struct timespec* ts) { return int(syscall(SYS_clock_gettime, id, ts)); }
+// (0.91.35) the online code (in every build, though the Miyoo's title has no Online game) sets its sockets non-blocking with
+// fcntl, which glibc 2.28 gave a new version on 32-bit ARM: the system call itself, from GLIBC_2.4's syscall
+int fcntl(int fd, int cmd, ...) {
+    va_list ap;
+    va_start(ap, cmd);
+    const long arg = va_arg(ap, long);
+    va_end(ap);
+    return int(syscall(SYS_fcntl, fd, cmd, arg));
+}
 
 namespace {
 struct TlsDtor {

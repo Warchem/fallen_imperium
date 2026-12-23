@@ -117,6 +117,64 @@ float desireFor(const Game& g, int p, int sys) {
     return std::min(3.f, v);
 }
 
+// ---- (0.91.53, the Improvement Plan's step 1: owner 2026-12-21 "Let's go ahead and make those changes on the AI") Support for
+// the Throne is a pact, not a reflex. Every bot used to swap it with everyone from round 2 (60 Competitive 6-player games:
+// 3.9 swapped points a game in round 2 alone) - each gains a point, and nothing weighed that holding the other's card locks us
+// out of their systems for the rest of the game. Now each bot has its own round for it (by personality and a steady per-pair
+// draw), counts what the lock costs (a neighbour, Mecatol Rex, a player it means to attack) against what its own card in their
+// hands is worth (they can't come into our systems either), and never helps a player close to winning.
+int sftGate(const Game& g, int p, int q) {
+    if (!isBot(g, p)) return 2;
+    if (aiTune("sftpact", 1.f) <= 0.f) return 2;  // (test knob: the old reflex)
+    int base = 3;
+    switch (Arch(archNow(g, p))) {
+        case Arch::Peacekeeper: case Arch::Turtler: base = 2; break;
+        case Arch::Swindler: case Arch::Merchant: case Arch::Opportunist: case Arch::Chaotic: base = 3; break;
+        case Arch::Politician: base = 3; break;
+        case Arch::Betrayer: base = aiStyle(g, p).betrayTarget == q ? 2 : 3; break;  // lulls the player it means to strike
+        case Arch::Rusher: base = 4; break;
+        case Arch::Warlord: base = int(aiTune("wlgate", 4.f)); break;  // (two Warlords a game, 240 games: gate 5 / lock x2 13.9% wins, 4 / x1.4 15.8%; the old reflex 18.0%)
+        default: break;
+    }
+    // a steady draw per pair: 0, 0, 1 or 2 rounds later
+    const uint32_t r = prand(g, 53, uint32_t(std::min(p, q)), uint32_t(std::max(p, q)), uint32_t(p), 4);
+    return base + (r <= 1 ? 0 : int(r) - 1);
+}
+
+// What holding q's card costs p: it can't activate a system with q's units without losing the point.
+float sftLockCost(const Game& g, int p, int q) {
+    if (!isBot(g, p) || aiTune("sftpact", 1.f) <= 0.f || q < 0 || q >= g.numPlayers) return 0.f;
+    const Style& S = aiStyle(g, p);
+    float c = areNeighbours(g, p, q) ? 1.6f : 0.4f;
+    const int mr = g.mecatol();
+    if (mr >= 0 && hasUnits(g, q, mr) && S.mecatol > 1.05f) c += 1.2f;  // they sit on the Mecatol Rex we want
+    if (q == vpLeader(g, p) && g.players[q].vp > g.players[p].vp) c += 0.8f;  // we may have to stop the leader
+    if (const PlanInfo pl = aiPlan(g, p); pl.plan == GamePlan::Conquest && pl.target == q) c += 2.f * pl.strength;  // (0.91.57) its target
+    float m = 1.f;
+    switch (Arch(archNow(g, p))) {
+        case Arch::Warlord: m = aiTune("wllock", 1.4f); break;
+        case Arch::Rusher: m = 1.5f; break;
+        case Arch::Opportunist: m = 1.2f; break;
+        case Arch::Betrayer: m = S.betrayTarget == q ? 0.2f : 1.1f; break;  // (it means to pay the point and strike)
+        case Arch::Peacekeeper: m = 0.5f; break;
+        case Arch::Turtler: m = 0.5f; break;
+        case Arch::Politician: case Arch::Merchant: m = 0.8f; break;
+        case Arch::Swindler: m = 0.7f; break;
+        default: break;
+    }
+    if (S.vs[std::min(7, q)] > 1.2f) m *= 1.4f;  // someone it's set against (a grudge, the leader for a Kingslayer)
+    return c * m;
+}
+
+// What p's own card in q's hands is worth to p: q can't come into p's systems without losing the point.
+float sftShield(const Game& g, int p, int q) {
+    if (!isBot(g, p) || aiTune("sftpact", 1.f) <= 0.f || q < 0 || q >= g.numPlayers) return 0.f;
+    float v = areNeighbours(g, p, q) ? 1.f : 0.25f;
+    if (isBot(g, q) && archIs(g, q, Arch::Warlord)) v *= 1.3f;
+    if (archIs(g, p, Arch::Peacekeeper) || archIs(g, p, Arch::Turtler)) v *= 1.3f;
+    return v;
+}
+
 float noteValueToReceiver(const Game& g, int p, int note) {
     const int owner = noteOwner(note), type = noteType(note);
     const float price = priceOf(g, p, note);
@@ -136,7 +194,10 @@ float noteValueToReceiver(const Game& g, int p, int note) {
     switch (type) {
         case kNoteSupportThrone: {
             float v = price + float(std::max(0, g.players[p].vp - (g.vpGoal - 5))) * 0.8f;
-            return (v - 0.5f) * pay;  // we must stay out of their systems to keep it
+            // (0.91.53) the lock: we must stay out of their systems to keep it - and not before our own round for it
+            v -= sftLockCost(g, p, owner);
+            if (isBot(g, p) && g.round < sftGate(g, p, owner) && aiTune("sftpact", 1.f) > 0.f) v -= 3.f;
+            return (v - 0.5f) * pay;
         }
         case kNoteCeasefire: return (areNeighbours(g, p, owner) ? price : price * 0.5f) * pay;
         case kNoteTradeAgreement:
@@ -177,9 +238,20 @@ float noteCostToGiver(const Game& g, int p, int q, int note) {
             // one point for one of several rivals; worse if they lead
             float c = 1.5f + 3.f / float(std::max(1, g.numPlayers - 1));
             if (q == vpLeader(g, p) && g.players[q].vp > g.players[p].vp) c *= 1.6f;
-            return c * std::max(0.5f, std::min(2.f, scale));
+            if (aiTune("sftpact", 1.f) > 0.f && g.players[q].vp + 3 >= g.vpGoal) c *= 2.f;  // (0.91.53) nor bring them close
+            return c * std::max(0.5f, std::min(2.f, scale)) - sftShield(g, p, q);  // (0.91.53) - they're kept out of ours
         }
-        case kNoteCeasefire: return (1.f + (exposure(g, p, q, g.players[q].homeSystem) > 0 ? 0.5f : 0.f)) * std::max(0.3f, scale);
+        case kNoteCeasefire: {
+            float c = (1.f + (exposure(g, p, q, g.players[q].homeSystem) > 0 ? 0.5f : 0.f)) * std::max(0.3f, scale);
+            // (0.91.55, owner 2026-12-21: "easy for me to abuse the AI players by ... paying off players to get their ceasefires,
+            // even after they activate a system and I return it to them") deal memory: dearer each time q has had it lately,
+            // dearer still if q played it against us - and not at all for a while after that (Hard and up; Warlords and
+            // Betrayers: never again). Test knobs dmcf (per time sold), dmcfused (per time used against us)
+            const DealMemory m = dealMemory(g, p, q);
+            if (m.cfRefuse && aiTune("dmrefuse", 1.f) > 0.f) return 1000.f;
+            c += m.cfSold * aiTune("dmcf", 1.f) + m.cfUsed * aiTune("dmcfused", 2.f);
+            return c;
+        }
         case kNoteTradeAgreement: return float(kFactions[g.players[p].faction].commodities) * 0.4f * std::max(0.3f, scale);
         case kNoteAlliance: return 1.5f * std::max(0.3f, scale);
         default: return S.on ? priceOf(g, p, note) : noteDefaultValue(g, note);
@@ -383,6 +455,8 @@ float promiseCost(const Game& g, int x, int to, const Promise& pr) {
             float d = 0;
             for (size_t s = 0; s < g.systems.size(); ++s)
                 if (hasUnits(g, to, int(s))) d = std::max(d, desireFor(g, x, int(s)) * 0.5f);
+            // (0.91.57) on the Conquest plan against them: peace with its target would end the plan
+            if (const PlanInfo pl = aiPlan(g, x); pl.plan == GamePlan::Conquest && pl.target == to) d += aiTune("conqpact", 3.f) * pl.strength;
             return rounds * (0.2f + d);
         }
         default: return 0.f;
@@ -417,7 +491,17 @@ float aiDealNet(const Game& g, int p, const Deal& d) {
         else net += promiseValue(g, p, pr) * trust;
     }
     // a threat against us: accepting avoids the attack
-    if (!proposer && d.threat >= 0) net += exposure(g, q, p, d.threat) * 0.8f;
+    if (!proposer && d.threat >= 0) {
+        float v = exposure(g, q, p, d.threat) * 0.8f;
+        // (0.91.55, owner 2026-12-21: "easy for me to abuse the AI players by threatening ...") deal memory: each demand of
+        // theirs we paid lately makes the next one dearer (Normal and up); Hard and up also weigh their record - threats they
+        // carried out count for more, bluffs for less - and after paying too often (2 lately for a Warlord or Betrayer, 3
+        // for most, 4 for a Peacekeeper or Merchant) call the bluff. Test knobs dmresist, dmcred, dmbluff (0 = off)
+        const DealMemory m = dealMemory(g, p, q);
+        v = v * (aiTune("dmcred", 1.f) > 0.f ? m.credibility : 1.f) - m.resist * aiTune("dmresist", 1.f);
+        if (m.callBluff && aiTune("dmbluff", 1.f) > 0.f) v -= 1000.f;
+        net += v;
+    }
     // Dark Pact (0.32.1): a full load of commodities to the Empyrean earns each side 1 trade good
     auto pact = [&](int giver, int taker, const DealSide& s) {
         if (giver < 0 || taker < 0 || !s.comm || !isFaction(g, taker, "empyrean")) return false;
@@ -473,7 +557,7 @@ std::vector<Deal> candidates(const Game& g, int p, int q) {
         bool haveTheirs = false;
         for (int16_t n : me.notesInPlay)
             if (n == theirSftT) haveTheirs = true;
-        if (!haveTheirs && std::find(me.notes.begin(), me.notes.end(), int16_t(mySftT)) != me.notes.end() && g.round >= 2) {
+        if (!haveTheirs && std::find(me.notes.begin(), me.notes.end(), int16_t(mySftT)) != me.notes.end() && g.round >= sftGate(g, p, q)) {
             Deal d = base();
             d.give.note = mySftT;
             d.get.note = theirSftT;
@@ -786,7 +870,9 @@ std::vector<Deal> candidates(const Game& g, int p, int q) {
         const int votes = availableVotes(g, q);
         const int spare = me.tradeGoods - G.keepTg;
         const bool canVote = !(aiVotePlanOn() && isFaction(g, q, "nekro"));  // (0.65.0: Galactic Threat - no votes to buy)
-        if (canVote && best >= 0 && bestStake >= 1.5f && votes >= 2 && spare >= 1 && aiOutcomeValue(g, q, a, best) > -1.f) {
+        // (0.91.57) a bot on the Broker plan buys votes on smaller stakes
+        const float stakeNeed = aiPlan(g, p).plan == GamePlan::Broker ? aiTune("brokerstake", 1.f) : 1.5f;
+        if (canVote && best >= 0 && bestStake >= stakeNeed && votes >= 2 && spare >= 1 && aiOutcomeValue(g, q, a, best) > -1.f) {
             Deal d = base();
             d.give.tg = std::min(spare, std::max(1, (votes + 1) / 2));
             if (!tx) d.give.tg = 0;
@@ -805,7 +891,7 @@ std::vector<Deal> candidates(const Game& g, int p, int q) {
     if (g.currentAgenda >= 0 && tx && friendly && aiVotePlanOn() && them.tradeGoods >= 1) {
         const int a = g.currentAgenda;
         const int myVotes = availableVotes(g, p);
-        const bool broker = aiVoteStyle(g, p) == VoteStyle::Broker;
+        const bool broker = aiVoteStyle(g, p) == VoteStyle::Broker || aiPlan(g, p).plan == GamePlan::Broker;  // (0.91.57: the plan too)
         if (myVotes >= 3 && !isFaction(g, p, "nekro") && (broker || aiVoteStake(g, p, a) < 0.4f)) {
             const int w0 = aiVoteLikelyWinner(g, p, a);
             int sell = -1;
@@ -895,7 +981,9 @@ std::vector<Deal> candidates(const Game& g, int p, int q) {
             if (pr->kind == PromiseKind::NoAttack) pact = true;
         const bool neighbours = areNeighbours(g, p, q);
         // a no-attack pact (Peacekeeper, Rusher, Border Watch...) - or one it means to break (Betrayer)
-        if ((S.peaceDeals > 0 || S.allianceDeals > 0) && neighbours && friendly && !pact) {
+        const PlanInfo myPlan = aiPlan(g, p);  // (0.91.57) no peace offered to its Conquest target
+        const bool conqTarget = myPlan.plan == GamePlan::Conquest && myPlan.target == q;
+        if ((S.peaceDeals > 0 || S.allianceDeals > 0) && neighbours && friendly && !pact && !conqTarget) {
             Deal d = base();
             d.promises = {promiseOf(PromiseKind::NoAttack, p, 2), promiseOf(PromiseKind::NoAttack, q, 2)};
             out.push_back(d);
@@ -1350,6 +1438,18 @@ bool aiPromiseForbids(const Game& g, int p, int sys) {
             return true;
     }
     return false;
+}
+
+// (0.91.55, deal memory: "they activate a system and I return it to them") someone we know holds our Ceasefire - we handed it
+// over in a deal everyone saw - has units in sys: they would play it and stop our move in, wasting the command token. Hard
+// and up keep out of such systems (unless nothing else is worth a token: the fallback in Tag::Activate). Test knob dmtrap
+bool aiCeasefireStops(const Game& g, int p, int sys) {
+    if (p < 0 || p >= g.numPlayers || aiLevelOf(g) < 2 || aiTune("dmtrap", 1.f) <= 0.f) return false;
+    const int16_t cf = makeNote(p, kNoteCeasefire);
+    const auto& mine = g.players[size_t(p)].notes;
+    if (std::find(mine.begin(), mine.end(), cf) != mine.end()) return false;  // back in our hand
+    const int h = knownHolder(g, cf);
+    return h >= 0 && h != p && h < g.numPlayers && hasUnits(g, h, sys);
 }
 
 float aiPromisePlanValue(const Game& g, int p, int sys, int enemy, bool fight) {

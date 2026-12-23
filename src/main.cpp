@@ -98,8 +98,12 @@ int runSelfTest();
 int runUiTest(const std::string& outDir);
 int runPreview(const std::string& outDir);
 int runWarSunTest(const std::string& outDir);  // (0.73.0) the War Sun scene's frames
+int tutorialSimulate(int runs, const char* prefix);  // (0.91.47) sim/tutorial_test.cpp
 namespace ti {
 int runSimulation(int games, int players, uint32_t seed, bool verbose);
+int runOnlineTest(int games);                                     // (0.91.19) sim/online_test.cpp
+int runOnlineHost(int friends, int port, uint32_t seed);
+int runOnlineJoin(const std::string& address, int port, int pin, const std::string& name);
 int runDumpData();
 int runAudioTest(const char* dir, const char* music);
 }
@@ -157,6 +161,18 @@ int main(int argc, char** argv) {
             bool verbose = i + 4 < argc && !std::strcmp(argv[i + 4], "-v");
             return ti::runSimulation(games, players, seed, verbose);
         }
+        // (0.91.47) the tutorial's opponents in N engine-only games (the checks of the uitest's tutorial section 8)
+        if (!std::strcmp(argv[i], "--simulate-tutorial")) {
+            const int bad = tutorialSimulate(i + 1 < argc ? std::max(1, std::atoi(argv[i + 1])) : 6, "tutorial sim: ");
+            std::printf("tutorial sim: %d wrong\n", bad);
+            return bad == 0 ? 0 : 1;
+        }
+        // (0.91.19) online play without people: in one program, or a host and friends on different computers / builds
+        if (!std::strcmp(argv[i], "--online-test")) return ti::runOnlineTest(i + 1 < argc ? std::atoi(argv[i + 1]) : 3);
+        if (!std::strcmp(argv[i], "--online-host") && i + 1 < argc)
+            return ti::runOnlineHost(std::atoi(argv[i + 1]), i + 2 < argc ? std::atoi(argv[i + 2]) : 27360, i + 3 < argc ? uint32_t(std::atoi(argv[i + 3])) : 7u);
+        if (!std::strcmp(argv[i], "--online-join") && i + 3 < argc)
+            return ti::runOnlineJoin(argv[i + 1], std::atoi(argv[i + 2]), std::atoi(argv[i + 3]), i + 4 < argc ? argv[i + 4] : "Friend");
         if (!std::strcmp(argv[i], "--dumpdata")) return ti::runDumpData();
         if (!std::strcmp(argv[i], "--audiotest") && i + 1 < argc)  // every sound as a WAV + a mix (0.27.0)
             return ti::runAudioTest(argv[i + 1], i + 2 < argc ? argv[i + 2] : nullptr);  // systems + planets as JSON (make retro)

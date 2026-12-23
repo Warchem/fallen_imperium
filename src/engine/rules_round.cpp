@@ -69,6 +69,7 @@ void Rules::setupGame() {
     G.modules = uint8_t(s.modules & 255);
     G.events = (G.modules & kModThundersEdge) ? uint32_t(s.events) : 0u;  // galactic events (0.36.0)
     G.fogOfWar = s.fog != 0;  // (0.89.88) fog of war: the screens only
+    G.tutorial = s.tutorial != 0;  // (0.91.47) the tutorial: its bots' set moves (ai/ai_tutorial.cpp)
     G.dsLevel = int8_t((G.modules & kModDiscordant) ? s.dsLevel : 0);    // Discordant Stars batches (0.37.0)
     G.brLevel = int8_t((G.modules & kModBlueReverie) ? s.brLevel : 0);  // Blue Reverie factions (0.83.0)
     G.brMask = s.brMask;                                               // ... those unlocked (0.85.3)

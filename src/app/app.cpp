@@ -244,6 +244,9 @@ void App::mouseAndPan(const KeyEvent& e, uint32_t now) {
             m.active = true;
             input_.touch();
             break;
+        case kRawText:  // (0.91.35) typed into an open text field
+            if (e.down && e.x >= 32.f && e.x < 127.f) input_.type(char(int(e.x)));
+            break;
         case kRawDigit0 + 0: case kRawDigit0 + 1: case kRawDigit0 + 2: case kRawDigit0 + 3: case kRawDigit0 + 4:
         case kRawDigit0 + 5: case kRawDigit0 + 6: case kRawDigit0 + 7: case kRawDigit0 + 8: case kRawDigit0 + 9:
             if (e.down) input_.type(char('0' + (e.raw - kRawDigit0)));  // (0.63.0) number fields
@@ -374,7 +377,9 @@ int App::run() {
         checkScale();
         checkSized();
         Scene* top = stack_.back().get();
+        wantText_ = false;
         top->update(*this, input_, frameStart);
+        platform_.textEntry(wantText_);  // (0.91.35: typing, only while a text field is open)
         if (stack_.empty() || quit_) break;
         top = stack_.back().get();
 

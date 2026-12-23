@@ -47,6 +47,15 @@ Mood moodOf(const Game& g, int bot, int you) {
     if (kept > 0) m.tags.push_back(kept > 1 ? "You kept " + std::to_string(kept) + " promises" : std::string("You kept a promise"));
     if (deals > 0) m.tags.push_back(deals > 1 ? std::to_string(deals) + " deals made" : std::string("1 deal made"));
     if (lead >= 2 && g.players[size_t(you)].vp >= 4) m.tags.push_back("You lead by " + std::to_string(lead) + " VP");
+    // (0.91.55, deal memory) what you've had out of them in deals - both of you saw every one of these
+    if (!g.players[size_t(bot)].human) {
+        auto times = [](int n) { return n == 1 ? std::string("once") : n == 2 ? std::string("twice") : std::to_string(n) + " times"; };
+        const int sold = pe.cfSold[size_t(you)], used = pe.cfUsed[size_t(you)], paid = pe.paid[size_t(you)];
+        if (used > 0) m.tags.push_back(used > 1 ? "You used their Ceasefire on them " + times(used) : std::string("You used their Ceasefire on them"));
+        else if (sold > 0) m.tags.push_back("You had their Ceasefire " + times(sold));
+        if (paid > 0) m.tags.push_back(paid > 1 ? "They paid " + std::to_string(paid) + " of your demands" : std::string("They paid a demand of yours"));
+        if (pe.bluffs[size_t(you)] > 0) m.tags.push_back(pe.bluffs[size_t(you)] > 1 ? "Your threats came to nothing" : std::string("A threat of yours came to nothing"));
+    }
     if (archetypesRevealed(g) && pe.arch >= 0) m.tags.push_back(attitudeName(attitudeOf(g, bot, you)));
     return m;
 }

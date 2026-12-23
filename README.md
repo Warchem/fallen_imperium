@@ -2,9 +2,9 @@
 
 An unofficial fan-made digital version of **Twilight Imperium 4th Edition** for Windows and the Steam Deck
 (Linux), played against computer opponents (3 to 8 players, or hot-seat with friends). It began on the Miyoo Mini
-Plus handheld, which still gets a build now and then (the latest: 0.91.17).
+Plus handheld, which still gets a build now and then (the latest: **0.91.59**).
 
-**Current version: 0.91.17 (Beta).** Downloads are on the [Releases](../../releases) page.
+**Current version: 0.91.59 (Beta).** Downloads are on the [Releases](../../releases) page.
 
 > Unofficial fan project. Twilight Imperium is a trademark of Fantasy Flight Games; this project is not
 > affiliated with or endorsed by Fantasy Flight Games or Asmodee. It is free and not for sale.
@@ -23,6 +23,21 @@ Plus handheld, which still gets a build now and then (the latest: 0.91.17).
 - Computer players with personalities (archetypes, grudges, betrayals), a strategy core per faction, plans over
   several turns, a sense of when a rival is really coming for what they hold, and five difficulty levels - the
   top one, A.I., thinks ahead by playing its options out.
+- **A tutorial** (the star on the title screen): a guided three-player first game as Sol, against the Hacan and the
+  Xxcha. Lesson cards come up as things happen, a gold goal panel shows the next step, and guardrails catch beginners'
+  mistakes. "Show me" plays a step for you. The game hands over to you at round 4.
+- **The Rules Reference** (the book on the title screen, or MENU in a game): the Living Rules Reference 2.0 inside the
+  game, with the complete setup, the errata and the FAQ, plus the Thunder's Edge, Twilight's Fall and Discordant Stars
+  rules. Every topic has a plain "In short", notes on how this game handles it, and the official text. Topics link to
+  each other and the text can be searched. In a game it opens at the rule for the question you are answering.
+- **Online play with friends** (experimental): one player hosts, up to seven friends join from Windows, Linux or the
+  Steam Deck, and computer players fill the other seats. You can play on a home network, over the internet (the router
+  opens the port, or you forward it), or through Tailscale / ZeroTier. The game also has deals between people, typed
+  chat, a faction draft for the group, games continued on another night, and a computer player who takes over for
+  anyone who drops out.
+- **"Since your last turn"** (games against the computer): what the others did since your last turn, with things aimed
+  at you listed first. A replays it on the map. **The game's story** at the end: points round by round, the key
+  moments, everyone's numbers and awards.
 - **The Career:** a ladder of 20 leagues, each a season of games against named rival commanders who remember
   you, with a faction draft, league points and bonuses, emblems, faction colours and secret factions to earn;
   beaten rivals can join your Casual games. Your progress lives in a profile folder that every new version
@@ -44,6 +59,58 @@ Plus handheld, which still gets a build now and then (the latest: 0.91.17).
 The full list, version by version, is in `GUIDE.txt` (in the download, and `package/README.txt` here). Games
 started with an older version keep their own rules, so old saves replay exactly as before.
 
+- **0.91.59 - invasions planned over several turns.** From round 3 the computer players run invasion campaigns
+  against other players' planets: they pick a target near their fleets, build the infantry and a carrier for it,
+  bring loaded carriers forward and go in once the landing force is ready.
+- **0.91.57 - computer players with a plan.** Each computer player picks a way to win (Mecatol Rex and Imperial,
+  technology and objectives, expansion, conquest of a neighbour, or trade and politics) from its faction, personality,
+  part of the map and a roll of the dice, and changes plans as the board changes. Politics and Diplomacy are taken
+  when they're worth it.
+- **0.91.55 - computer players remember your deals.** Their Ceasefire costs more each time you buy it and isn't sold
+  again for a while after you play it against them; demands wear out and bluffs get called; they say why. The
+  Enigmatic Device shows in the play areas, and Twilight's Fall is played without galactic events.
+- **0.91.53 - smarter computer players, part 1.** Support for the Throne is a pact with a cost and a moment that
+  depend on the personality, not a round-2 reflex. The Swindler treats its own card as a shield.
+- **0.91.51 - the Rules Reference, part 2.** Three more books beside the Living Rules Reference: Thunder's Edge,
+  Twilight's Fall and Discordant Stars (each of the 34 factions), with newer rulings on the older topics and search
+  through every book.
+- **0.91.49 - the Rules Reference.** The Living Rules Reference 2.0 in the game: all 101 topics, the complete setup,
+  the errata and the FAQ. Each topic has "In short", "In this game" and the official text, with links and search. Open
+  it from the title screen (X), from MENU > Rules Reference (it opens at the rule for your current question), or with
+  R1 "Why?" on a tutorial lesson.
+- **0.91.47 - the tutorial, part 2, and "Since your last turn".** The tutorial's computer players play the lessons'
+  moves. Guardrails catch common mistakes, and "Show me" (Y) plays a step for you. You can restart the round, and the
+  tutorial hands over to you at round 4. The recap is renamed "Since your last turn"; it opens by itself when you
+  continue a saved game, and Options > Game sets when it shows.
+- **0.91.45 - the tutorial, part 1.** A neutron star on the title screen opens a guided three-player first game: 24
+  lesson cards, MENU > Lessons to read them again, and the tutorial's own save.
+- **0.91.43 - online lobby fixes.** The lobby's buttons no longer press themselves when the mouse rests on them.
+  Friends get the same faction and colour windows as the host, and Ready has its own row.
+- **0.91.41 - rival names, and mechs on hazardous planets (#30).** Rival commanders keep their name at the table after
+  round 3's reveal. When landing, the suggested split (and the computer players) puts a mech on a hazardous planet
+  nobody controls yet.
+- **0.91.39 - gravity rifts (#28) and ground forces in the active system (#29).** With Gravity Drive, a ship takes the
+  safe route its +1 allows instead of rolling for a rift. A ship that stays in the active system can't pick up ground
+  forces (rule 95.1), and the message explains how to fly out and back in.
+- **0.91.37 - "While you were away", the game's story, the Opponent window.** A recap of the other players' turns,
+  replayable on the map. An end-of-game story with points, key moments and awards. One window for each computer seat's
+  difficulty, personality and the rivals you've beaten.
+- **0.91.35 - chat and a faction draft online.** Typed chat in online games, and a faction draft for the whole group.
+  A Miyoo Mini build with every fix since 0.91.17.
+- **0.91.33 - the rivals' cards (#27).** Each rival's record with you fits on their card, and A opens the whole card.
+- **0.91.31 - your own faction, and the internet.** Friends pick their own faction. Hosting asks the router to open
+  the port by itself (UPnP), so friends anywhere can join with a code.
+- **0.91.29 - another night.** Online games can be continued another day; the computer plays for anyone who isn't back
+  yet. Warfare (#7) is checked again in every test run.
+- **0.91.27 - online play, the next step.** A computer player takes over a dropped friend's seat until they rejoin.
+  Deals between people wait for the other person's answer.
+- **0.91.25 - the GitHub reports.** The Nekro's Valefar Assimilators say which technology their token is on (#24).
+  Legendary planet cards can be read before anyone owns them (#25). Promissory notes say whose they are (#26).
+- **0.91.23 - colours online.** Each friend picks their own colour in the lobby.
+- **0.91.21 - the Vuil'raith reports.** Token counts are back for the shimmering colours. Warfare at the Dimensional
+  Tear produces 5 units. A faction pieces corner on the faction overview, and a new look for the Dimensional Tear.
+- **0.91.19 - online play with friends (experimental).** Host or join from the title screen, with up to seven friends
+  on Windows, Linux or the Steam Deck.
 - **0.91.17 - two player contributions, and a new Miyoo Mini build.** Thanks to nellthu's pull requests: new
   infantry and mechs can be split between planets on the production screen before you confirm (X: Distribute -
   #17, for issue #16), and changing key bindings no longer reads from a list that was already thrown away (#14).
@@ -137,9 +204,9 @@ printed text.
 - **Windows:** unzip `TI4-Windows-<version>.zip` and run `TwilightImperium.exe`.
 - **Steam Deck / Linux:** unpack `TI4-SteamDeck-<version>.tar.gz` and run `TwilightImperium.sh` (on the Deck you
   can add it to Steam as a non-Steam game). See `README.txt` inside the download.
-- **Miyoo Mini Plus (OnionOS):** unzip `TI4-Miyoo-0.91.17.zip` onto the SD card (it goes into
+- **Miyoo Mini Plus (OnionOS):** unzip `TI4-Miyoo-0.91.59.zip` onto the SD card (it goes into
   `App/TwilightImperium`, over the old folder - your saves are kept in it) and start it from the Apps list. The
-  handheld gets a build now and then; 0.91.17 has every fix since 0.91.11.
+  handheld gets a build now and then; 0.91.59 has every fix since 0.91.17.
 - `GUIDE.txt` (in the download, and `package/README.txt` here) explains the controls and lists what is new in
   each version.
 

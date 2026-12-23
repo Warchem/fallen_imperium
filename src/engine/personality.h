@@ -79,4 +79,25 @@ Attitude attitudeOf(const Game& g, int bot, int toward);
 float attitudeScore(const Game& g, int bot, int toward);
 const char* attitudeName(Attitude a);
 
+// (0.91.55, owner 2026-12-21: "add memory of types of transactions") What computer player `bot` remembers of player q's deals
+// with it (Personality::cfSold ... notesSold), as it weighs them now: older things fade by the rounds since (Warlords and
+// Betrayers forget slowly, Peacekeepers and Merchants quickly). By difficulty: none for Easy (or a person), the prices only for
+// Normal, everything for Hard, Competitive and the A.I. (the A.I. has no personality: the middle numbers).
+struct DealMemory {
+    int level = 0;            // 0 none, 1 prices only (Normal), 2 everything
+    float cfSold = 0.f;       // its Ceasefire handed to q (bought or demanded), faded
+    float cfUsed = 0.f;       // its Ceasefire played against it by q, faded
+    int cfUsedAgo = 99;       // rounds since q last did that (99: never)
+    bool cfRefuse = false;    // level 2: too soon after q used it against it - it won't hand its Ceasefire to q
+    float paid = 0.f;         // q's demands it paid (a threat in the terms), faded
+    float resist = 0.f;       // trade goods a new demand of q's must be worth more, for the ones it paid before
+    float credibility = 1.f;  // level 2: what q's threats weigh by q's record (carried out: more; bluffs: less)
+    bool callBluff = false;   // level 2: paid q's demands too often lately - the next one is refused
+    int bluffs = 0, carried = 0;  // q's refused demands that came to nothing / that q carried out
+};
+DealMemory dealMemory(const Game& g, int bot, int q);
+// The line `bot` says when it declines or counters deal d because of that memory ("You've had my Ceasefire twice already...");
+// "" when the memory had no part in it. Display only (the deal card's speech line).
+std::string dealMemoryLine(const Game& g, int bot, const Deal& d, uint32_t seed);
+
 }  // namespace ti

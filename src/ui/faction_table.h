@@ -17,7 +17,9 @@ class InfoScreen;
 
 namespace factable {
 
-enum Zone { kZTech, kZPlanets, kZLeaders, kZUnits, kZAbilities, kZTokens, kZPlay, kZoneCount };
+// (0.91.21, owner 2026-12-13: "have the faction pieces section more visible ... on the main faction sheet") kZPieces: the faction's
+// own tokens and cards in the corner under the command sheet - only for factions that have some; A opens them large
+enum Zone { kZTech, kZPlanets, kZLeaders, kZUnits, kZAbilities, kZTokens, kZPlay, kZPieces, kZoneCount };
 
 const char* zoneName(int zone);
 

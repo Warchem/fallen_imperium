@@ -1217,8 +1217,15 @@ bool Rules::gainTechFrom(int p, const std::vector<int>& from, const std::string&
             for (int r = 0; r < G.numPlayers; ++r)
                 if (r != p && (G.players[r].assimX == t || G.players[r].assimY == t)) taken = true;
             if (taken) continue;
-            if (vx && !listed(10000 + t)) opts.push_back({10000 + t, std::string("Valefar X on ") + kTechs[t].name, "from " + pn(q) + ". " + techSummary(t)});
-            if (vy && !listed(20000 + t)) opts.push_back({20000 + t, std::string("Valefar Y on ") + kTechs[t].name, "from " + pn(q) + ". " + techSummary(t)});
+            // (0.91.25, GitHub #24: "you must either remember which token was placed on which techs (or risk moving the incorrect
+            // token)") a token already on a card says which one it leaves
+            auto from = [&](char L, int on) {
+                std::string d;
+                if (on >= 0) d = std::string(1, L) + " is on " + kTechs[on].name + " now: it moves (you lose that text). ";
+                return d + (d.empty() ? "from " : "From ") + pn(q) + ". " + techSummary(t);
+            };
+            if (vx && !listed(10000 + t)) opts.push_back({10000 + t, std::string("Valefar X on ") + kTechs[t].name, from('X', pl.assimX)});
+            if (vy && !listed(20000 + t)) opts.push_back({20000 + t, std::string("Valefar Y on ") + kTechs[t].name, from('Y', pl.assimY)});
         }
     }
     // Valefar Assimilator Z (Nekro breakthrough, Thunder's Edge): a Z token on the faction instead - the Nekro
@@ -1244,9 +1251,13 @@ bool Rules::gainTechFrom(int p, const std::vector<int>& from, const std::string&
     }
     if (c >= 10000) {
         int t = c % 10000;
+        const int was = c >= 20000 ? pl.assimY : pl.assimX;
         (c >= 20000 ? pl.assimY : pl.assimX) = int16_t(t);
         refreshUnits(p);
-        say(p, pn(p) + " places Valefar Assimilator " + (c >= 20000 ? "Y" : "X") + " on " + kTechs[t].name + ".");
+        if (was >= 0)  // (0.91.25, GitHub #24: the log says which card it left)
+            say(p, pn(p) + " moves Valefar Assimilator " + (c >= 20000 ? "Y" : "X") + " from " + kTechs[was].name + " to " + kTechs[t].name + ".");
+        else
+            say(p, pn(p) + " places Valefar Assimilator " + (c >= 20000 ? "Y" : "X") + " on " + kTechs[t].name + ".");
         // (fixes 27, the Nekro review - owner 2026-11-14) Nekro Acidos: "After you gain a technology" - a Valefar token on
         // another player's technology isn't one (the card as written)
         if (G.fixes < 27 && commanderUsable(G, p, "nekro")) drawActionCards(p, 1, "Nekro Acidos");

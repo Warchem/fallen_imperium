@@ -142,6 +142,9 @@ int fogCheck(const std::string& outDir) {
     GameSession::savePath() = outDir + "/fog_plain.ti4";
     GameSession plain;
     plain.startNew(fogSetup(false));
+    // (0.91.57) the Codex's Omega names as the game screen sets them for the second game - the log's leader names ("M'aban Ω")
+    // follow them, and the first game has no screen to set them
+    ti::setCodexTexts(ti::codexOn(plain.game()), plain.game().fixes >= 4);
     Rng r0(5);
     const bool plainOk = playTo(plain, nullptr, nullptr, round, r0) != 0;
     // ... and with it, on the game screen
@@ -156,6 +159,12 @@ int fogCheck(const std::string& outDir) {
     if (!plainOk || !t) return 1;
     const Game& g = sp->game();
     check(g.fogOfWar && sp->fogOn(), "the fog is on (Setup::fog 1)");
+    if (plain.game().log != g.log)  // (0.91.57) where the two games part: both logs in the output folder
+        for (int k = 0; k < 2; ++k)
+            if (std::FILE* f = std::fopen((outDir + (k ? "/log_fog.txt" : "/log_plain.txt")).c_str(), "w")) {
+                for (const std::string& l : (k ? g : plain.game()).log) std::fprintf(f, "%s\n", l.c_str());
+                std::fclose(f);
+            }
     check(plain.game().log == g.log && plain.engine().answerCount() == sp->engine().answerCount(),
           "the fog changes nothing: the same answers, the same log (" + std::to_string(g.log.size()) + " lines)");
     // 2. what the seat sees

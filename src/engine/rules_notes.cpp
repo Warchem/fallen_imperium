@@ -200,8 +200,10 @@ void Rules::tradeAgreement(int owner) {
 bool Rules::ceasefire(int active, int sys) {
     for (int q : windowOrder()) {
         if (q == active || !hasUnits(G, q, sys)) continue;
-        if (playNoteWindow(q, kNoteCeasefire, active, "Play " + pn(active) + "'s Ceasefire? They can't move units into " + sysName(sys) + "."))
+        if (playNoteWindow(q, kNoteCeasefire, active, "Play " + pn(active) + "'s Ceasefire? They can't move units into " + sysName(sys) + ".")) {
+            persCeasefire(active, q);  // (0.91.55) deal memory
             return true;
+        }
     }
     return false;
 }

@@ -1,6 +1,8 @@
 #include "engine/personality.h"
 
+#include <algorithm>
 #include <cstring>
+#include <initializer_list>
 
 #include "engine/deal.h"
 #include "engine/query.h"
@@ -271,6 +273,85 @@ const char* attitudeName(Attitude a) {
         case Attitude::Hostile: return "Hostile";
         default: return "Wary";
     }
+}
+
+// ------------------------------------------------------------------ deal memory (0.91.55)
+DealMemory dealMemory(const Game& g, int bot, int q) {
+    DealMemory m;
+    if (bot < 0 || bot >= g.numPlayers || q < 0 || q >= g.numPlayers || q >= 8 || q == bot || g.players[size_t(bot)].human) return m;
+    const Player& pl = g.players[size_t(bot)];
+    const int lvl = pl.aiLevel >= 0 ? int(pl.aiLevel) : int(g.aiLevel);
+    m.level = lvl <= 0 ? 0 : lvl == 1 ? 1 : 2;
+    if (!m.level) return m;
+    const Personality& pe = pl.pers;
+    const int a = isBot(g, bot) ? (pe.now >= 0 ? pe.now : pe.arch) : -1;  // (-1: the A.I. level, no personality)
+    // how fast it forgives: what's left of a memory each round after it
+    float fade = 0.6f;
+    int cooldown = 2;  // rounds after q used its Ceasefire against it before it hands it over again (this round and the next)
+    float resist = 1.f;
+    int limit = 3;  // demands paid (lately) before it calls q's bluff
+    switch (a) {
+        case int(Arch::Warlord): fade = 0.85f, cooldown = 99, resist = 1.5f, limit = 2; break;
+        case int(Arch::Betrayer): fade = 0.85f, cooldown = 99, resist = 1.3f, limit = 2; break;
+        case int(Arch::Peacekeeper): fade = 0.45f, cooldown = 1, resist = 0.5f, limit = 4; break;
+        case int(Arch::Merchant): fade = 0.45f, cooldown = 1, resist = 0.7f, limit = 4; break;
+        default: break;
+    }
+    if (isBot(g, bot) && pe.quirk == int8_t(Quirk::GrudgeKeeper)) fade = std::max(fade, 0.9f), cooldown = 99;
+    if (m.level == 1) fade = std::min(fade, 0.45f), resist *= 0.6f;  // Normal: forgets fast, prices only
+    auto faded = [&](int n, int round) {
+        if (n <= 0) return 0.f;
+        float v = float(n);
+        for (int r = round; r < g.round && v > 0.01f; ++r) v *= fade;
+        return v;
+    };
+    m.cfSold = faded(pe.cfSold[size_t(q)], pe.cfSoldRound[size_t(q)]);
+    m.cfUsed = faded(pe.cfUsed[size_t(q)], pe.cfUsedRound[size_t(q)]);
+    if (pe.cfUsed[size_t(q)] > 0) m.cfUsedAgo = std::max(0, g.round - pe.cfUsedRound[size_t(q)]);
+    m.paid = faded(pe.paid[size_t(q)], pe.paidRound[size_t(q)]);
+    m.resist = m.paid * resist;
+    m.bluffs = pe.bluffs[size_t(q)] + (pe.pendRound[size_t(q)] > 0 && g.round >= pe.pendRound[size_t(q)] + 2 ? 1 : 0);
+    m.carried = pe.carried[size_t(q)];
+    if (m.level >= 2) {
+        m.cfRefuse = m.cfUsedAgo < cooldown;
+        m.credibility = std::max(0.25f, std::min(1.5f, 1.f + 0.25f * float(m.carried) - 0.35f * float(m.bluffs)));
+        m.callBluff = m.paid >= float(limit) - 0.01f;
+    }
+    return m;
+}
+
+std::string dealMemoryLine(const Game& g, int bot, const Deal& d, uint32_t seed) {
+    if (bot != d.to && bot != d.from) return "";
+    const int q = bot == d.to ? d.from : d.to;
+    const DealMemory m = dealMemory(g, bot, q);
+    if (!m.level) return "";
+    auto times = [](int n) { return n == 1 ? std::string("once") : n == 2 ? std::string("twice") : std::to_string(n) + " times"; };
+    auto one = [&](std::initializer_list<const char*> lines) {
+        const size_t n = lines.size();
+        return std::string(*(lines.begin() + (n ? seed % n : 0)));
+    };
+    const DealSide& gives = bot == d.to ? d.get : d.give;  // what the bot was asked to hand over
+    if (gives.note >= 0 && gives.note == makeNote(bot, kNoteCeasefire)) {
+        if (m.cfRefuse)
+            return one({"You turned my own Ceasefire against me. Not again.", "My Ceasefire stopped my own fleet last time. Find another shield.",
+                        "So you can use it on me again? No."});
+        if (m.cfUsed >= 0.5f) return "Last time you used my Ceasefire against me. It costs more now.";
+        if (m.cfSold >= 0.5f) {
+            const int n = g.players[size_t(bot)].pers.cfSold[size_t(q)];
+            return seed % 2 ? "You've had my Ceasefire " + times(n) + " already. The price has gone up."
+                            : std::string("Again? My Ceasefire isn't for sale at the old price.");
+        }
+    }
+    if (d.threat >= 0 && q == d.from) {
+        const int n = g.players[size_t(bot)].pers.paid[size_t(q)];
+        if (m.callBluff)
+            return seed % 2 ? "I've paid your demands " + times(n) + ". No more - come and take it."
+                            : std::string("Every time I pay, you come back for more. Not this time.");
+        if (m.level >= 2 && m.bluffs > m.carried)
+            return one({"You didn't follow through last time. I'm not afraid of you.", "Last time I said no, nothing happened. The answer is still no."});
+        if (m.paid >= 0.5f) return "Paying you only brings you back. Find someone else.";
+    }
+    return "";
 }
 
 }  // namespace ti

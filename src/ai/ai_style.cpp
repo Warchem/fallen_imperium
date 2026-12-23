@@ -101,13 +101,19 @@ void archetype(Style& st, const Game& g, int p, Arch a) {
             break;
         case Arch::Swindler:
             if (g.round <= 2) st.expansion *= 1.1f;  // self-preservation starts with a solid slice
-            st.aggression = 0.8f;
-            st.minOdds = 0.65f;
-            st.homeGuard = 1;
-            st.promiseSell = 1.f;
+            // (0.91.53, the Improvement Plan's step 7: the weakest personality - test knobs sw*)
+            st.aggression = aiTune("swagg", 0.8f);
+            st.minOdds = aiTune("swodds", 0.65f);
+            st.homeGuard = int(aiTune("swguard", 1.f));
+            st.promiseSell = aiTune("swsell", 1.f);
             st.dealRate = 1.3f;
-            st.keepPromise = 0.5f;
-            st.retreatOdds = 0.35f;
+            st.keepPromise = aiTune("swkeep", 0.5f);
+            st.retreatOdds = aiTune("swretreat", 0.35f);
+            // its Support for the Throne is a shield (a player holding it can't come into our systems): worth 3 trade goods to
+            // it, not the price list's 1, so it swaps when its round comes. 240 games, two Swindlers in each: 14.8% wins /
+            // 6.90 VP -> 17.3% / 7.23 (the fair share 16.7%); its fights, promises, home guard and deviation knobs changed
+            // nothing measurable (13.6-14.8%)
+            st.sup = aiTune("swsup", 3.f);
             break;
         case Arch::Merchant:
             st.aggression = 0.85f;
@@ -1188,6 +1194,7 @@ const Style& aiStyle(const Game& g, int p) {
         // stays neutral, `on` false) but plays its faction by the guide, never straying from it.
         const bool core = cache[p].on || aiIsAISeat(g, p);
         if (core) aiCoreApply(cache[p], g, p);
+        aiPlanApply(cache[p], g, p);  // (0.91.57) the game plan's dials (none on Easy, in Twilight's Fall or for a person)
         // (0.59.1, owner: the Creuss almost never take the custodians - 0.07 a game, Sol 0.47) Mecatol Rex counts more for them
         if (core && isFaction(g, p, "ghost") && g.round >= 2 && g.round <= 5) cache[p].mecatol *= aiTune("creussmec", 1.3f);
         // (test knobs, the Firmament bot review) an earlier, wider slice; Construction early (a second dock)

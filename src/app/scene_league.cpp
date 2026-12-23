@@ -110,6 +110,10 @@ public:
     }
     void update(App& app, const Input& in, uint32_t) override {
         const int n = int(cards_.size());
+        if (open_) {  // (0.91.33, GitHub #27) a rival's whole card: B (or A) back to the rivals
+            if (in.pressed(Btn::B) || in.pressed(Btn::Menu) || in.pressed(Btn::A)) open_ = false, audio::play(audio::Sfx::Toggle);
+            return;
+        }
         if (n) {
             int s = sel_;
             if (in.pressed(Btn::Right)) s = (s + 1) % n;
@@ -120,21 +124,29 @@ public:
             if (in.pressed(Btn::L1)) s = std::max(0, (s / 6 - 1) * 6);
             if (s != sel_) sel_ = s, audio::play(audio::Sfx::Toggle);
         }
-        if (in.pressed(Btn::B) || in.pressed(Btn::Menu) || in.pressed(Btn::A)) app.pop();
+        // (GitHub #27: "Clicking on the rival to try to read more send me back to the tournament screen") A, or a click on a card,
+        // opens it; B goes back
+        if (in.pressed(Btn::A) && n) {
+            open_ = true;
+            audio::play(audio::Sfx::Toggle);
+        }
+        if (in.pressed(Btn::B) || in.pressed(Btn::Menu) || (in.pressed(Btn::A) && !n)) app.pop();
     }
     bool animating() const override { return true; }
     void draw(App&, Canvas& c, uint32_t now) override {
         pcolours::setNow(now);
         drawBackdrop(c, now);
-        setPickTarget(&sel_);
+        setPickTarget(open_ ? nullptr : &sel_);
         drawRivals(c, d_, cards_, sel_, now);
         if (cards_.empty()) drawToast(c, "This league has no named rivals - only faceless programs.");
+        if (open_ && sel_ >= 0 && sel_ < int(cards_.size())) drawRivalDetail(c, cards_[size_t(sel_)], now);
     }
 
 private:
     const league::LeagueDef* d_;
     std::vector<RivalCard> cards_;
     int sel_ = 0;
+    bool open_ = false;
 };
 
 class RulesScene : public Scene {

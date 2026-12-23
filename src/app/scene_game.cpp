@@ -8,10 +8,14 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <chrono>
 #include <memory>
 
 #include "app/app.h"
+#include "app/keyboard.h"
+#include "app/recap.h"
+#include "app/rules_ref.h"
 #include "audio/audio.h"
 #include "core/log.h"
 #include "engine/query.h"
@@ -19,6 +23,9 @@
 #include "game/league_run.h"
 #include "game/leagues.h"
 #include "game/session.h"
+#include "game/tutorial.h"
+#include "ai/ai.h"
+#include "engine/rng.h"
 #include "gfx/drawlist.h"
 #include "gfx/font.h"
 #include "engine/deal.h"
@@ -138,6 +145,49 @@ int fadeAlpha(uint32_t now, uint32_t start, uint32_t until, int inMs = 150, int 
 
 class GameScene : public Scene {
 public:
+    GameSession* session() { return session_.get(); }  // (tests)
+    // (0.91.37 tests) the recap's screens: 0 none, 1 the recap, 2 the replay, 3 the summary, 4 the game-over panel; -1 when this
+    // game has no recap (hot-seat, watched, online)
+    // (tests, 0.91.41) the big card on screen now (10 = the ambitions reveal, 20 = planetfall ...), -1 none
+    int cardShown() const { return session_->holding() || int32_t(lastNow_ - card_.until) < 0 ? card_.kind : -1; }
+    int testSubmit(App& app, const ti::Answer& a, uint32_t now) { return submitChecked(app, a, now); }  // (tests, 0.91.47)
+    int tutorialState(int what) const {  // (tests, 0.91.45: see tutorialStateOfGameScene)
+        switch (what) {
+            case 0: return lesson_;
+            case 1: return int(lessonsSeen_);
+            case 2: return lessonsOff_ ? 1 : 0;
+            case 3: return overlay_ == Overlay::Lessons ? 1 + lessonRead_ : 0;
+            case 4: return lessonAskOff_ ? 1 : 0;
+            case 5: return tutorial_ ? 1 : 0;
+            case 6: return guidedKind_;        // (0.91.47) the guided step on screen (-1 none)
+            case 7: return mistakeOpen_ ? 1 : 0;
+            case 8: return handoverOpen_ ? 1 : 0;
+            case 9: return int(guidedDone_);
+            case 10: return overlay_ == Overlay::Rules && rules_ ? 2 + rules_->shownTopic() : 0;  // (0.91.49) 1 its index, 2 + topic
+            case 11: return overlay_ == Overlay::Menu ? 1 : 0;
+            case 12: {  // the menu row's item (menuIds)
+                const std::vector<int> ids = menuIds();
+                return menuSel_ >= 0 && menuSel_ < int(ids.size()) ? ids[size_t(menuSel_)] : -1;
+            }
+            default: return -1;
+        }
+    }
+    int recapState(const recap::Recap** r, const recap::Summary** sum, int* step, int* page) const {
+        if (r) *r = &recap_;
+        if (sum) *sum = &summary_;
+        if (step) *step = replayStep_;
+        if (page) *page = summaryPage_;
+        const int st = overlay_ == Overlay::Recap ? 1 : overlay_ == Overlay::Replay ? 2 : overlay_ == Overlay::Summary ? 3
+                       : overlay_ == Overlay::GameOver ? 4 : 0;
+        return st == 0 && !recapAvailable() ? -1 : st;
+    }
+    bool openTileForTest(int sys) {
+        if (!session_ || sys < 0 || sys >= int(session_->game().systems.size())) return false;
+        map_.setCursor(session_->game(), sys);
+        expanded_ = sys;
+        legendCard_ = -1;
+        return true;
+    }
     explicit GameScene(std::unique_ptr<GameSession> s) : session_(std::move(s)) {
         ti::setCodexTexts(ti::codexOn(session_->game()), session_->game().fixes >= 4);  // 0.31.0: the Omega wording
         // (0.80.11) the rival commanders at the table: a Career game's rivals, or the ones you seated in a Casual Game
@@ -152,6 +202,7 @@ public:
         ti::setStrategyTexts((session_->game().modules & ti::kModThundersEdge) != 0, (session_->game().modules & ti::kModMonuments) != 0,
                              (session_->game().modules & ti::kModTwilight) != 0);  // 0.43.3: TE's Construction / Warfare
         ti::setMonumentsTexts((session_->game().modules & ti::kModMonuments) != 0);  // (0.82.0) Monuments to the Ages Omega (monoliths)
+        tutorial_ = session_->engine().setup().tutorial != 0 && session_->human() >= 0;  // (0.91.45) the lessons
         intro_ = transition::pending;  // 0.28.0: the game-start transition continues here
         transition::pending = false;
         layoutMap();
@@ -219,6 +270,16 @@ public:
 
     void update(App& app, const Input& in, uint32_t now) override {
         uiFocus_ = false;
+        if (session_->online()) {  // (0.91.19) online: the game goes on and the link stays open, whatever this screen shows
+            session_->keepAlive(now);
+            if (session_->onlineNoteCount() != notesSeen_) {  // joins, drop-outs, messages: shown for a moment (all in the feed)
+                notesSeen_ = session_->onlineNoteCount();
+                if (!session_->onlineNotes().empty()) {
+                    toast(session_->onlineNotes().back(), now, theme::cyan);
+                    toastUntil_ = now + 5000;
+                }
+            }
+        }
         setLayout(app.sizedCanvas());  // (0.91.0: the game layer's units - the interface size)
         if (intro_) {  // the flood draws back, GAME START!, then the music returns (0.28.0)
             if (!introStart_) introStart_ = now;
@@ -234,10 +295,21 @@ public:
         // 0.30.0: a game continued from the title (no flood) changes to the game's music too
         if (audio::musicTrack() == audio::kTrackTitle) audio::musicTo(audio::gameMusicTrack(), 1200, 2000);
         speed_ = std::max(0, std::min(3, app.settings().getInt("ai_speed", 1)));
+        if (tutorial_ && !app.platform().headless()) speed_ = std::min(speed_, 1);  // (0.91.47) the tutorial: no hurry
         session_->setSpeed(speed_);
         cardPause_ = std::max(0, std::min(2, app.settings().getInt("card_pause", 0)));
+        if (tutorial_ && !app.platform().headless()) cardPause_ = 0;  // (every card waits for A)
         session_->setCardPause(cardPause_);
         session_->setEndTurnStep(app.settings().getInt("end_turn_step", 1) != 0);  // (0.91.0, Options)
+        // (0.91.37) the turn summary; (0.91.47, owner 2026-12-19) "Since your last turn": opens by itself only when you continue a
+        // saved game by default (Options: Never / When you continue / When it concerns you / Every turn; a new setting, so a choice
+        // made with the old X key doesn't carry over) - never in the tests (headless) unless they set it, so the older screen tests
+        // see the screens they were written for
+        recapMode_ = std::max(0, std::min(3, app.settings().getInt("turn_summary", app.platform().headless() ? 0 : 1)));
+        if (!recapContinueChecked_) {  // a game continued from its save: once, at your first question
+            recapContinueChecked_ = true;
+            recapOnContinue_ = session_->continued() && recapMode_ >= 1 && recapAvailable();
+        }
         // (0.91.x) the bots think on their own core: each frame waits a few ms for an answer, then draws on (the tests wait for
         // every answer, so they play out the same each time)
         {
@@ -299,6 +371,8 @@ public:
             if ((overlay_ == Overlay::Menu || overlay_ == Overlay::None) && !info_) fromMenu_ = false;
             return;
         }
+        if (lessonUpdate(app, in, now)) return;  // (0.91.45) a tutorial lesson card: the game waits for A
+        if (guardUpdate(app, in, now)) return;   // (0.91.47) the mistake check, the hand-over card
         if (wantsPan()) {
             mouseMap(in, now);
             // a click on a play area opens it (0.43.4) - also while a question is open (it isn't a choice)
@@ -314,9 +388,22 @@ public:
                 }
             }
         }
+        if (recapOnContinue_ && !recapDue_ && session_->humanToAnswer() && !session_->presenting(now)) {  // (0.91.47)
+            recapDue_ = now + 600;
+            recapAnswers_ = session_->engine().answerCount();
+        }
+        // (0.91.37) "Since your last turn": a moment after "Your turn", once nothing else is being shown
+        if (recapDue_ && int32_t(now - recapDue_) >= 0 && !session_->over() && !session_->holding() && !session_->presenting(now) &&
+            session_->passTo() < 0) {
+            recapDue_ = 0;
+            // (not once the turn is under way: an answer given since "Your turn" - the menu has it)
+            const bool opened = session_->engine().answerCount() == recapAnswers_ && openRecap(false);
+            recapOnContinue_ = false;  // (once: shown or not, the continued game's catch-up is done)
+            if (opened) return;
+        }
         if (session_->over() && !session_->presenting(now)) {
-            if (overlay_ != Overlay::GameOver) {  // (0.54.0) the bots remember how the people played
-                habits::record(app.settings(), session_->game(), session_->engine().setup());
+            if (overlay_ != Overlay::GameOver) {  // (0.54.0) the bots remember how the people played (0.91.45: not the tutorial)
+                if (!tutorial_) habits::record(app.settings(), session_->game(), session_->engine().setup());
                 // (0.80.0) a league game: its places, points and bonuses go into the league (once; its save is deleted)
                 if (!session_->league().empty() && !leagueRecorded_) leagueRecorded_ = leaguerun::recordGame(*session_);
                 // (0.70.0) the victory fanfare: when you (a person at the table) win, or when watching
@@ -386,10 +473,24 @@ public:
         // The expanded tile (0.20.0): D-pad = the next tile, B = back to the map.
         if (expanded_ >= 0 && answering && (!ui_ || uiId_ != session_->engine().answerCount())) expanded_ = -1;  // your turn
         if (expanded_ >= 0) {
+            // (0.91.25, GitHub #25: "Not possible to view what a legendary planet's action card does before a player has taken the
+            // planet") X shows the tile's legendary planet ability card (again: the next one, then none); B / A put it away first
+            const std::vector<int> legends = legendsIn(g, expanded_);
+            if (legendCard_ >= int(legends.size())) legendCard_ = -1;
+            if (in.pressed(Btn::X) && !legends.empty()) {
+                legendCard_ = legendCard_ + 1 < int(legends.size()) ? legendCard_ + 1 : -1;
+                return;
+            }
+            if (legendCard_ >= 0) {
+                if (in.pressed(Btn::B) || in.pressed(Btn::A) || in.pressed(Btn::R2)) legendCard_ = -1;
+                return;
+            }
+            const int was = expanded_;
             browseMap(in, now);
             if (map_.cursor() < MapView::kInfoBase || map_.cursor() >= MapView::kDecorBase) expanded_ = map_.cursor();
             else map_.setCursor(g, expanded_);  // the tile view skips the info tiles
             if (in.pressed(Btn::B) || in.pressed(Btn::A) || in.pressed(Btn::R2)) expanded_ = -1;
+            if (expanded_ != was) legendCard_ = -1;
             return;
         }
         if (answering) {
@@ -400,6 +501,9 @@ public:
                 peek_ = false;
                 const Decision& d = session_->engine().decision();
                 if (d.system >= 0) map_.setCursor(g, d.system);
+                lessonsForDecision(g, d);  // (0.91.45) the lessons this question brings: shown before it takes a press
+                setGuided(g, d);           // (0.91.47) a first-time step: its goal
+                if (lessonsActive() && !lessonQueue_.empty()) return;
             }
             ui_->ageError(now);
             if (peek_) {
@@ -434,15 +538,28 @@ public:
                 return;
             }
             uiFocus_ = true;
-            if (ui_->update(in, now)) {
+            if (guidedKind_ >= 0 && in.pressed(Btn::Y)) {  // (0.91.47) Show me: the tutorial does the step
                 std::string err;
-                Answer a = ui_->answer();
-                if (!session_->submit(a, &err, now)) ui_->setError(err);
-                else ui_.reset();
+                if (session_->submit(guidedAnswer_, &err, now)) {
+                    markGuided(app, guidedKind_);
+                    toast("Done for you: " + guidedText_, now, theme::cyan);
+                    guidedKind_ = -1;
+                    ui_.reset();
+                } else {
+                    ui_->setError(err);
+                }
+                return;
             }
+            if (ui_->update(in, now)) submitChecked(app, ui_->answer(), now);  // (0.91.47: the tutorial's goal and mistake checks)
             return;
         }
         ui_.reset();
+        // (0.91.27, deals between people) your offer waits for a friend's answer: START takes it back
+        if (in.pressed(Btn::Start) && session_->canTakeBack()) {
+            session_->takeBack();
+            toast("You take back your offer.", now, theme::cyan);
+            return;
+        }
         // START skips the rest of a combat (0.22.0, owner)
         if (in.pressed(Btn::Start) && combat_.open && !combat_.fireOnly && !combat_.ended) {
             session_->skipCombat();
@@ -486,6 +603,7 @@ public:
         popK_ = sized ? kPopK * c0.scale() / s0.scale() : kPopK;  // (the window keeps its size on the screen)
         legacyCanvas_ = &c0;
         inLegacy_ = false;
+        legacyK_ = 1.f;
         // (0.91.5, the plan after 0.90.0, Step 3 part 3) the whole frame drawn by the graphics card: the game layer and the
         // screens over it recorded into the map's list (App::pictureRecorder) - unless this frame has something the card
         // can't draw (pictureOnCard)
@@ -525,6 +643,7 @@ public:
         c.resetClip();
         c.pxCopy(s, 0, 0);
         hits::rescale(s.scale() / c.scale());
+        legacyK_ = s.scale() / c.scale();  // (0.91.45: the lesson's gold ring follows)
         setLayout(c);
         out = &c;
         inLegacy_ = true;
@@ -719,7 +838,9 @@ public:
             else drawPlayersPanel(c, g);
         }
         ft.lap(3);
-        bool showUi = ui_ && !peek_;
+        // (0.91.27) online, a question answered elsewhere (the host's game came instead) is no longer shown
+        bool showUi = ui_ && !peek_ && !(session_->online() && uiId_ != session_->engine().answerCount()) &&
+                      overlay_ != Overlay::Replay;  // (0.91.37: the replay has the map to itself)
         // (0.71.0) the combat reactions: over the feed, while the fight is on screen (or has just closed - the last words
         // finish over the map); a fight skipped with START or a question answered on the map puts them away
         if (talk_.active(now) && (session_->skippingCombat() || speed_ == 3 || mapPick || expanded_ >= 0)) talk_.clear();
@@ -779,6 +900,7 @@ public:
         else drawCardBanner(c, g, now);
         drawToast(c, now);
         drawThinking(c, g, now);
+        drawOnline(c, g, now);
         std::vector<std::pair<std::string, std::string>> hints;
         if (holding || combatHold) {
             hints = {{"A", "Continue"}, {"D-PAD", "Look"}, {"L2", "Panel"}, {"MENU", "Menu"}};
@@ -788,16 +910,30 @@ public:
         } else if (ui_) {
             hints = ui_->hints();
             if (choiceHere && agendaPanel) hints.push_back({"L2", tab_ == 0 ? "Card" : "Votes"});  // (0.91.0)
-            if (!ui_->mapMode()) hints.push_back({"R2", "Map"});
+            if (!ui_->mapMode()) hints.push_back({"R2", "View map"});
             if (!ui_->backAvailable() && session_->canUndo()) hints.push_back({"B", "Undo"});  // (owner 2026-11-15: it undoes your last step)
             hints.push_back({"MENU", "Menu"});
+        } else if (session_->canTakeBack()) {  // (0.91.27) waiting for a friend's answer to your offer
+            hints = {{"START", "Take the offer back"}, {"D-PAD", "Look"}, {"R2", "View map"}, {"Y", "Log"}, {"SELECT", "Players"}, {"MENU", "Menu"}};
         } else if (combat_.open && !combat_.fireOnly && !combat_.ended) {
-            hints = {{"START", "Skip combat"}, {"A", "Hold: faster"}, {"D-PAD", "Look"}, {"L2", "Panel"}, {"MENU", "Menu"}};
-        } else {
-            hints = {{"D-PAD", "Look"}, {"X", "Goals"}, {"Y", "Log"}, {"SELECT", "Players"}, {"L2", "Panel"},
+            hints = {{"START", "Skip combat"}, {"A", "Hold: faster"}, {"D-PAD", "Look"}, {"R2", "View map"}, {"L2", "Panel"}, {"MENU", "Menu"}};
+        } else {  // (0.91.45, owner 2026-12-19: "add the Tab button in the bottom of the screen for view map ... its causing confusion")
+            hints = {{"D-PAD", "Look"}, {"R2", "View map"}, {"X", "Goals"}, {"Y", "Log"}, {"SELECT", "Players"}, {"L2", "Panel"},
                      {"A", "Hold: faster"}, {"MENU", "Menu"}};
         }
         if (pop_.on && !pop_.min) hints = {{"B", "Close the window"}, {"WHEEL", "Zoom the map beside it"}};  // (0.47.0: keys go to the window)
+        if (guidedKind_ >= 0 && ui_ && overlay_ == Overlay::None) {  // (0.91.47) a guided step: Y is Show me
+            hints.erase(std::remove_if(hints.begin(), hints.end(), [](const std::pair<std::string, std::string>& h) { return h.first == "Y"; }),
+                        hints.end());
+            hints.insert(hints.begin(), {"Y", "Show me"});
+        }
+        if (mistakeOpen_) hints = {{"A", "Go back"}, {"X", "Do it anyway"}};
+        else if (handoverOpen_) hints = {{"A", "Keep playing"}, {"B", "Back to the menu"}};
+        if (lesson_ > 0 && overlay_ == Overlay::None && !info_)  // (0.91.45) a tutorial lesson card
+            hints = lessonAskOff_ ? std::vector<std::pair<std::string, std::string>>{{"A", "Yes, turn the lessons off"}, {"B", "No, keep them"}}
+                                  : std::vector<std::pair<std::string, std::string>>{{"A", "Got it"}, {"X", "Lessons off"}};
+        if (lesson_ > 0 && overlay_ == Overlay::None && !info_ && !lessonAskOff_ && tutorial::lessonRule(lesson_))
+            hints.push_back({"R1", "Why?"});  // (0.91.49) the rule it comes from
         if (const int q = session_->passTo(); q >= 0 && overlay_ == Overlay::None && !info_) {
             CentredView v(c);  // (widescreen: laid out for 640, centred)
             drawPassScreen(c, g, q);
@@ -839,6 +975,11 @@ public:
             drawEvents(c, g);  // (0.46.2: on top of everything on the map)
             if (pop_.on && pop_.min && !cutscene && !fullUi) drawPopStrip(c);  // (0.61.2: the folded window)
         }
+        if (overlay_ == Overlay::None && !info_ && tutorial_) {  // (0.91.47) the goal panel, the mistake check, the hand-over
+            if (ui_) drawGoal(c, g, now);
+            drawGuards(c);
+        }
+        if (lesson_ > 0 && overlay_ == Overlay::None && !info_) drawLesson(c, g, now);  // (0.91.45) over everything in the game
         if (info_ && info_->wide()) {  // (0.88.2) the faction overview uses the whole width
             info_->draw(c, now);
             CentredView v(c);
@@ -993,7 +1134,70 @@ public:
                                                                                               : "Fog of war: seen in round " + std::to_string(seen) + ", empty";
             drawTextShadow(c, FONT_XS, 14, kTopH + 43, t, rgb(160, 190, 240));
         }
-        drawHintBar(c, {{"D-PAD", "Next tile"}, {"B", "Back to the map"}});
+        // (0.91.25, GitHub #25) the tile's legendary planet ability cards: a tag in the corner, X reads the card
+        const std::vector<int> legends = legendsIn(g, s);
+        if (!legends.empty()) {
+            int ty = hintY() - 26 - 18 * (int(legends.size()) - 1);
+            for (int x : legends) {
+                const PlanetState& ps = g.planets[size_t(x)];
+                icons::draw(c, "legendary_complete", 12, ty - 2, 18);
+                std::string t = std::string(legendaryName(ps.def)) + " (" + kPlanets[ps.def].name + ")";
+                drawTextShadow(c, FONT_XS, 34, ty + 2, fitText(FONT_XS, t, 260), rgb(214, 180, 255));
+                ty += 18;
+            }
+        }
+        if (legendCard_ >= 0 && legendCard_ < int(legends.size())) {
+            drawLegendCard(c, g, legends[size_t(legendCard_)], now);
+            drawHintBar(c, {{"X", legends.size() > 1 ? "Next card" : "Put it away"}, {"B", "Back to the tile"}});
+            return;
+        }
+        if (!legends.empty()) drawHintBar(c, {{"D-PAD", "Next tile"}, {"X", "Legendary card"}, {"B", "Back to the map"}});
+        else drawHintBar(c, {{"D-PAD", "Next tile"}, {"B", "Back to the map"}});
+    }
+
+    // (0.91.25, GitHub #25) the planets of system s with a legendary planet ability card (their own text), in tile order
+    static std::vector<int> legendsIn(const Game& g, int s) {
+        std::vector<int> out;
+        if (s < 0 || s >= int(g.systems.size())) return out;
+        for (int16_t x : g.systems[size_t(s)].planets) {
+            const PlanetState& ps = g.planets[size_t(x)];
+            if (ps.destroyed) continue;
+            const char* n = legendaryName(ps.def);
+            const char* t = legendaryText(ps.def);
+            if (n && *n && t && *t) out.push_back(int(x));
+        }
+        return out;
+    }
+
+    // a legendary planet ability card, large, over the tile: whoever controls the planet has it (ready / exhausted)
+    void drawLegendCard(Canvas& c, const Game& g, int x, uint32_t now) {
+        (void)now;
+        const PlanetState& ps = g.planets[size_t(x)];
+        const uint32_t frame = rgb(196, 150, 255);
+        const int w = 400, px = (640 - w) / 2;
+        const std::vector<std::string> lines = wrapText(FONT_SM, legendaryText(ps.def), w - 44);
+        const int h = 108 + int(lines.size()) * 17;
+        const int py = kTopH + 46 + std::max(0, (hintY() - kTopH - 50 - h) / 2);
+        c.fillRect(0, kTopH, 640, hintY() - kTopH, rgb(0, 0, 0), 120);
+        c.fillRoundRect(px, py, w, h, 12, rgb(18, 14, 30), 248);
+        c.frameRoundRect(px, py, w, h, 12, frame, 2);
+        c.frameRoundRect(px + 5, py + 5, w - 10, h - 10, 9, rgb(90, 66, 130), 1);
+        if (!icons::draw(c, "legendary_complete", px + w - 58, py + 12, 42)) c.ring(float(px + w - 37), float(py + 33), 18.f, 2.f, frame);
+        drawText(c, FONT_LG, px + 22, py + 16, fitText(FONT_LG, legendaryName(ps.def), w - 96), theme::text);
+        drawText(c, FONT_XS, px + 22, py + 44, std::string("Legendary planet ability card \xC2\xB7 ") + kPlanets[ps.def].name, frame);
+        int y = py + 66;
+        for (const std::string& l : lines) {
+            drawText(c, FONT_SM, px + 22, y, l, theme::text);
+            y += 17;
+        }
+        std::string who;
+        uint32_t wc = theme::dim;
+        if (ps.owner >= 0 && ps.owner < g.numPlayers) {
+            who = playerName(g, ps.owner) + " controls " + kPlanets[ps.def].name + " and has this card" + (ps.abilityExhausted ? " (exhausted)." : " (ready).");
+            wc = pcolours::readable(pcolor(g, ps.owner));
+        } else
+            who = "Nobody controls " + std::string(kPlanets[ps.def].name) + " yet: whoever gains it gains this card.";
+        drawText(c, FONT_XS, px + 22, py + h - 26, fitText(FONT_XS, who, w - 44), wc);
     }
 
     // Hot-seat: covers the screen (hidden cards, secrets) until the next person takes the device.
@@ -1013,7 +1217,8 @@ public:
     }
 
 private:
-    enum class Overlay { None, Menu, Players, Objectives, Log, GameOver };
+    enum class Overlay { None, Menu, Players, Objectives, Log, GameOver, Chat, Recap, Replay, Summary, Lessons, Rules };  // (0.91.37: Recap ..
+                                                                                                              // Summary; 0.91.45: Lessons)
 
     void browseMap(const Input& in, uint32_t now) {
         const Game& g = session_->game();
@@ -1075,6 +1280,7 @@ private:
         }
         if (map_.cursor() >= 0 && map_.cursor() < int(g.systems.size())) expanded_ = map_.cursor();
         if (map_.decorAt(g, map_.cursor())) expanded_ = map_.cursor();  // the Thunder's Edge placeholders
+        legendCard_ = -1;
     }
 
     void follow(int sys, uint32_t now) {
@@ -1246,6 +1452,18 @@ private:
 
     void present(const Event& e, uint32_t now) {
         const Game& g = session_->game();
+        lessonsForEvent(g, e);  // (0.91.45) the tutorial's lessons
+        if (tutorial_ && !handoverSeen_ && e.kind == EventKind::Phase && e.text == "--- Round 4 ---") {  // (0.91.47) the hand-over
+            handoverSeen_ = true;
+            handoverDue_ = true;
+        }
+        // (0.91.37) your turn: "Since your last turn" opens a moment after the "Your turn" banner (one person playing offline) -
+        // (0.91.47) when the setting says so at every turn (2, 3), or the first time after continuing a game
+        if (e.kind == EventKind::TurnStart && e.player >= 0 && e.player == session_->human() && recapAvailable() &&
+            (recapMode_ >= 2 || recapOnContinue_)) {
+            recapDue_ = now + (session_->speed() == 3 ? 250 : 1500);
+            recapAnswers_ = session_->engine().answerCount();
+        }
         logx::crumb("showing event %d (player %d, system %d, card %d): %.100s", int(e.kind), e.player, e.system, e.card, e.text.c_str());
         // 0.30.0: an event held for A is shown even when it has no time of its own (your drawn action
         // cards, public objectives scored) - before, it was skipped and the watchdog let it go unseen
@@ -1673,6 +1891,8 @@ private:
                     if (brokenMine || !g.players[spk].human) {
                         card_.speaker = spk;
                         card_.line = speech::pick(g.players[spk].faction, g.players[lis].faction, cat, card_.seed);
+                        // (0.91.55, deal memory) a decline or counter its memory decided: it says why
+                        if ((e.card == kDealDeclined || e.card == kDealCountered) && !e.label.empty()) card_.line = e.label;
                     }
                     if (brokenMine) {
                         card_.reply = speech::pick(g.players[lis].faction, g.players[spk].faction, speech::Cat::Betrayed, card_.seed >> 3);
@@ -2389,7 +2609,11 @@ private:
             c.fillCircle(float(r.x + 30), float(y + rowH / 2), 17.f, rgb(10, 14, 26), a);
             c.ring(float(r.x + 30), float(y + rowH / 2), 17.f, 2.5f, pcolor(g, q), a);
             drawFactionIcon(c, pl.faction, r.x + 17, y + rowH / 2 - 13, 26, a);
-            drawText(c, FONT_MDB, r.x + 56, y + 5, playerName(g, q) + (q == session_->seat() ? " (your seat)" : ""), pcolours::readable(pcolor(g, q)), a);
+            // (0.91.41, owner) a rival commander by name, the faction under it
+            const bool cmd = q < int(leagueNames_.size()) && !leagueNames_[size_t(q)].empty();
+            const std::string who = cmd ? leagueNames_[size_t(q)] : playerName(g, q);
+            drawText(c, FONT_MDB, r.x + 56, y + 5, fitText(FONT_MDB, who + (q == session_->seat() ? " (your seat)" : ""), 206),
+                     pcolours::readable(pcolor(g, q)), a);
             drawText(c, FONT_XS, r.x + 56, y + 24, fitText(FONT_XS, kFactions[pl.faction].name, 200), theme::faint, a);
             drawText(c, FONT_LG, r.x + 270, y + 4, d.name, theme::text, a);
             drawText(c, FONT_XS, r.x + 270, y + 28, fitText(FONT_XS, d.blurb, r.w - 280), rgb(240, 200, 190), a);
@@ -2833,6 +3057,97 @@ private:
     }
     uint32_t thinkSince_ = 0;
 
+    // (0.91.19) online: whose answer the game waits for (a friend, the host, a computer player on the host's computer), or the
+    // host lost - the game can't go on here then
+    void drawOnline(Canvas& c, const Game& g, uint32_t now) {
+        if (!session_->online()) return;
+        const std::string lost = session_->onlineLost();
+        if (!lost.empty() && !session_->over()) {
+            const int w = std::min(460, c.width() - 20), x = (c.width() - w) / 2, y = kTopH + 8;
+            const std::vector<std::string> lines = wrapText(FONT_SM, lost, w - 28);
+            const std::vector<std::string> how =
+                wrapText(FONT_XS, keyText("MENU > Leave the game. While the host keeps the game open, join again with the same code - a computer "
+                                          "player plays your seat until you're back."), w - 28);
+            const int h = 44 + int(lines.size()) * 15 + 8 + int(how.size()) * 13 + 10;
+            c.fillRoundRect(x, y, w, h, 10, rgb(30, 8, 12), 235);
+            c.frameRoundRect(x, y, w, h, 10, theme::red, 2);
+            drawTextAligned(c, FONT_MDB, x, y + 10, w, Align::Center, "Disconnected from the host", theme::red);
+            int ly = y + 34;
+            for (const std::string& l : lines) {
+                drawTextAligned(c, FONT_SM, x, ly, w, Align::Center, l, theme::text);
+                ly += 15;
+            }
+            ly += 8;
+            for (const std::string& l : how) {
+                drawTextAligned(c, FONT_XS, x, ly, w, Align::Center, l, theme::dim);
+                ly += 13;
+            }
+            return;
+        }
+        std::string text;
+        uint32_t col = theme::cyan;
+        const ti::Engine& e = session_->engine();
+        const int q = session_->waitingForRemote();
+        const int dp = e.waiting() ? e.decision().player : -1;
+        auto nameOf = [&](int seat) {
+            std::string n = session_->onlineName(seat);
+            return n.empty() ? std::string("a friend") : n;
+        };
+        if (session_->catchingUp()) text = "Catching up with the host's game";
+        else if (dp >= 0 && session_->onlineHeld(dp)) {  // (0.91.27) a dropped friend's seat: the host's computer plays it
+            text = nameOf(dp) + " dropped out \xC2\xB7 the computer plays " + playerName(g, dp) + " until they're back";
+            col = pcolor(g, dp);
+        } else if (q >= 0) {
+            std::string name = session_->onlineName(q);
+            if (name.empty()) name = "a friend";
+            text = "Waiting for " + name + " (" + playerName(g, q) + ")" + (session_->onlinePresent(q) ? "" : " to reconnect");
+            if (session_->canTakeBack()) text = name + " (" + playerName(g, q) + ") is considering your offer";  // (0.91.27)
+            col = pcolor(g, q);
+        } else if (session_->onlineClient() && e.waiting() && e.decision().player >= 0 && e.decision().player != session_->onlineSeat() &&
+                   !session_->isHumanSeat(e.decision().player)) {
+            text = playerName(g, e.decision().player) + " (A.I.) is playing on the host's computer";
+            col = pcolor(g, e.decision().player);
+        }
+        if (text.empty()) {
+            remoteSince_ = 0;
+            // (0.91.27) "Every screen marks the seat as played by the computer until they return": a quiet line while any is
+            if (session_->humanToAnswer() || dp == session_->onlineSeat()) return;  // (your own question's panel is up there)
+            std::string held;
+            for (int s = 0; s < g.numPlayers; ++s)
+                if (session_->onlineHeld(s)) held += std::string(held.empty() ? "" : ", ") + nameOf(s) + " (" + playerName(g, s) + ")";
+            if (held.empty()) return;
+            held = "Computer playing for " + held;
+            const int tw = std::min(mapW() - 20, textWidth(FONT_XS, held) + 24), x = (mapW() - tw) / 2, y = kTopH + 6;
+            c.fillRoundRect(x, y, tw, 16, 8, rgb(10, 14, 26), 200);
+            c.frameRoundRect(x, y, tw, 16, 8, rgb(240, 180, 80), 1, 200);
+            drawTextAligned(c, FONT_XS, x, y + 2, tw, Align::Center, fitText(FONT_XS, held, tw - 12), rgb(240, 180, 80));
+            return;
+        }
+        if (remoteSince_ == 0) remoteSince_ = now;
+        const int age = int(now - remoteSince_);
+        if (age < 600) return;  // (a quick answer shows nothing)
+        const int a = std::min(255, (age - 600) * 255 / 200);
+        const int tw = textWidth(FONT_SM, text) + 40, x = (mapW() - tw) / 2, y = kTopH + 6;
+        c.fillRoundRect(x, y, tw, 20, 10, rgb(10, 14, 26), a * 225 / 255);
+        c.frameRoundRect(x, y, tw, 20, 10, col, 1, a);
+        c.fillCircle(float(x + 12), float(y + 10), 4.f, col, a);
+        drawText(c, FONT_SM, x + 22, y + 3, text, theme::text, a);
+        for (int k = 0; k < 3; ++k) {
+            const int on = (int(now / 300) % 4) > k ? 255 : 70;
+            c.fillCircle(float(x + tw - 14 + k * 5 - 5), float(y + 14), 1.5f, theme::text, a * on / 255);
+        }
+    }
+    uint32_t remoteSince_ = 0;
+    int notesSeen_ = 0;
+    // (0.91.19) the quick messages (MENU > Chat; 0.91.35 typed messages first): no typing needed on a controller or the Steam Deck
+    static const std::vector<std::string>& quickMessages() {
+        static const std::vector<std::string> m = {"Good luck, have fun!", "Your turn!", "One moment, please.", "Back in a minute.",
+                                                   "Let's make a deal.", "No deal, sorry.", "Well played!", "Good game!"};
+        return m;
+    }
+    int chatSel_ = 0;  // (0.91.35: 0 = type a message, then the quick ones)
+    kbd::Keyboard chatKeys_;  // (0.91.35) typed chat - always there in an online game
+
     void drawToast(Canvas& c, uint32_t now) {
         if (toastUntil_ == 0 || int32_t(now - toastUntil_) >= 0) return;
         int a = fadeAlpha(now, toastStart_, toastUntil_);
@@ -2891,9 +3206,12 @@ private:
                 icons::draw(c, "trade_good", x - 16, 3, 14);
                 drawTextAligned(c, FONT_SM, 0, 4, x - 18, Align::Right, buf, pcolours::readable(pcolor(g, h)));
                 rightStart = x - 18 - textWidth(FONT_SM, buf);
+                pointsRect_ = Rect{x - 20, 2, W() - 4 - (x - 20), kTopH - 4};  // (0.91.45: for the lessons' gold ring)
+                tokensRect_ = Rect{rightStart - 4, 2, x - 18 - rightStart - 4, kTopH - 4};
             } else {
                 drawTextAligned(c, FONT_SM, 0, 4, W() - 8, Align::Right, std::string(buf) + "TG " + tail, pcolours::readable(pcolor(g, h)));
                 rightStart = W() - 8 - textWidth(FONT_SM, std::string(buf) + "TG " + tail);
+                pointsRect_ = tokensRect_ = Rect{rightStart - 4, 2, W() - 4 - (rightStart - 4), kTopH - 4};
             }
         }
         // the screen buttons (0.67.0): in the free middle, right of the agenda's "Waiting for you" tag; Galactic Events the last
@@ -2951,7 +3269,11 @@ private:
             // its all incased in this overview") on PC builds the Faction overview holds Units, Technology and Planets
             if (factable::available() && i >= 6 && i <= 8) continue;
             v.push_back(i);
+            if (i == 0 && session_ && session_->online()) v.push_back(19);  // (0.91.19) Chat, after Resume
+            if (i == 0 && tutorial_) v.push_back(21);  // (0.91.45) Lessons, after Resume
             if (i == 3 && session_ && (session_->game().modules & kModMonuments)) v.push_back(18);
+            if (i == 10 && recapAvailable()) v.push_back(20);  // (0.91.37) Since your last turn, after Game log
+            if (i == 10) v.push_back(22);                      // (0.91.49) the Rules Reference, after those
         }
         return v;
     }
@@ -4522,11 +4844,98 @@ private:
                             break;
                         case 17:
                             session_->save();
-                            habits::record(app.settings(), session_->game(), session_->engine().setup());  // (0.54.0; counted again later replaces it)
+                            if (!session_->online() && !tutorial_)  // (0.91.19: an online game has other people in it - not your habits alone;
+                                                                     // 0.91.45: the tutorial teaches - it doesn't count)
+                                habits::record(app.settings(), session_->game(), session_->engine().setup());  // (0.54.0; counted again later replaces it)
                             app.pop();
+                            break;
+                        case 19:  // (0.91.19) a quick message
+                            overlay_ = Overlay::Chat;
+                            chatSel_ = 0;
+                            break;
+                        case 20:  // (0.91.37)
+                            openRecap(true);
+                            break;
+                        case 21:  // (0.91.45) the tutorial's lessons, to read again
+                            overlay_ = Overlay::Lessons;
+                            lessonsSel_ = std::max(0, lessonsMet() - 1);
+                            lessonRead_ = 0;
+                            fromMenu_ = true;
+                            break;
+                        case 22:  // (0.91.49) the Rules Reference: at the topic of the question you are answering, else its index
+                            openRules(session_->humanToAnswer() ? rulesref::contextTopic(g, session_->engine().decision()) : -1,
+                                      Overlay::None);
+                            fromMenu_ = true;
                             break;
                     }
                 }
+                break;
+            }
+            case Overlay::Rules:  // (0.91.49)
+                if (!rules_ || !rules_->update(app, in, lastNow_)) {
+                    rules_.reset();
+                    overlay_ = rulesBack_;
+                    rulesBack_ = Overlay::None;
+                }
+                break;
+            case Overlay::Lessons: {  // (0.91.45) MENU > Lessons: read one again; X turns them off / on for this game
+                if (lessonRead_ > 0) {
+                    if (in.pressed(Btn::R1) && tutorial::lessonRule(lessonRead_)) {  // (0.91.49) Why? - the rule it comes from
+                        openRules(rulesref::find(tutorial::lessonRule(lessonRead_)), Overlay::Lessons);
+                        break;
+                    }
+                    if (in.pressed(Btn::B) || in.pressed(Btn::A) || in.pressed(Btn::Menu)) {
+                        lessonRead_ = 0;
+                        audio::play(audio::Sfx::Back);
+                    }
+                    break;
+                }
+                const int n = tutorial::kLessons, half = n / 2;
+                if (in.pressed(Btn::Up)) lessonsSel_ = (lessonsSel_ + n - 1) % n;
+                if (in.pressed(Btn::Down)) lessonsSel_ = (lessonsSel_ + 1) % n;
+                if (in.pressed(Btn::Left) || in.pressed(Btn::Right) || in.pressed(Btn::L1) || in.pressed(Btn::R1))
+                    lessonsSel_ = (lessonsSel_ + half) % n;  // (the other column)
+                if (in.pressed(Btn::A)) {
+                    if (lessonSeen(lessonsSel_ + 1)) {
+                        lessonRead_ = lessonsSel_ + 1;
+                        lessonAt_ = lastNow_;
+                        audio::play(audio::Sfx::Confirm);
+                    } else {
+                        audio::play(audio::Sfx::Back);
+                    }
+                }
+                if (restartAsk_) {  // (0.91.47) "Restart this round?"
+                    if (in.pressed(Btn::A)) {
+                        restartAsk_ = false;
+                        if (session_->restartRound()) {
+                            ui_.reset();
+                            uiId_ = -1;
+                            guidedKind_ = -1;
+                            combat_.open = false;
+                            battle_.clear();
+                            ground_.clear();
+                            overlay_ = Overlay::None;
+                            fromMenu_ = false;
+                            toast("Back to the start of round " + std::to_string(session_->game().round) + ".", lastNow_, theme::cyan);
+                        } else {
+                            toast("This round can't be restarted.", lastNow_, theme::red);
+                        }
+                    } else if (in.pressed(Btn::B) || in.pressed(Btn::Menu)) {
+                        restartAsk_ = false;
+                    }
+                    break;
+                }
+                if (in.pressed(Btn::X)) {
+                    lessonsOff_ = !lessonsOff_;
+                    app.settings().setInt(tutorial::kOffKey, lessonsOff_ ? 1 : 0);
+                    app.settings().save();
+                    audio::play(audio::Sfx::Toggle);
+                }
+                if (in.pressed(Btn::Start) && session_->engine().roundStart(session_->game().round) >= 0) {
+                    restartAsk_ = true;
+                    audio::play(audio::Sfx::Toggle);
+                }
+                if (in.pressed(Btn::B) || in.pressed(Btn::Menu)) overlay_ = Overlay::None;
                 break;
             }
             case Overlay::Log: {
@@ -4538,10 +4947,71 @@ private:
                 if (in.pressed(Btn::B) || in.pressed(Btn::A) || in.pressed(Btn::Y) || in.pressed(Btn::Menu)) overlay_ = Overlay::None;
                 break;
             }
+            case Overlay::Chat: {
+                // (0.91.35, owner 2026-12-15: typed chat "a feature and not an option for multiplayer play") type a message - the
+                // on-screen keyboard, or a real keyboard straight in - or send a quick one
+                if (chatKeys_.open) {
+                    app.textEntry(true);
+                    const int r = chatKeys_.update(in);
+                    if (r > 0 && !chatKeys_.text.empty()) {
+                        session_->sendChat(chatKeys_.text);
+                        chatKeys_.text.clear();
+                        overlay_ = Overlay::None;
+                    }
+                    break;
+                }
+                const int n = int(quickMessages().size()) + 1;
+                if (in.pressed(Btn::Up)) chatSel_ = (chatSel_ + n - 1) % n;
+                if (in.pressed(Btn::Down)) chatSel_ = (chatSel_ + 1) % n;
+                if (in.pressed(Btn::A)) {
+                    if (chatSel_ == 0) chatKeys_.begin(kbd::Keyboard::Chat, "");
+                    else {
+                        session_->sendChat(quickMessages()[size_t(chatSel_ - 1)]);
+                        overlay_ = Overlay::None;
+                    }
+                } else if (in.pressed(Btn::B) || in.pressed(Btn::Menu))
+                    overlay_ = Overlay::Menu;
+                break;
+            }
             case Overlay::GameOver:
+                if (in.pressed(Btn::A) && summaryAvailable()) {  // (0.91.37) the game's story first
+                    openSummary();
+                    break;
+                }
                 if (in.pressed(Btn::A) || in.pressed(Btn::B) || in.pressed(Btn::Menu)) {
                     session_->deleteSave();
                     app.pop();
+                }
+                break;
+            case Overlay::Summary:  // (0.91.37)
+                if (in.pressed(Btn::Left) || in.pressed(Btn::L1)) summaryPage_ = (summaryPage_ + recap::kSummaryPages - 1) % recap::kSummaryPages;
+                if (in.pressed(Btn::Right) || in.pressed(Btn::R1) || in.pressed(Btn::X)) summaryPage_ = (summaryPage_ + 1) % recap::kSummaryPages;
+                if (in.pressed(Btn::B)) overlay_ = Overlay::GameOver;
+                else if (in.pressed(Btn::A) || in.pressed(Btn::Menu) || in.pressed(Btn::Start)) {
+                    session_->deleteSave();
+                    app.pop();
+                }
+                break;
+            case Overlay::Recap: {  // (0.91.37)
+                const int total = int(recapRows_.size());
+                const int maxScroll = std::max(0, total - std::max(1, recapShown_));
+                if (in.pressed(Btn::Down)) recapScroll_ = std::min(maxScroll, recapScroll_ + 1);
+                if (in.pressed(Btn::Up)) recapScroll_ = std::max(0, recapScroll_ - 1);
+                if (in.pressed(Btn::R1) || in.pressed(Btn::Right)) recapScroll_ = std::min(maxScroll, recapScroll_ + 8);
+                if (in.pressed(Btn::L1) || in.pressed(Btn::Left)) recapScroll_ = std::max(0, recapScroll_ - 8);
+                if (const float w = in.mouse().wheel; w != 0.f) recapScroll_ = std::max(0, std::min(maxScroll, recapScroll_ - int(w * 3.f)));
+                // (0.91.47: X no longer changes when it opens by itself - it was too easy to press without noticing; Options has it)
+                if (in.pressed(Btn::A) && !recap_.steps.empty()) startReplay(lastNow_);
+                else if (in.pressed(Btn::B) || in.pressed(Btn::Menu) || in.pressed(Btn::Start) || in.pressed(Btn::A)) overlay_ = Overlay::None;
+                break;
+            }
+            case Overlay::Replay:  // (0.91.37) A: the next stop at once; B: back to the recap
+                map_.tick(g, lastNow_);  // (the camera glides to each stop)
+                if (in.pressed(Btn::B) || in.pressed(Btn::Menu)) {
+                    endReplay();
+                    overlay_ = Overlay::Recap;
+                } else if (in.pressed(Btn::A) || int32_t(lastNow_ - replayNext_) >= 0) {
+                    replayGo(replayStep_ + 1, lastNow_);
                 }
                 break;
             case Overlay::Objectives:
@@ -4558,15 +5028,64 @@ private:
     }
 
     void drawOverlay(App&, Canvas& c, const Game& g) {
+        if (overlay_ == Overlay::Replay) {  // (0.91.37) the map stays in full view: only the caption over it
+            recap::drawReplayCaption(c, g, recap_, replayStep_, lastNow_);
+            return;
+        }
         c.fillRect(0, 0, 640, 480, rgb(0, 0, 0), 150);
         switch (overlay_) {
+            case Overlay::Recap: {
+                recapShown_ = recap::drawRecap(c, g, recap_, recapRows_, recapScroll_);
+                static const char* const kModes[4] = {"never", "when you continue a game", "when it concerns you", "every turn"};
+                drawTextAligned(c, FONT_XS, 48, 422, 544, Align::Center,
+                                std::string("Opens by itself: ") + kModes[std::max(0, std::min(3, recapMode_))] + " (Options > Game)",
+                                theme::faint);
+                break;
+            }
+            case Overlay::Summary: recap::drawSummary(c, g, summary_, summaryPage_, session_->human()); break;
             case Overlay::Menu: drawMenuOverlay(c, g, lastNow_); break;
             case Overlay::Players: drawPlayersOverlay(c, g); break;
             case Overlay::Objectives: drawObjectivesOverlay(c, g); break;
             case Overlay::Log: drawLogOverlay(c, g); break;
+            case Overlay::Lessons: drawLessonsOverlay(c); break;  // (0.91.45)
+            case Overlay::Rules:  // (0.91.49)
+                if (rules_) rules_->draw(c, lastNow_);
+                break;
             case Overlay::GameOver: drawGameOver(c, g); break;
+            case Overlay::Chat: drawChatOverlay(c, lastNow_); break;
             default: break;
         }
+    }
+
+    void drawChatOverlay(Canvas& c, uint32_t now) {  // (0.91.19; 0.91.35: typed messages, and the talk so far)
+        const std::vector<std::string>& m = quickMessages();
+        const std::vector<std::string>& log = session_->chatLog();
+        const int histN = 6;
+        Rect r{130, 24, 380, 54 + histN * 15 + 14 + int(m.size() + 1) * 24};
+        drawPanel(c, r, theme::panel, theme::gold, 10);
+        drawTextAligned(c, FONT_MDB, r.x, r.y + 8, r.w, Align::Center, "Chat", theme::gold);
+        drawTextAligned(c, FONT_XS, r.x, r.y + 28, r.w, Align::Center, "Everyone in the game sees it", theme::faint);
+        // the talk so far (the last few)
+        const Rect h{r.x + 10, r.y + 44, r.w - 20, histN * 15 + 8};
+        c.fillRoundRect(h.x, h.y, h.w, h.h, 6, rgb(8, 10, 18), 220);
+        if (log.empty()) drawTextAligned(c, FONT_XS, h.x, h.y + h.h / 2 - 6, h.w, Align::Center, "No messages yet", theme::faint);
+        int ly = h.y + 4;
+        for (size_t i = log.size() > size_t(histN) ? log.size() - size_t(histN) : 0; i < log.size(); ++i) {
+            const bool mine = log[i].rfind("You: ", 0) == 0;
+            drawText(c, FONT_XS, h.x + 6, ly, fitText(FONT_XS, log[i], h.w - 12), mine ? theme::dim : theme::text);
+            ly += 15;
+        }
+        int y = h.y + h.h + 10;
+        for (size_t i = 0; i <= m.size(); ++i) {
+            const bool sel = int(i) == chatSel_;
+            hits::add(Rect{r.x + 8, y - 3, r.w - 16, 22}, [this, i]() { chatSel_ = int(i); });
+            if (sel) c.fillRoundRect(r.x + 8, y - 3, r.w - 16, 22, 6, theme::panelHi);
+            if (i == 0) drawText(c, FONT_SMB, r.x + 22, y, "Type a message...", sel ? theme::gold : rgb(200, 170, 90));
+            else drawText(c, FONT_SMB, r.x + 22, y, m[i - 1], sel ? theme::text : theme::dim);
+            y += 24;
+        }
+        drawHintBar(c, {{"A", chatSel_ == 0 ? "Type" : "Send"}, {"B", "Back"}});
+        if (chatKeys_.open) chatKeys_.draw(c, now, "Type a message", "Everyone in the game sees it \xC2\xB7 a keyboard types straight in; Enter sends");
     }
 
     // ------------------------------------------------------------- menu + negotiations web
@@ -4736,18 +5255,29 @@ private:
                                        {volumeLabel("Sounds", audio::soundVolume()), "\xE2\x97\x80 \xE2\x96\xB6 sound effects volume (0 = off)"},
                                        // (0.89.91) where it continues: casual games from the title, leagues from Career,
                                        // Twilight's Fall from Campaigns - each kind keeps its own save
-                                       {"Save and quit", !session_->league().empty()                       ? "Continue later from Career, in its league"
-                                                         : (session_->game().modules & ti::kModTwilight) ? "Continue later from Campaigns > Twilight's Fall"
-                                                                                                         : "Continue later from the title screen"},
+                                       session_->onlineHost()     ? MenuItem{"Leave the game", "The game ends for everyone"}
+                                       : session_->onlineClient() ? MenuItem{"Leave the game", "Join again with the same code while the host keeps the game open"}
+                                       : tutorial_ ? MenuItem{"Save and quit", "Continue later from the Tutorial star on the title screen"}
+                                       : MenuItem{"Save and quit", !session_->league().empty()                       ? "Continue later from Career, in its league"
+                                                                   : (session_->game().modules & ti::kModTwilight) ? "Continue later from Campaigns > Twilight's Fall"
+                                                                                                                   : "Continue later from the title screen"},
                                        // (0.82.0) id 18, shown after Laws in Monuments+ games (menuIds)
-                                       {"Monuments", "Every player's monument: where it stands, and its card"}};
+                                       {"Monuments", "Every player's monument: where it stands, and its card"},
+                                       // (0.91.19) id 19, online games: after Resume
+                                       {"Chat", "Type a message to everyone in the game, or send a quick one"},
+                                       // (0.91.37) id 20, one person playing offline: after Game log
+                                       {"Since your last turn", "What the others did since your last turn - and a replay on the map"},
+                                       // (0.91.45) id 21, the tutorial: after Resume
+                                       {"Lessons", "Every lesson you have met so far, to read again"},
+                                       // (0.91.49) id 22, after Game log
+                                       {"Rules Reference", "Every rule in short and in full - it opens at the question you are answering"}};
         {  // the rows in menuIds order
             std::vector<MenuItem> rows;
             for (int id : menuIds()) rows.push_back(items[size_t(id)]);
             items = rows;
         }
         if (menuSel_ >= int(items.size())) menuSel_ = 0;
-        const int pitch = items.size() > 18 ? 19 : 20;  // (19 rows fit at 19 units)
+        const int pitch = items.size() > 20 ? 17 : items.size() > 19 ? 18 : items.size() > 18 ? 19 : 20;  // (19 rows fit at 19 units; 20 at 18; 21 at 17)
         int y = right.y + 28;
         for (size_t i = 0; i < items.size(); ++i) {
             bool sel = int(i) == menuSel_;
@@ -4795,6 +5325,8 @@ private:
             if (cmd) sub = leagueNames_[size_t(q)];  // (0.80.11) the rival commander in that seat
             drawText(c, FONT_XS, cols[0] + fx, y + 16, fitText(FONT_XS, sub, 150 - fx),
                      cmd ? theme::gold : archetypesRevealed(g) && isBot(g, q) ? rgb(230, 190, 120) : theme::faint);
+            if (cmd && archetypesRevealed(g) && isBot(g, q))  // (0.91.41, owner) after round 3 a rival's personality, under their name
+                drawText(c, FONT_XS, cols[0] + fx, y + 28, fitText(FONT_XS, archName(g, q), 150 - fx), rgb(230, 190, 120));
             drawText(c, FONT_SMB, cols[1], y + 6, std::to_string(pl.vp), theme::gold);
             std::string cards;
             for (int8_t cd : pl.cards) cards += std::string(cards.empty() ? "" : ",") + std::to_string(cd + 1);
@@ -5143,9 +5675,831 @@ private:
         }
         drawTextAligned(c, FONT_SM, r.x, r.y + r.h - 26, r.w, Align::Center,
                         "Round " + std::to_string(g.round) +
-                            keyText(session_->league().empty() ? " \xC2\xB7 press A to return to the title" : " \xC2\xB7 press A for the league results"),
+                            keyText(summaryAvailable() ? " \xC2\xB7 press A for the game's story"  // (0.91.37)
+                                    : session_->league().empty() ? " \xC2\xB7 press A to return to the title" : " \xC2\xB7 press A for the league results"),
                         theme::dim);
     }
+
+    // ------------------------------------------------------------- (0.91.45) the tutorial's lessons
+    // (owner 2026-12-19, the "3-Player Tutorial" doc) 24 lesson cards, each the first time its moment happens in the tutorial game:
+    // a small card over the real screen, the part it talks about ringed in gold and the rest dimmed; the game waits for A. X turns
+    // them off for this game (after a yes); MENU > Lessons reads them again. Seen ones are kept in the settings (tutorial_seen) -
+    // the Tutorial star clears them when it starts a new tutorial game.
+    bool lessonsActive() const { return tutorial_ && !lessonsOff_; }
+    bool lessonSeen(int n) const { return n >= 1 && n <= tutorial::kLessons && ((lessonsSeen_ >> (n - 1)) & 1U); }
+    void lessonDue(int n) {
+        if (!lessonsActive() || lessonSeen(n) || n == lesson_) return;
+        if (std::find(lessonQueue_.begin(), lessonQueue_.end(), n) != lessonQueue_.end()) return;
+        lessonQueue_.push_back(n);
+    }
+    // the system next to your home with planets nobody owns (two or more, a hazardous one first) - New Albion and Starpoint
+    int lessonTarget(const Game& g) const {
+        const int me = session_->seat();
+        if (me < 0 || me >= g.numPlayers || g.players[size_t(me)].homeSystem < 0) return -1;
+        int best = -1, bestScore = -1;
+        for (int16_t n : g.systems[size_t(g.players[size_t(me)].homeSystem)].adj) {
+            const SystemState& ss = g.systems[size_t(n)];
+            int free = 0, haz = 0;
+            for (int16_t pl : ss.planets) {
+                if (g.planets[size_t(pl)].owner >= 0) continue;
+                ++free;
+                const PlanetDef& d = kPlanets[g.planets[size_t(pl)].def];
+                if (d.trait == Trait::Hazardous || d.trait2 == Trait::Hazardous) haz = 1;
+            }
+            const int score = free >= 2 ? 10 + haz : free;
+            if (free > 0 && score > bestScore) best = n, bestScore = score;
+        }
+        return best;
+    }
+    int lessonSystem(const Game& g, tutorial::Ring r) const {
+        const int me = session_->seat();
+        switch (r) {
+            case tutorial::Ring::Home: return me >= 0 && me < g.numPlayers ? g.players[size_t(me)].homeSystem : -1;
+            case tutorial::Ring::Target: return lessonTarget(g);
+            case tutorial::Ring::Mecatol: return g.mecatol();
+            default: return -1;
+        }
+    }
+    // the lessons a question of yours brings (the first time each comes up)
+    void lessonsForDecision(const Game& g, const Decision& d) {
+        if (!lessonsActive()) return;
+        const int me = session_->seat();
+        switch (d.tag) {
+            case Tag::SetupSecret: lessonDue(2); break;
+            case Tag::StrategyPick: lessonDue(3); lessonDue(4); break;
+            case Tag::ActionChoice:
+                lessonDue(5);
+                lessonDue(6);
+                for (const Option& o : d.options)
+                    if (o.id == 99 && o.enabled && lessonSeen(6)) lessonDue(14);  // (not on the very first turn: one thing at a time)
+                break;
+            case Tag::Activate: lessonDue(7); break;
+            case Tag::Movement: lessonDue(8); break;
+            case Tag::LandForces: lessonDue(9); break;
+            case Tag::Production: lessonDue(11); break;
+            case Tag::SecondaryUse: lessonDue(13); break;
+            case Tag::ScorePublic: case Tag::ScoreSecret:  // (the status phase's scoring - not Imperial's at once)
+                if (g.phase == Phase::Status) lessonDue(15);
+                break;
+            case Tag::TokenGain: case Tag::TokenRedistribute:  // (the status phase's - not Leadership's tokens)
+                if (g.phase == Phase::Status) lessonDue(16);
+                break;
+            case Tag::DealOffer: case Tag::DealResponse: lessonDue(18); break;
+            case Tag::Research: lessonDue(19); break;
+            case Tag::Bombard: lessonDue(21); break;
+            case Tag::VoteOutcome: case Tag::VotePlanets: lessonDue(23); break;
+            default: break;
+        }
+        // your first action card (drawn in the status phase - or however it came): the first question you see holding one
+        if (me >= 0 && me < g.numPlayers && !g.players[size_t(me)].actionCards.empty() && g.round >= 2) lessonDue(17);
+    }
+    // the lessons something that happens brings
+    void lessonsForEvent(const Game& g, const Event& e) {
+        if (!lessonsActive()) return;
+        const int me = session_->seat();
+        switch (e.kind) {
+            case EventKind::Explore: if (e.player == me) lessonDue(10); break;
+            case EventKind::ActionChosen: if (e.player == me && e.card >= 0 && e.card < 8) lessonDue(12); break;
+            case EventKind::CardDrawn: if (e.player == me && e.card != 1 && e.count >= 0) lessonDue(17); break;
+            case EventKind::CombatStart:
+                if (e.player == me || e.other == me) lessonDue(e.space ? 20 : 21);
+                break;
+            case EventKind::Planetfall: lessonDue(22); break;
+            case EventKind::Reveal: lessonDue(24); break;
+            case EventKind::Phase:  // the status phase starts: scoring (also when you have nothing to score - the lesson asks "can you?")
+                if (e.text == "Status phase") lessonDue(15);
+                break;
+            default: break;
+        }
+        (void)g;
+    }
+    // the card on screen takes the buttons; true while one is open (the game waits)
+    bool lessonUpdate(App& app, const Input& in, uint32_t now) {
+        if (!tutorial_) return false;
+        if (whyClick_ >= 0) {  // (0.91.49) "Why?" on the goal panel, clicked
+            openRules(whyClick_, Overlay::None);
+            whyClick_ = -1;
+            return true;
+        }
+        if (!lessonsLoaded_) {
+            lessonsLoaded_ = true;
+            lessonsSeen_ = uint32_t(app.settings().getInt(tutorial::kSeenKey, 0));
+            lessonsOff_ = app.settings().getInt(tutorial::kOffKey, 0) != 0;
+            guidedDone_ = uint32_t(app.settings().getInt("tutorial_guided", 0));  // (0.91.47)
+            handoverSeen_ = app.settings().getInt("tutorial_handover", 0) != 0;
+            if (!handoverSeen_ && session_->game().round >= 4) handoverDue_ = true;  // (a game saved past it before 0.91.47)
+            lessonDue(1);  // the game opens
+        }
+        if (lesson_ == 0) {
+            if (!lessonsActive()) {
+                lessonQueue_.clear();
+                return false;
+            }
+            while (!lessonQueue_.empty() && lessonSeen(lessonQueue_.front())) lessonQueue_.pop_front();
+            if (lessonQueue_.empty() || session_->passTo() >= 0 || session_->over()) return false;
+            lesson_ = lessonQueue_.front();
+            lessonQueue_.pop_front();
+            lessonAskOff_ = false;
+            lessonAt_ = now;
+            lessonsSeen_ |= 1U << (lesson_ - 1);
+            app.settings().setInt(tutorial::kSeenKey, int(lessonsSeen_));
+            app.settings().save();
+            LOG("tutorial: lesson %d", lesson_);
+            const int sys = lessonSystem(session_->game(), tutorial::lesson(lesson_).ring);
+            if (sys >= 0) map_.lookAt(session_->game(), sys);
+            if (!quietSounds()) audio::play(audio::Sfx::TurnYours, 0.6f);
+            return true;  // (this frame's press was for whatever came before)
+        }
+        if (lessonAskOff_) {
+            if (in.pressed(Btn::A) || in.pressed(Btn::Start)) {
+                lessonsOff_ = true;
+                app.settings().setInt(tutorial::kOffKey, 1);
+                app.settings().save();
+                lesson_ = 0;
+                lessonQueue_.clear();
+                audio::play(audio::Sfx::Confirm);
+                toast(keyText("Lessons off. MENU > Lessons has the ones you have met."), now, theme::cyan);
+            } else if (in.pressed(Btn::B) || in.pressed(Btn::X) || in.pressed(Btn::Menu)) {
+                lessonAskOff_ = false;
+                audio::play(audio::Sfx::Back);
+            }
+            return true;
+        }
+        if (in.pressed(Btn::A) || in.pressed(Btn::Start) || in.pressed(Btn::B)) {
+            lesson_ = 0;
+            lessonClosedAt_ = now;
+            audio::play(audio::Sfx::Confirm);
+            return true;
+        }
+        if (in.pressed(Btn::X)) {
+            lessonAskOff_ = true;
+            audio::play(audio::Sfx::Toggle);
+        }
+        if (in.pressed(Btn::R1) && tutorial::lessonRule(lesson_)) {  // (0.91.49) Why? - the rule it comes from (the card stays)
+            openRules(rulesref::find(tutorial::lessonRule(lesson_)), Overlay::None);
+            audio::play(audio::Sfx::Confirm);
+        }
+        return true;
+    }
+    // (0.91.49) the Rules Reference over the game, at a topic (-1 its index); `back`: the window to go back to when it closes
+    void openRules(int topic, Overlay back) {
+        rules_.reset(new rulesref::Reader(topic));
+        rulesBack_ = back;
+        overlay_ = Overlay::Rules;
+    }
+    // where the lit part of the screen is now (in this canvas's units), or w = 0 for none
+    Rect lessonRing(const Game& g, tutorial::Ring r) const {
+        auto scaled = [this](Rect q) {
+            if (!inLegacy_ || legacyK_ == 1.f) return q;
+            return Rect{int(float(q.x) * legacyK_), int(float(q.y) * legacyK_), int(float(q.w) * legacyK_ + 0.5f), int(float(q.h) * legacyK_ + 0.5f)};
+        };
+        switch (r) {
+            case tutorial::Ring::Points: return pointsRect_.w > 0 ? scaled(pointsRect_) : Rect{};
+            case tutorial::Ring::Tokens: return tokensRect_.w > 0 ? scaled(tokensRect_) : Rect{};
+            case tutorial::Ring::Panel:
+                if (!ui_ || peek_ || ui_->centred() || ui_->fullScreen() || ui_->mapMode()) return Rect{};
+                return scaled(ui_->area());
+            case tutorial::Ring::Home: case tutorial::Ring::Target: case tutorial::Ring::Mecatol: {
+                const int sys = lessonSystem(g, r);
+                float x, y, s;
+                if (sys < 0 || !map_.systemAt(g, sys, x, y, s)) return Rect{};
+                const int rx = int(s + 6.f), ry = int(s * 0.87f + 6.f);
+                return scaled(Rect{int(x) - rx, int(y) - ry, rx * 2, ry * 2});
+            }
+            default: return Rect{};
+        }
+    }
+    // the card (n), at (x, y), w wide; returns its height. reading: MENU > Lessons (no Lessons off button)
+    int lessonCardHeight(int n, int w) const {
+        const tutorial::Lesson& L = tutorial::lesson(n);
+        return 14 + 12 + 20 + int(wrapText(FONT_SM, keyText(L.text), w - 28).size()) * FONT_SM.lineHeight + 12 + 22 + 12 +
+               (tutorial::lessonRule(n) ? 16 : 0);
+    }
+    void drawLessonCard(Canvas& c, int n, int x, int y, int w, bool reading, uint32_t now) {
+        const tutorial::Lesson& L = tutorial::lesson(n);
+        const std::vector<std::string> lines = wrapText(FONT_SM, keyText(L.text), w - 28);
+        const int h = lessonCardHeight(n, w);
+        // the game's own panel, a gold rim with a soft pulse, pixel corner ticks (the retrowave frames)
+        const float pulse = 0.5f + 0.5f * std::sin(float(now % 2400U) / 2400.f * 6.2831853f);
+        c.fillRoundRect(x + 3, y + 4, w, h, 8, rgb(0, 0, 0), 120);
+        drawPanel(c, Rect{x, y, w, h}, rgb(14, 18, 34), theme::gold, 8, 248);
+        c.frameRoundRect(x - 2, y - 2, w + 4, h + 4, 10, theme::gold, 1, int(60.f + 70.f * pulse));
+        for (int k = 0; k < 4; ++k) {
+            const int cx = k % 2 ? x + w - 9 : x + 5, cy = k / 2 ? y + h - 9 : y + 5;
+            c.fillRect(cx, cy, 4, 4, theme::cyan, 200);
+        }
+        int yy = y + 12;
+        char head[40];
+        std::snprintf(head, sizeof head, "LESSON %d OF %d", n, tutorial::kLessons);
+        drawText(c, FONT_XS, x + 14, yy, head, theme::cyan);
+        drawTextAligned(c, FONT_XS, x, yy, w - 14, Align::Right, n <= 16 ? "THE BASICS" : n <= 21 ? "DEALING AND FIGHTING" : "POLITICS", theme::faint);
+        yy += 12;
+        drawText(c, FONT_MDB, x + 14, yy, fitText(FONT_MDB, L.title, w - 28), theme::gold);
+        yy += 20;
+        for (const std::string& line : lines) {
+            drawText(c, FONT_SM, x + 14, yy, line, theme::text);
+            yy += FONT_SM.lineHeight;
+        }
+        Rect whyBtn{};
+        if (const char* rule = tutorial::lessonRule(n)) {  // (0.91.49) the rule it comes from: R1 Why? opens it
+            yy += 4;
+            const int rb = drawButtonBadge(c, x + 14, yy - 1, "R1");
+            const int tw = drawText(c, FONT_XS, x + 20 + rb, yy + 2, "Why?", theme::cyan);
+            drawText(c, FONT_XS, x + 28 + rb + tw, yy + 2, fitText(FONT_XS, rulesref::label(rulesref::find(rule)), w - 56 - rb - tw), theme::dim);
+            whyBtn = Rect{x + 10, yy - 3, w - 20, 18};
+            yy += 12;
+        }
+        yy += 12;
+        // the buttons: A Got it (a click on the card does it too), X Lessons off
+        int bx = x + 14;
+        const bool askOff = !reading && lessonAskOff_;
+        const char* aText = reading ? "Back" : askOff ? "Yes, turn them off" : "Got it";
+        int bw = drawButtonBadge(c, bx, yy, reading ? "B" : "A", true);
+        bx += bw + 6 + drawText(c, FONT_SM, bx + bw + 6, yy + 2, aText, theme::text) + 18;
+        Rect offBtn{};
+        if (!reading) {
+            const char* xText = askOff ? "No, keep them" : "Lessons off";
+            const int b0 = bx;
+            bw = drawButtonBadge(c, bx, yy, askOff ? "B" : "X");
+            bx += bw + 6 + drawText(c, FONT_SM, bx + bw + 6, yy + 2, xText, theme::dim);
+            offBtn = Rect{b0 - 2, yy - 2, bx - b0 + 4, 22};
+        }
+        if (askOff) drawTextAligned(c, FONT_XS, x, yy - 13, w - 14, Align::Right, "Turn the lessons off for this game?", theme::gold);
+        hits::addButton(Rect{x, y, w, h}, reading ? Btn::B : Btn::A);
+        if (offBtn.w > 0) hits::addButton(offBtn, askOff ? Btn::B : Btn::X);
+        if (whyBtn.w > 0 && !askOff) hits::addButton(whyBtn, Btn::R1);
+    }
+    // the card over the game: the lit part ringed, the rest dimmed, the card where it hides the least of the lit part
+    void drawLesson(Canvas& c, const Game& g, uint32_t now) {
+        if (lesson_ <= 0) return;
+        const tutorial::Lesson& L = tutorial::lesson(lesson_);
+        const Rect ring = lessonRing(g, L.ring);
+        const int sw = W(), sh = hintY();  // (the hint bar stays bright: it names the card's buttons)
+        const int dimA = 120;
+        if (ring.w > 0) {  // everything but the ring
+            const int x0 = std::max(0, ring.x), y0 = std::max(0, ring.y), x1 = std::min(sw, ring.x + ring.w), y1 = std::min(sh, ring.y + ring.h);
+            c.fillRect(0, 0, sw, y0, rgb(4, 6, 14), dimA);
+            c.fillRect(0, y1, sw, sh - y1, rgb(4, 6, 14), dimA);
+            c.fillRect(0, y0, x0, y1 - y0, rgb(4, 6, 14), dimA);
+            c.fillRect(x1, y0, sw - x1, y1 - y0, rgb(4, 6, 14), dimA);
+            const float pulse = 0.5f + 0.5f * std::sin(float(now % 1600U) / 1600.f * 6.2831853f);
+            const bool hex = L.ring == tutorial::Ring::Home || L.ring == tutorial::Ring::Target || L.ring == tutorial::Ring::Mecatol;
+            if (hex) {  // a gold hex around the system (flat-topped, as the map's)
+                const float cx = float(ring.x) + float(ring.w) / 2.f, cy = float(ring.y) + float(ring.h) / 2.f, s = float(ring.w) / 2.f - 2.f;
+                for (int k = 0; k < 6; ++k) {
+                    const float a0 = 1.0471976f * float(k), a1 = 1.0471976f * float(k + 1);
+                    c.line(cx + s * std::cos(a0), cy + s * std::sin(a0), cx + s * std::cos(a1), cy + s * std::sin(a1), theme::gold, 3.f, int(170.f + 85.f * pulse));
+                    c.line(cx + (s + 4.f) * std::cos(a0), cy + (s + 4.f) * std::sin(a0), cx + (s + 4.f) * std::cos(a1), cy + (s + 4.f) * std::sin(a1),
+                           theme::goldDim, 1.f, int(90.f + 90.f * pulse));
+                }
+            } else {
+                c.frameRoundRect(ring.x - 1, ring.y - 1, ring.w + 2, ring.h + 2, 6, theme::gold, 2, int(170.f + 85.f * pulse));
+                c.frameRoundRect(ring.x - 4, ring.y - 4, ring.w + 8, ring.h + 8, 8, theme::goldDim, 1, int(80.f + 90.f * pulse));
+            }
+        } else {
+            c.fillRect(0, 0, sw, sh, rgb(4, 6, 14), 70);
+        }
+        // the card: at the foot (over the feed), above the feed or under the top bar; in the middle, on the right or on the left -
+        // wherever it covers the least of the ring (of the question panel, its upper part: the title and the rows the lesson is about)
+        const int w = std::min(372, sw - 24);
+        const int h = lessonCardHeight(lesson_, w);
+        const int top = kTopH + 8;
+        const int ys[3] = {std::max(top, hintY() - h - 6), std::max(top, hintY() - 70 - h), top};
+        const int xs[3] = {(sw - w) / 2, std::max(8, sw - w - 8), 12};
+        Rect keep = ring;
+        if (L.ring == tutorial::Ring::Panel && keep.w > 0) keep.h = keep.h * 3 / 5;
+        int bx = xs[0], by = ys[0], bestCover = 1 << 30;
+        for (int yi = 0; yi < 3; ++yi)
+            for (int xi = 0; xi < 3; ++xi) {
+                const int cx = xs[xi], cy = ys[yi];
+                int cover = 0;
+                if (keep.w > 0) {
+                    const int ox = std::max(0, std::min(cx + w, keep.x + keep.w) - std::max(cx, keep.x));
+                    const int oy = std::max(0, std::min(cy + h, keep.y + keep.h) - std::max(cy, keep.y));
+                    cover = ox * oy;
+                }
+                cover = cover * 4 + xi * 50 + yi * 10;  // (ties: the middle, then low)
+                if (cover < bestCover) bestCover = cover, bx = cx, by = cy;
+            }
+        const uint32_t age = now - lessonAt_;
+        const int rise = age < 180U ? int((180U - age) / 12U) : 0;  // (it slides up a little as it opens)
+        drawLessonCard(c, lesson_, bx, by + rise, w, false, now);
+    }
+    int lessonsMet() const {  // the last lesson met (0 none)
+        int last = 0;
+        for (int k = 1; k <= tutorial::kLessons; ++k)
+            if (lessonSeen(k)) last = k;
+        return last;
+    }
+    // MENU > Lessons (laid out for 640 x 480, centred): two columns of 12, the ones still to come greyed out
+    void drawLessonsOverlay(Canvas& c) {
+        const uint32_t now = lastNow_;
+        c.fillRect(0, 0, 640, 480, rgb(4, 6, 14), 150);
+        const Rect r{20, 30, 600, 414};
+        drawPanel(c, r, theme::panel, theme::gold, 10);
+        hits::addBlock(r);
+        drawTextAligned(c, FONT_LG, r.x, r.y + 8, r.w, Align::Center, "Lessons", theme::gold);
+        int met = 0;
+        for (int k = 1; k <= tutorial::kLessons; ++k) met += lessonSeen(k) ? 1 : 0;
+        char sub[96];
+        std::snprintf(sub, sizeof sub, "%d of %d met%s", met, tutorial::kLessons, lessonsOff_ ? " \xC2\xB7 lessons are off for this game" : "");
+        drawTextAligned(c, FONT_XS, r.x, r.y + 34, r.w, Align::Center, sub, lessonsOff_ ? theme::gold : theme::dim);
+        const int half = tutorial::kLessons / 2, rowH = 24, colW = 280, y0 = r.y + 54;
+        for (int k = 0; k < tutorial::kLessons; ++k) {
+            const int col = k / half, row = k % half;
+            const Rect rr{r.x + 14 + col * (colW + 12), y0 + row * rowH, colW, rowH - 2};
+            const bool seen = lessonSeen(k + 1), sel = k == lessonsSel_;
+            if (sel) c.fillRoundRect(rr.x, rr.y, rr.w, rr.h, 5, theme::panelHi, 255);
+            if (sel) c.frameRoundRect(rr.x, rr.y, rr.w, rr.h, 5, theme::gold, 1, 220);
+            char num[8];
+            std::snprintf(num, sizeof num, "%d", k + 1);
+            drawTextAligned(c, FONT_SMB, rr.x + 2, rr.y + 4, 24, Align::Right, num, seen ? theme::cyan : theme::faint);
+            drawText(c, FONT_SM, rr.x + 34, rr.y + 4, fitText(FONT_SM, tutorial::lesson(k + 1).title, rr.w - 40), seen ? theme::text : theme::faint);
+            hits::add(rr, [this, k]() { lessonsSel_ = k; });
+        }
+        // the chosen one: what it says (met) or when it comes (still to come)
+        const tutorial::Lesson& L = tutorial::lesson(lessonsSel_ + 1);
+        const int fy = y0 + half * rowH + 6;
+        c.fillRect(r.x + 14, fy - 3, r.w - 28, 1, theme::faint, 160);
+        if (lessonSeen(lessonsSel_ + 1)) {
+            const std::vector<std::string> lines = wrapText(FONT_XS, keyText(L.text), r.w - 28);
+            int yy = fy + 2;
+            for (size_t i = 0; i < lines.size() && i < 3; ++i, yy += FONT_XS.lineHeight) drawText(c, FONT_XS, r.x + 14, yy, lines[i], theme::dim);
+        } else {
+            drawText(c, FONT_XS, r.x + 14, fy + 2, std::string("Still to come. It comes up when: ") + L.when, theme::faint);
+        }
+        if (lessonRead_ > 0) {  // reading one again: the card itself, over the list
+            c.fillRect(0, 0, 640, 480, rgb(4, 6, 14), 140);
+            c.fillRect(0, 452, 640, 28, rgb(5, 8, 16), 255);
+            const int w = 372, h = lessonCardHeight(lessonRead_, w);
+            drawLessonCard(c, lessonRead_, (640 - w) / 2, std::max(40, (452 - h) / 2), w, true, now);
+            if (tutorial::lessonRule(lessonRead_)) drawHintBar(c, {{"R1", "Why?"}, {"B", "Back"}});  // (0.91.49)
+            else drawHintBar(c, {{"B", "Back"}});
+            return;
+        }
+        if (restartAsk_) {  // (0.91.47)
+            const Rect q{120, 170, 400, 110};
+            drawPanel(c, q, theme::panel, theme::gold, 10, 252);
+            hits::addBlock(q);
+            char buf[64];
+            std::snprintf(buf, sizeof buf, "Restart round %d?", int(session_->game().round));
+            drawTextAligned(c, FONT_MDB, q.x, q.y + 14, q.w, Align::Center, buf, theme::gold);
+            drawTextAligned(c, FONT_SM, q.x, q.y + 42, q.w, Align::Center, "Every move since the round began is undone,", theme::text);
+            drawTextAligned(c, FONT_SM, q.x, q.y + 58, q.w, Align::Center, "yours and the others'.", theme::text);
+            c.fillRect(0, 452, 640, 28, rgb(5, 8, 16), 255);
+            drawHintBar(c, {{"A", "Restart the round"}, {"B", "No"}});
+            return;
+        }
+        drawHintBar(c, {{"D-PAD", "Choose"}, {"A", "Read again"}, {"X", lessonsOff_ ? "Lessons on" : "Lessons off"},
+                        {"START", "Restart round"}, {"B", "Back"}});
+    }
+
+    // ------------------------------------------------------------- (0.91.47) the tutorial's guardrails
+    // (the doc's "Keeping the player on the path") Guided steps: the first time you pick strategy cards, activate a system, move,
+    // land and produce, the tutorial sets one clear goal (a panel above the bar) and the answer must meet it - a confirm that
+    // doesn't says why and the screen stays as it was; Y (Show me) does the step for you. Firm the first time each thing happens,
+    // only the usual suggestions after that (settings "tutorial_guided", a bit each). A goal that can't be met right now (the
+    // ships aren't there) isn't set - the step waits for a time it can be. Mistake checks: before a choice that would hurt a
+    // beginner, a short card says why; A goes back, X does it anyway. The hand-over card at the start of round 4.
+    enum Guided { kGStrategy1 = 0, kGActivate, kGMove, kGLand, kGProduce, kGStrategy2, kGuidedKinds };
+    bool guidedDone(int k) const { return (guidedDone_ >> k) & 1U; }
+    void markGuided(App& app, int k) {
+        guidedDone_ |= 1U << k;
+        app.settings().setInt("tutorial_guided", int(guidedDone_));
+        app.settings().save();
+    }
+    static int arriving(const Answer& a, UnitType t) {  // a move answer's units of this type
+        int n = 0;
+        for (size_t i = 0; i + 3 < a.data.size(); i += 4)
+            if (a.data[i + 2] == int(t)) n += a.data[i + 3];
+        return n;
+    }
+    std::string sysLabel(const Game& g, int sys) const {
+        std::string s;
+        for (size_t i = 0; i < g.systems[size_t(sys)].planets.size(); ++i)
+            s += (i == 0 ? "" : i + 1 == g.systems[size_t(sys)].planets.size() ? " and " : ", ") +
+                 std::string(kPlanets[g.planets[size_t(g.systems[size_t(sys)].planets[i])].def].name);
+        return s.empty() ? std::string(kSystems[g.systems[size_t(sys)].def].name) : s;
+    }
+    // the goal for this question, if it is a first-time step and the goal can be met now (guidedKind_ = -1: none)
+    void setGuided(const Game& g, const Decision& d) {
+        guidedKind_ = -1;
+        guidedText_.clear();
+        guidedAnswer_ = Answer();
+        if (!tutorial_ || lessonsOff_) return;
+        const int me = session_->seat();
+        if (me < 0 || d.player != me) return;
+        auto ok = [&](const Answer& a) { return !d.validate || d.validate(a).empty(); };
+        auto opt = [&](int id) {
+            for (const Option& o : d.options)
+                if (o.id == id && o.enabled) return true;
+            return false;
+        };
+        int kind = -1;
+        Answer a;
+        std::string text;
+        switch (d.tag) {
+            case Tag::StrategyPick: {
+                const bool second = !g.players[size_t(me)].cards.empty();
+                kind = second ? kGStrategy2 : kGStrategy1;
+                // Leadership first (you go first, and command tokens), Technology second (a new technology this round)
+                static const int kWant[2][3] = {{0, 6, 7}, {6, 0, 7}};
+                for (int c : kWant[second ? 1 : 0])
+                    if (opt(c)) {
+                        a.picks = {c};
+                        text = c == 0 ? "Pick Leadership: you go first this round, and it gains you command tokens."
+                             : c == 6 ? "Pick Technology: you research a new technology this round."
+                                      : "Pick Imperial: it scores an objective at once, and draws you a secret objective.";
+                        break;
+                    }
+                break;
+            }
+            case Tag::Activate: {
+                const int t = lessonTarget(g);
+                if (t >= 0 && opt(t)) {
+                    kind = kGActivate;
+                    a.picks = {t};
+                    text = "Activate " + sysLabel(g, t) + ", ringed in gold next to your home.";
+                }
+                break;
+            }
+            case Tag::Movement: {
+                const int home = g.players[size_t(me)].homeSystem;
+                if (home < 0 || d.system < 0 || d.system == home || g.systems[size_t(home)].space[size_t(me)].count(UnitType::Carrier) < 1) break;
+                int open = 0;
+                for (int16_t pl : g.systems[size_t(d.system)].planets) open += g.planets[size_t(pl)].owner < 0 ? 1 : 0;
+                const int want = std::max(1, std::min(2, open));
+                a.data = {home, -1, int(UnitType::Carrier), 1};
+                int need = want;
+                for (int16_t pl : g.systems[size_t(home)].planets) {
+                    const int n = std::min(need, int(g.planets[size_t(pl)].units[size_t(me)].count(UnitType::Infantry)));
+                    if (n > 0) a.data.insert(a.data.end(), {home, int(pl), int(UnitType::Infantry), n}), need -= n;
+                }
+                if (need > 0) break;
+                kind = kGMove;
+                guidedWant_ = want;
+                text = "Move a carrier with " + std::to_string(want) + (want == 1 ? " infantry" : " infantry") + " aboard from " +
+                       sysLabel(g, home) + " into " + sysLabel(g, d.system) + ".";
+                break;
+            }
+            case Tag::LandForces: {
+                if (d.system < 0) break;
+                int inf = g.systems[size_t(d.system)].space[size_t(me)].count(UnitType::Infantry);
+                std::string names;
+                int n = 0;
+                for (int16_t pl : g.systems[size_t(d.system)].planets) {
+                    if (inf <= 0 || g.planets[size_t(pl)].owner >= 0 || (g.systems[size_t(d.system)].custodians && !g.custodiansRemoved)) continue;
+                    a.data.insert(a.data.end(), {int(pl), int(UnitType::Infantry), 1});
+                    names += std::string(n ? " and one on " : "") + kPlanets[g.planets[size_t(pl)].def].name;
+                    --inf, ++n;
+                }
+                if (n == 0) break;
+                kind = kGLand;
+                guidedWant_ = n;
+                text = "Land one infantry on " + names + ".";
+                break;
+            }
+            case Tag::Production: {
+                if (d.kind != DecisionKind::Produce) break;
+                Rng rng(uint64_t(session_->engine().answerCount()) * 31u + 7u);
+                a = aiAnswer(g, d, rng);
+                int units = 0;
+                for (int t = 0; t < kUnitTypes && t < int(a.data.size()); ++t) units += a.data[size_t(t)];
+                if (units <= 0) break;
+                kind = kGProduce;
+                text = "Build at least one unit: infantry to take more planets, or a ship for your fleet.";
+                break;
+            }
+            default: break;
+        }
+        if (kind < 0 || guidedDone(kind) || text.empty() || !ok(a)) return;
+        guidedKind_ = kind;
+        guidedText_ = text;
+        guidedAnswer_ = a;
+    }
+    bool guidedMet(const Game& g, const Decision& d, const Answer& a) const {
+        switch (guidedKind_) {
+            case kGStrategy1: case kGStrategy2: case kGActivate:
+                return !a.picks.empty() && !guidedAnswer_.picks.empty() && a.picks[0] == guidedAnswer_.picks[0];
+            case kGMove: return arriving(a, UnitType::Carrier) >= 1 && arriving(a, UnitType::Infantry) >= guidedWant_;
+            case kGLand: {
+                int covered = 0;
+                for (int16_t pl : g.systems[size_t(d.system)].planets) {
+                    if (g.planets[size_t(pl)].owner >= 0) continue;
+                    for (size_t i = 0; i + 2 < a.data.size(); i += 3)
+                        if (a.data[i] == pl && a.data[i + 2] > 0) {
+                            ++covered;
+                            break;
+                        }
+                }
+                return covered >= guidedWant_;
+            }
+            case kGProduce: {
+                int units = 0;
+                for (int t = 0; t < kUnitTypes && t < int(a.data.size()); ++t) units += a.data[size_t(t)];
+                return units >= 1;
+            }
+            default: return true;
+        }
+    }
+    // the person's answer, through the tutorial's checks: 0 = the goal isn't met (the screen says why), 1 = a mistake card asks
+    // first, 2 = given, -1 = the rules refused it (the screen says why)
+    int submitChecked(App& app, const Answer& a, uint32_t now) {
+        const Game& g = session_->game();
+        const Decision& dq = session_->engine().decision();
+        if (guidedKind_ >= 0 && !guidedMet(g, dq, a)) {  // the goal first, the first time
+            if (ui_) ui_->setError(keyText("Not yet - the goal is in the gold panel (Y: Show me)."));
+            audio::play(audio::Sfx::Back);
+            return 0;
+        }
+        if (const std::string m = mistakeIn(g, dq, a); !m.empty()) {  // a beginner's mistake: ask first
+            mistakeOpen_ = true;
+            mistakeText_ = m;
+            mistakeAnswer_ = a;
+            mistakeGuided_ = guidedKind_;
+            audio::play(audio::Sfx::Toggle);
+            return 1;
+        }
+        std::string err;
+        if (!session_->submit(a, &err, now)) {
+            if (ui_) ui_->setError(err);
+            return -1;
+        }
+        if (guidedKind_ >= 0) markGuided(app, guidedKind_);
+        guidedKind_ = -1;
+        ui_.reset();
+        return 2;
+    }
+    // a beginner's mistake in this answer? (empty: none)
+    std::string mistakeIn(const Game& g, const Decision& d, const Answer& a) const {
+        if (!tutorial_) return {};
+        const int me = session_->seat();
+        if (me < 0 || d.player != me) return {};
+        if (d.kind == DecisionKind::Move && d.tag == Tag::Movement) {  // leaving home without a ship
+            const int home = g.players[size_t(me)].homeSystem;
+            if (home >= 0 && d.system != home) {
+                const Force& f = g.systems[size_t(home)].space[size_t(me)];
+                int leaving = 0;
+                for (size_t i = 0; i + 3 < a.data.size(); i += 4)
+                    if (a.data[i] == home && a.data[i + 1] < 0 && isShip(UnitType(a.data[i + 2])) && a.data[i + 2] != int(UnitType::Fighter))
+                        leaving += a.data[i + 3];
+                if (f.nonFighterShips() > 0 && leaving >= f.nonFighterShips())
+                    return "Every ship would leave your home system, with nothing to guard it. Nobody attacks you before round 4 here, "
+                           "but in a real game an empty home invites trouble.";
+            }
+        }
+        if (d.tag == Tag::ActionChoice && !a.picks.empty() && a.picks[0] == 99) {  // passing with an objective to score now
+            for (int16_t o : g.publicObjectives)
+                if (kObjectives[o].phase == ObjPhase::Action && meetsObjective(g, me, o) &&
+                    std::find(g.players[size_t(me)].scored.begin(), g.players[size_t(me)].scored.end(), o) == g.players[size_t(me)].scored.end())
+                    return std::string("You meet ") + kObjectives[o].name + ", which is scored in the action phase - score it before you "
+                           "pass (MENU > Objectives).";
+            for (int16_t o : g.players[size_t(me)].secrets)
+                if (kObjectives[o].phase == ObjPhase::Action && meetsObjective(g, me, o))
+                    return std::string("You meet your secret objective ") + kObjectives[o].name + ", scored in the action phase - "
+                           "score it before you pass.";
+        }
+        if (d.kind == DecisionKind::Produce && a.data.size() >= size_t(kUnitTypes)) {  // all of it on fighters
+            int fighters = 0, other = 0;
+            for (int t = 0; t < kUnitTypes; ++t) (t == int(UnitType::Fighter) ? fighters : other) += a.data[size_t(t)];
+            if (fighters >= 4 && other == 0)
+                return "Only fighters: they can't take planets, and they need carriers to go anywhere. Infantry or a ship would "
+                       "do more for you now.";
+        }
+        return {};
+    }
+    // the mistake card and the hand-over card take the buttons while open; true = this frame's input was theirs
+    bool guardUpdate(App& app, const Input& in, uint32_t now) {
+        if (!tutorial_) return false;
+        if (mistakeOpen_) {
+            if (in.pressed(Btn::A) || in.pressed(Btn::B)) {  // back to the screen as it was
+                mistakeOpen_ = false;
+                audio::play(audio::Sfx::Back);
+            } else if (in.pressed(Btn::X)) {  // do it anyway
+                mistakeOpen_ = false;
+                std::string err;
+                if (session_->submit(mistakeAnswer_, &err, now)) {
+                    if (mistakeGuided_ >= 0) markGuided(app, mistakeGuided_);
+                    ui_.reset();
+                } else if (ui_) {
+                    ui_->setError(err);
+                }
+                audio::play(audio::Sfx::Confirm);
+            }
+            return true;
+        }
+        if (handoverOpen_) {
+            if (in.pressed(Btn::A) || in.pressed(Btn::Start)) {  // keep playing
+                handoverOpen_ = false;
+                audio::play(audio::Sfx::Confirm);
+                toast("The game goes on to 10 points. MENU > Lessons has every lesson.", now, theme::cyan);
+            } else if (in.pressed(Btn::B) || in.pressed(Btn::Menu)) {  // back to the menu: saved in its own slot
+                handoverOpen_ = false;
+                session_->save();
+                audio::play(audio::Sfx::Back);
+                app.pop();
+            }
+            return true;
+        }
+        if (handoverDue_ && lesson_ == 0 && lessonQueue_.empty() && session_->passTo() < 0 && !session_->presenting(now)) {
+            handoverDue_ = false;
+            handoverOpen_ = true;
+            app.settings().setInt("tutorial_handover", 1);
+            app.settings().save();
+            return true;
+        }
+        return false;
+    }
+    void drawGoal(Canvas& c, const Game& g, uint32_t now) {  // the guided step's goal, above the bar (right of the question panel)
+        if (guidedKind_ < 0 || guidedText_.empty() || lesson_ > 0 || mistakeOpen_ || handoverOpen_) return;
+        if (guidedKind_ == kGActivate) {  // the system to activate, ringed in gold on the map
+            const Rect r = lessonRing(g, tutorial::Ring::Target);
+            if (r.w > 0) {
+                const float pulse = 0.5f + 0.5f * std::sin(float(now % 1600U) / 1600.f * 6.2831853f);
+                const float cx = float(r.x) + float(r.w) / 2.f, cy = float(r.y) + float(r.h) / 2.f, s = float(r.w) / 2.f - 2.f;
+                for (int k = 0; k < 6; ++k) {
+                    const float a0 = 1.0471976f * float(k), a1 = 1.0471976f * float(k + 1);
+                    c.line(cx + s * std::cos(a0), cy + s * std::sin(a0), cx + s * std::cos(a1), cy + s * std::sin(a1), theme::gold, 3.f,
+                           int(150.f + 100.f * pulse));
+                }
+            }
+        }
+        const int w = std::min(300, W() - 24);
+        const std::vector<std::string> lines = wrapText(FONT_SM, guidedText_, w - 20);
+        const int why = session_->humanToAnswer() ? rulesref::contextTopic(g, session_->engine().decision()) : -1;  // (0.91.49)
+        const int h = 26 + int(lines.size()) * FONT_SM.lineHeight + 22 + (why >= 0 ? 15 : 0);
+        const int x = W() - w - 10, y = hintY() - h - 8;
+        drawPanel(c, Rect{x, y, w, h}, rgb(14, 18, 34), theme::gold, 8, 245);
+        drawText(c, FONT_XS, x + 10, y + 8, "GOAL", theme::gold);
+        drawTextAligned(c, FONT_XS, x, y + 8, w - 10, Align::Right, "Your first time: the tutorial guides you", theme::faint);
+        int yy = y + 22;
+        for (const std::string& l : lines) {
+            drawText(c, FONT_SM, x + 10, yy, l, theme::text);
+            yy += FONT_SM.lineHeight;
+        }
+        const int bw = drawButtonBadge(c, x + 10, yy + 2, "Y");
+        drawText(c, FONT_XS, x + 16 + bw, yy + 5, "Show me: the tutorial does it for you", theme::dim);
+        hits::addButton(Rect{x + 6, yy, w - 12, 20}, Btn::Y);
+        if (why >= 0) {  // (0.91.49) the rule behind it: MENU > Rules Reference opens there (or a click here)
+            yy += 21;
+            const int tw = drawText(c, FONT_XS, x + 10, yy, "Why?", theme::cyan);
+            drawText(c, FONT_XS, x + 16 + tw, yy, fitText(FONT_XS, rulesref::label(why) + keyText(" \xC2\xB7 MENU > Rules Reference"), w - 30 - tw),
+                     theme::faint);
+            hits::addAction(Rect{x + 6, yy - 2, w - 12, 15}, [this, why]() { whyClick_ = why; });
+        }
+    }
+    // a small modal card (the mistake check, the hand-over), centred
+    void drawGuardCard(Canvas& c, const char* head, const char* title, const std::string& text, const char* aKey, const char* aText,
+                       const char* bKey, const char* bText) {
+        c.fillRect(0, 0, W(), hintY(), rgb(4, 6, 14), 120);
+        const int w = std::min(400, W() - 24);
+        const std::vector<std::string> lines = wrapText(FONT_SM, keyText(text), w - 28);
+        const int h = 14 + 12 + 20 + int(lines.size()) * FONT_SM.lineHeight + 12 + 22 + 12;
+        const int x = (W() - w) / 2, y = std::max(kTopH + 8, (hintY() - h) / 2);
+        drawPanel(c, Rect{x, y, w, h}, rgb(14, 18, 34), theme::gold, 8, 248);
+        int yy = y + 12;
+        drawText(c, FONT_XS, x + 14, yy, head, theme::cyan);
+        yy += 12;
+        drawText(c, FONT_MDB, x + 14, yy, title, theme::gold);
+        yy += 20;
+        for (const std::string& l : lines) {
+            drawText(c, FONT_SM, x + 14, yy, l, theme::text);
+            yy += FONT_SM.lineHeight;
+        }
+        yy += 12;
+        int bx = x + 14;
+        int bw = drawButtonBadge(c, bx, yy, aKey, true);
+        const int a0 = bx;
+        bx += bw + 6 + drawText(c, FONT_SM, bx + bw + 6, yy + 2, aText, theme::text) + 18;
+        hits::addButton(Rect{a0 - 2, yy - 2, bx - a0 - 14, 22}, aKey[0] == 'X' ? Btn::X : Btn::A);
+        const int b0 = bx;
+        bw = drawButtonBadge(c, bx, yy, bKey);
+        bx += bw + 6 + drawText(c, FONT_SM, bx + bw + 6, yy + 2, bText, theme::dim);
+        hits::addButton(Rect{b0 - 2, yy - 2, bx - b0 + 4, 22}, bKey[0] == 'X' ? Btn::X : Btn::B);
+    }
+    void drawGuards(Canvas& c) {
+        if (mistakeOpen_)
+            drawGuardCard(c, "BEFORE YOU DO THAT", "Are you sure?", mistakeText_, "A", "Go back", "X", "Do it anyway");
+        else if (handoverOpen_)
+            drawGuardCard(c, "THE TUTORIAL IS DONE", "You know how to play",
+                          "Strategy cards, moving, building, fighting, scoring and voting: that's the whole game. The rest is "
+                          "choices. Keep playing to 10 points, or stop here - your tutorial game stays saved in its own slot.",
+                          "A", "Keep playing", "B", "Back to the menu");
+    }
+
+    // ------------------------------------------------------------- (0.91.37) the recap and the summary
+    // "While you were away" (owner: "make sure the summary recaps only pertain to single player games, like twilight's fall,
+    // career, and casual"): one person at the table playing offline - not hot-seat, not watching, not online
+    bool recapAvailable() const {
+        if (!session_ || session_->online() || session_->human() < 0) return false;
+        int people = 0;
+        for (int q = 0; q < session_->game().numPlayers; ++q) people += session_->isHumanSeat(q) ? 1 : 0;
+        return people == 1;
+    }
+    // the end-of-game summary: every offline game (hot-seat and watched ones too)
+    bool summaryAvailable() const { return session_ && !session_->online(); }
+    // asked: from the game menu (shown even when nothing concerns you); not asked: by itself at your turn, as the setting says
+    bool openRecap(bool asked) {
+        const Game& g = session_->game();
+        recap_ = recap::build(g, session_->engine().chronicle(), session_->human());
+        const bool wanted = recapOnContinue_ || recapMode_ == 3 || (recapMode_ == 2 && recap_.concernsYou);  // (0.91.47)
+        if (!asked && (recap_.empty() || !wanted)) return false;
+        recapRows_ = recap::rows(g, recap_, 500);
+        recapScroll_ = 0;
+        recapShown_ = 0;
+        overlay_ = Overlay::Recap;
+        fromMenu_ = false;
+        return true;
+    }
+    void startReplay(uint32_t now) {
+        overlay_ = Overlay::Replay;
+        replayGo(0, now);
+    }
+    // the replay's stop k: the camera goes there, the fleets fly in, the system flashes; the next a moment later
+    void replayGo(int k, uint32_t now) {
+        const Game& g = session_->game();
+        if (k < 0 || k >= int(recap_.steps.size())) {
+            endReplay();
+            overlay_ = Overlay::Recap;
+            return;
+        }
+        if (replayStep_ < 0) replayFreeCam_ = map_.freeCamera();
+        replayStep_ = k;
+        const recap::Step& st = recap_.steps[size_t(k)];
+        const ti::Chronicle& ch = session_->engine().chronicle();
+        uint32_t ms = 1300;
+        if (st.system >= 0 && st.system < int(g.systems.size())) map_.lookAt(g, st.system);
+        for (int f = 0; f < st.flights && st.flight >= 0 && st.flight + f < int(ch.flights.size()); ++f) {
+            const Event::Flight& fl = ch.flights[size_t(st.flight + f)];
+            map_.fly(g, st.player >= 0 ? st.player : kNeutral, fl.from, fl.to, fl.via, fl.units, now, 1300);
+            ms = 1900;
+        }
+        if (st.system >= 0) map_.flash(st.system, st.hostile ? rgb(255, 60, 60) : pcolor(g, st.player), now, ms, st.hostile);
+        replayNext_ = now + ms;
+    }
+    void endReplay() {  // the camera as it was before the replay
+        if (replayStep_ >= 0 && !replayFreeCam_) map_.followCursor();
+        replayStep_ = -1;
+    }
+    void openSummary() {
+        const Game& g = session_->game();
+        summary_ = recap::summarize(g, session_->engine().chronicle());
+        if (!session_->league().empty()) {  // a Career game: where it left you in the league
+            leaguerun::Outcome o;
+            if (leaguerun::peekOutcome(o)) {
+                for (const leaguerun::Row& r : o.rows)
+                    if (r.you) {
+                        const char* th = r.place == 1 ? "st" : r.place == 2 ? "nd" : r.place == 3 ? "rd" : "th";
+                        summary_.career.push_back("Career: you placed " + std::to_string(r.place) + th + " - +" + std::to_string(r.total) +
+                                                  " league points (" + std::to_string(r.placePts) + " for the place, " +
+                                                  std::to_string(r.bonusPts) + " bonus)");
+                    }
+                if (!o.newCommanders.empty()) {
+                    std::string t = "Beaten for the first time:";
+                    for (size_t k = 0; k < o.newCommanders.size(); ++k) {
+                        const league::RivalDef* rd = league::rival(o.newCommanders[k]);
+                        t += std::string(k ? "," : "") + " " + (rd ? rd->name : o.newCommanders[k].c_str());
+                    }
+                    summary_.career.push_back(t + " - now in Casual games");
+                } else if (!o.speaker.empty() && !o.quote.empty()) {
+                    summary_.career.push_back(o.speaker + ": \"" + o.quote + "\"");
+                }
+            }
+        }
+        summaryPage_ = 0;
+        overlay_ = Overlay::Summary;
+    }
+    recap::Recap recap_;
+    std::vector<recap::Row> recapRows_;
+    int recapScroll_ = 0, recapShown_ = 0, recapMode_ = 1;  // (0.91.47, setting "turn_summary") 0 never, 1 when you continue a
+                                                             // game, 2 when it concerns you, 3 every turn
+    bool recapOnContinue_ = false, recapContinueChecked_ = false;  // (0.91.47) a continued game's catch-up, once
+    uint32_t recapDue_ = 0;                                  // when it opens by itself (after "Your turn")
+    int recapAnswers_ = -1;                                  // ... if no answer has been given since then
+    int replayStep_ = -1;
+    uint32_t replayNext_ = 0;
+    bool replayFreeCam_ = false;  // the camera was free before the replay
+    recap::Summary summary_;
+    int summaryPage_ = 0;
+    // (0.91.45) the tutorial: its lessons (see lessonUpdate)
+    bool tutorial_ = false;
+    bool lessonsLoaded_ = false, lessonsOff_ = false, lessonAskOff_ = false;
+    uint32_t lessonsSeen_ = 0;  // bit per lesson (n - 1)
+    std::deque<int> lessonQueue_;
+    int lesson_ = 0;            // the card on screen (1 .. 24), 0 none
+    uint32_t lessonAt_ = 0, lessonClosedAt_ = 0;
+    int lessonsSel_ = 0, lessonRead_ = 0;  // MENU > Lessons: the row, the one being read again (0 the list)
+    std::unique_ptr<rulesref::Reader> rules_;  // (0.91.49) the Rules Reference over the game, the window to go back to
+    Overlay rulesBack_ = Overlay::None;
+    mutable int whyClick_ = -1;  // ("Why?" on the goal panel, clicked: its topic)
+    Rect pointsRect_, tokensRect_;  // the top bar's victory points / command tokens (game layer units, for the gold ring)
+    // (0.91.47) the guardrails: guided steps, the mistake check, the hand-over (see setGuided)
+    uint32_t guidedDone_ = 0;
+    int guidedKind_ = -1, guidedWant_ = 0, mistakeGuided_ = -1;
+    std::string guidedText_, mistakeText_;
+    Answer guidedAnswer_, mistakeAnswer_;
+    bool mistakeOpen_ = false, handoverDue_ = false, handoverOpen_ = false, handoverSeen_ = false, restartAsk_ = false;
+    float legacyK_ = 1.f;           // game layer units -> this frame's 480-unit canvas
 
     // ------------------------------------------------------------- state
     int objCol_ = 0, objRow_ = 0;  // objectives board cursor
@@ -5203,6 +6557,7 @@ private:
     bool uiFocus_ = false;  // 0.58.4: the decision editor took the input last frame (see bareClickIsA)
     uint32_t lastMouseTick_ = 0;
     int expanded_ = -1;  // the expanded tile on screen (0.20.0), -1 = none
+    int legendCard_ = -1;  // (0.91.25) its legendary planet card shown (the tile's n-th), -1 = none
     int feedRight_ = 0;  // (0.91.0) where the feed's backing ends (mapW, or short of a card beside the question)
     int menuSel_ = 0, tab_ = 0, speed_ = 1, logScroll_ = 0, cardPause_ = 0;
     bool menuWeb_ = false;         // the menu's focus is on the faction web
@@ -5244,4 +6599,36 @@ private:
 
 std::unique_ptr<Scene> makeGameScene(std::unique_ptr<GameSession> session) {
     return std::unique_ptr<Scene>(new GameScene(std::move(session)));
+}
+// (tests, 0.91.25: open system sys's close-up on a game screen, as A on the map does)
+bool openTileOfGameScene(Scene* s, int sys) {
+    GameScene* g = dynamic_cast<GameScene*>(s);
+    return g && g->openTileForTest(sys);
+}
+// (0.91.37 tests) see GameScene::recapState
+int recapStateOfGameScene(Scene* s, const recap::Recap** r, const recap::Summary** sum, int* step, int* page) {
+    GameScene* g = dynamic_cast<GameScene*>(s);
+    return g ? g->recapState(r, sum, step, page) : -2;
+}
+// (tests, 0.91.41) the big card the game screen shows now, -1 none (-2 another screen)
+int cardShownOfGameScene(Scene* s) {
+    GameScene* g = dynamic_cast<GameScene*>(s);
+    return g ? g->cardShown() : -2;
+}
+// (tests, 0.91.45) the tutorial's lessons: what 0 = the card on screen (0 none), 1 = the lessons seen (a bit each), 2 = lessons off,
+// 3 = MENU > Lessons open (1 + the one being read again; 0 closed), 4 = "Turn the lessons off?" asked, 5 = a tutorial game;
+// -2 for another screen
+int tutorialStateOfGameScene(Scene* s, int what) {
+    GameScene* g = dynamic_cast<GameScene*>(s);
+    return g ? g->tutorialState(what) : -2;
+}
+// (tests, 0.91.47) an answer given as the screen gives it: through the tutorial's goal and mistake checks (see submitChecked)
+int tutorialSubmitOfGameScene(Scene* s, App& app, const ti::Answer& a, uint32_t now) {
+    GameScene* g = dynamic_cast<GameScene*>(s);
+    return g ? g->testSubmit(app, a, now) : -2;
+}
+// (tests: the game a game screen shows; nullptr for another screen)
+GameSession* sessionOfGameScene(Scene* s) {
+    GameScene* g = dynamic_cast<GameScene*>(s);
+    return g ? g->session() : nullptr;
 }
