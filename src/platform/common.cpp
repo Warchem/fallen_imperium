@@ -58,8 +58,14 @@ std::unique_ptr<Platform> makeWin32Platform() { return nullptr; }
 std::unique_ptr<Platform> makeSdl2Platform() { return nullptr; }
 #endif
 
+// The system's clock counts from the computer's start. The game's timers begin at 0 and are compared as int32_t(now - timer),
+// so a clock past 2^31 ms (a computer on for 25-50 days) would make them all look like they are still to come, and a game
+// would wait for its first event for ever. So whole 2^30 ms (12.4 days) are taken off when the program starts: it always
+// starts below 2^30, with at least 12 days to go. (Not from 0: new games take their seeds from this clock.)
 uint32_t monotonicMs() {
     timespec ts{};
     monotonicNow(&ts);
-    return uint32_t(uint64_t(ts.tv_sec) * 1000u + uint64_t(ts.tv_nsec) / 1000000u);
+    const uint64_t ms = uint64_t(ts.tv_sec) * 1000u + uint64_t(ts.tv_nsec) / 1000000u;
+    static const uint64_t skip = ms & ~uint64_t((1u << 30) - 1);
+    return uint32_t(ms - skip);
 }

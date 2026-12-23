@@ -27,10 +27,7 @@
 namespace ti {
 
 namespace {
-uint32_t nowMs() {
-    using namespace std::chrono;
-    return uint32_t(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
-}
+uint32_t nowMs() { return monotonicMs(); }  // (the game's own clock)
 
 // A person's question answered by the computer (as the simulator answers a "human" seat), with the same fallbacks the
 // session gives a computer player.
