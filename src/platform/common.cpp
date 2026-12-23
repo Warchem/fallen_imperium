@@ -31,13 +31,20 @@ std::unique_ptr<Platform> makeFbdevPlatform() { return nullptr; }
 std::unique_ptr<Platform> makeSdlPlatform() { return nullptr; }
 
 #else
+#ifndef __APPLE__
 #include <sys/syscall.h>
+#endif
 #include <unistd.h>
 
 // clock_gettime is called through syscall() so the program only needs glibc
 // features that every Miyoo firmware has (the libc wrapper needs glibc 2.17).
+// (macOS has no such system call - its clock_gettime is the plain library one)
 void monotonicNow(timespec* ts) {
+#ifdef __APPLE__
+    if (clock_gettime(CLOCK_MONOTONIC, ts) != 0) {
+#else
     if (syscall(SYS_clock_gettime, CLOCK_MONOTONIC, ts) != 0) {
+#endif
         ts->tv_sec = 0;
         ts->tv_nsec = 0;
     }
@@ -53,6 +60,11 @@ void sleepMs(uint32_t ms) {
 bool replaceFile(const std::string& from, const std::string& to) { return std::rename(from.c_str(), to.c_str()) == 0; }
 
 std::unique_ptr<Platform> makeWin32Platform() { return nullptr; }
+#ifdef __APPLE__
+// (macOS: no framebuffer device and no SDL 1.2 - fbdev.cpp and sdl12.cpp aren't built)
+std::unique_ptr<Platform> makeFbdevPlatform() { return nullptr; }
+std::unique_ptr<Platform> makeSdlPlatform() { return nullptr; }
+#endif
 #endif
 #ifndef TI4_SDL2
 std::unique_ptr<Platform> makeSdl2Platform() { return nullptr; }

@@ -15,6 +15,12 @@
 #include <dirent.h>
 #include <unistd.h>
 #endif
+#ifdef __APPLE__
+#include <pwd.h>
+#include <spawn.h>
+#include <sys/wait.h>
+extern char** environ;
+#endif
 
 #include "core/log.h"
 
@@ -146,6 +152,12 @@ std::string platformDir() {
     if (base.empty())
         if (const char* up = std::getenv("USERPROFILE")) base = std::string(up) + "\\Saved Games";
     return base.empty() ? std::string() : base + "\\Fallen Imperium";
+#elif defined(__APPLE__)
+    std::string home;
+    if (const char* h = std::getenv("HOME")) home = h;
+    if (home.empty())
+        if (const passwd* pw = getpwuid(getuid())) home = pw->pw_dir ? pw->pw_dir : "";
+    return home.empty() ? std::string() : home + "/Library/Application Support/Fallen Imperium";
 #else
     if (const char* x = std::getenv("XDG_DATA_HOME"))
         if (*x == '/') return std::string(x) + "/Fallen Imperium";
@@ -216,6 +228,11 @@ void init() {
     }
     g_dir = d;
     LOG("paths: your profile, settings and saved game live in %s", g_dir.c_str());
+#if defined(__APPLE__)
+    // (macOS: the folder has the player's music too - made at the first start, with the note that says what it is for)
+    const std::string music = g_dir + "My Music";
+    if (!exists(music) && makeDir(music)) copyFile("Put your MP3 files here.txt", music + "/Put your MP3 files here.txt");
+#endif
 #if !defined(__arm__)
     importOld();
 #endif
@@ -240,8 +257,31 @@ bool openFolder() {
     if (!open) return false;
     const std::string d = g_dir.empty() ? std::string(".") : shownDir();
     return (intptr_t)open(nullptr, "open", d.c_str(), nullptr, nullptr, SW_SHOWNORMAL) > 32;
+#elif defined(__APPLE__)
+    return openPath(g_dir.empty() ? std::string(".") : shownDir());
 #else
     return false;
+#endif
+}
+
+bool openPath(const std::string& path) {
+#ifdef __APPLE__
+    pid_t pid = 0;
+    char* const argv[] = {const_cast<char*>("/usr/bin/open"), const_cast<char*>(path.c_str()), nullptr};
+    if (posix_spawn(&pid, "/usr/bin/open", nullptr, nullptr, argv, environ) != 0) return false;
+    int status = 0;
+    return waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+#else
+    (void)path;
+    return false;
+#endif
+}
+
+std::string local(const std::string& file) {
+#ifdef __APPLE__
+    return g_dir + file;
+#else
+    return file;
 #endif
 }
 
