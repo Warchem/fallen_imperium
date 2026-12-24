@@ -2,9 +2,9 @@
 
 An unofficial fan-made digital version of **Twilight Imperium 4th Edition** for Windows and the Steam Deck
 (Linux), played against computer opponents (3 to 8 players, or hot-seat with friends). It began on the Miyoo Mini
-Plus handheld, which still gets a build now and then (the latest: **0.91.67**).
+Plus handheld, which still gets a build now and then (the latest: **0.91.69**).
 
-**Current version: 0.91.67 (Beta).** Downloads are on the [Releases](../../releases) page.
+**Current version: 0.91.69 (Beta).** Downloads are on the [Releases](../../releases) page.
 
 > Unofficial fan project. Twilight Imperium is a trademark of Fantasy Flight Games; this project is not
 > affiliated with or endorsed by Fantasy Flight Games or Asmodee. It is free and not for sale.
@@ -60,6 +60,8 @@ Plus handheld, which still gets a build now and then (the latest: **0.91.67**).
 The full list, version by version, is in `GUIDE.txt` (in the download, and `package/README.txt` here). Games
 started with an older version keep their own rules, so old saves replay exactly as before.
 
+- **0.91.69 - no freeze on a computer that has been on for weeks.** On a computer that had been running for 25 to 50
+  days without a restart, a game froze at its first event (#40, fixed by nellthu).
 - **0.91.67 - the GitHub reports #31-#38.** The Naalu have their own mech (#31). A skipped cutscene hands the game
   straight back (#32). Spy names the card taken, in the logs of the two players (#33). The faction draft shows every
   faction's whole name and description, also with eight players (#34, #37). A war sun from Freelancers unlocks the

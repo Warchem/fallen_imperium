@@ -53711,6 +53711,125 @@ int issues0967Check(const std::string& outDir) {
     return bad == 0 ? 1 : 0;
 }
 
+// (0.91.69) GitHub #39 (TI4_UITEST_ONLY=issues0969): ships in an asteroid field leave it without Antimass Deflectors - the
+// reporter's d120 (Asteroid Nebula) with Thunder's Edge placed in it and ships built there; a destroyer there moves 1 (a
+// nebula's start) into the next system, by the real activation and movement
+int issues0969Check(const std::string&) {
+    using namespace ti;
+    int bad = 0, done = 0;
+    auto report = [&](const std::string& name, bool ok, const std::string& what) {
+        std::printf("issues0969: %s - %s: %s\n", name.c_str(), what.c_str(), ok ? "OK" : "WRONG");
+        bad += ok ? 0 : 1;
+        ++done;
+    };
+    const std::vector<int> fs = {findFaction("yin"), findFaction("sol"), findFaction("hacan"), findFaction("jolnar")};
+    for (const char* tile : {"d120", "45"}) {  // the Asteroid Nebula, and a plain asteroid field
+        for (bool te : {true, false}) {
+            int X = -1, Tsel = -1;
+            bool queried = false, reach = false;
+            SecRun r;
+            for (uint32_t k = 0; k < 8 && !(r.setUp && r.finished); ++k)
+                r = secRun1(65, kModThundersEdge | kModUncharted, fs, 3900 + k * 31, [&](Game& g, int& T, std::vector<int>& moves) {
+                    X = -1;
+                    for (size_t a = 0; a < g.systems.size() && T < 0; ++a) {
+                        const SystemState& sa = g.systems[a];
+                        if (sa.offBoard || sa.isHyperlane() || sa.home >= 0 || int(a) == g.mecatol() || !sa.planets.empty() || sa.d().anomalies ||
+                            !secEmpty(g, int(a)))
+                            continue;
+                        for (size_t b = 0; b < g.systems.size(); ++b) {
+                            const SystemState& sb = g.systems[b];
+                            if (b == a || sb.offBoard || sb.isHyperlane() || sb.home >= 0 || int(b) == g.mecatol() || sb.d().anomalies ||
+                                !secEmpty(g, int(b)) || !adjacentSystems(g, int(a), int(b)))
+                                continue;
+                            X = int(a), T = int(b);
+                            break;
+                        }
+                    }
+                    if (X < 0) return false;
+                    for (SystemState& sy : g.systems) sy.tokens &= uint16_t(~1u);
+                    g.systems[size_t(X)].def = int16_t(findSystem(tile));
+                    g.systems[size_t(X)].frontier = false;
+                    if (te) {  // Thunder's Edge placed there, a space dock on it, ships built there (as the reporter)
+                        PlanetState ps;
+                        ps.def = int16_t(findPlanet("thundersedge"));
+                        ps.system = int16_t(X);
+                        ps.owner = 0;
+                        ps.units[0].add(UnitType::SpaceDock, 1);
+                        ps.units[0].add(UnitType::Infantry, 1);
+                        g.systems[size_t(X)].planets.push_back(int16_t(g.planets.size()));
+                        g.planets.push_back(ps);
+                        g.teSystem = int16_t(X);
+                    }
+                    Player& pl = g.players[0];
+                    pl.techs.erase(std::remove(pl.techs.begin(), pl.techs.end(), int16_t(findTech("amd"))), pl.techs.end());
+                    g.systems[size_t(X)].space[0].add(UnitType::Destroyer, 1);
+                    reach = shipReach(g, 0, X, T, UnitType::Destroyer, 0).ok;
+                    queried = true;
+                    Tsel = T;
+                    moves = {X, -1, int(UnitType::Destroyer), 1};
+                    return true;
+                });
+            // (moved = the destroyer is in the system it went to, and gone from the asteroid field)
+            const bool moved = r.setUp && r.refused.empty() && Tsel >= 0 && X >= 0 && r.end.systems[size_t(Tsel)].space[0].count(UnitType::Destroyer) > 0 &&
+                               r.end.systems[size_t(X)].space[0].count(UnitType::Destroyer) == 0;
+            report(std::string("#39 a destroyer leaves ") + tile + (te ? " with Thunder's Edge" : ""), queried && reach && moved,
+                   std::string(!r.setUp ? "NOT SET UP" : "") + "reach " + (reach ? "yes" : "NO") + ", the move " +
+                       (moved ? "made" : r.refused.empty() ? "NOT MADE" : "REFUSED: " + r.refused[0]));
+        }
+    }
+    // what the rules forbid, and the game too: ships in d120 can't move out in the round its system has their command token (as
+    // after building there), nor two systems away (a ship starting in a nebula has a move value of 1)
+    for (int kase = 0; kase < 2; ++kase) {
+        bool queried = false, reach = true, asked = false;
+        int Xs = -1, Ts = -1;
+        SecRun r;
+        for (uint32_t k = 0; k < 8 && !(r.setUp && r.finished); ++k)
+            r = secRun1(65, kModThundersEdge | kModUncharted, fs, 4100 + k * 29, [&](Game& g, int& T, std::vector<int>& moves) {
+                int X = -1;
+                for (size_t a = 0; a < g.systems.size() && T < 0; ++a) {
+                    const SystemState& sa = g.systems[a];
+                    if (sa.offBoard || sa.isHyperlane() || sa.home >= 0 || int(a) == g.mecatol() || !sa.planets.empty() || sa.d().anomalies ||
+                        !secEmpty(g, int(a)))
+                        continue;
+                    for (size_t b = 0; b < g.systems.size() && T < 0; ++b) {
+                        const SystemState& sb = g.systems[b];
+                        if (b == a || sb.offBoard || sb.isHyperlane() || sb.home >= 0 || int(b) == g.mecatol() || sb.d().anomalies || !secEmpty(g, int(b)))
+                            continue;
+                        const bool adj = adjacentSystems(g, int(a), int(b));
+                        bool two = false;  // two away: not adjacent, with a plain system between
+                        if (!adj)
+                            for (size_t m = 0; m < g.systems.size() && !two; ++m)
+                                two = m != a && m != b && !g.systems[m].d().anomalies && adjacentSystems(g, int(a), int(m)) &&
+                                      adjacentSystems(g, int(m), int(b)) && secEmpty(g, int(m));
+                        bool riftNear = false;  // (a gravity rift next to it would lend the +1 - the rules allow that)
+                        for (int16_t n2 : g.systems[a].adj) riftNear = riftNear || (g.systems[size_t(n2)].d().anomalies & kRift);
+                        if ((kase == 0 ? adj : two) && !riftNear) X = int(a), T = int(b);
+                    }
+                }
+                if (X < 0) return false;
+                for (SystemState& sy : g.systems) sy.tokens &= uint16_t(~1u);
+                g.systems[size_t(X)].def = int16_t(findSystem("d120"));
+                g.systems[size_t(X)].frontier = false;
+                if (kase == 0) g.systems[size_t(X)].tokens |= 1u;  // (built there this round)
+                g.systems[size_t(X)].space[0].add(UnitType::Cruiser, 1);
+                reach = shipReach(g, 0, X, T, UnitType::Cruiser, 0).ok;
+                queried = true;
+                Xs = X, Ts = T;
+                moves = {X, -1, int(UnitType::Cruiser), 1};
+                return true;
+            });
+        (void)asked;
+        const bool stayed = Xs >= 0 && r.end.systems[size_t(Xs)].space[0].count(UnitType::Cruiser) > 0 &&
+                            r.end.systems[size_t(Ts)].space[0].count(UnitType::Cruiser) == 0;
+        report(kase == 0 ? "#39 not out of d120 with its command token there (the rules)" : "#39 not two systems out of d120 (a nebula: move 1)",
+               queried && r.setUp && stayed && !reach == (kase == 1),
+               std::string(!r.setUp ? "NOT SET UP " : "") + "reach " + (reach ? "yes" : "no") + ", " +
+                   (stayed ? "the cruiser stayed" : "the cruiser MOVED") + (r.refused.empty() ? "" : " (refused: " + r.refused[0] + ")"));
+    }
+    std::printf("issues0969: %d checked, %d wrong\n", done, bad);
+    return bad == 0 ? 1 : 0;
+}
+
 int teCardsCheck(const std::string&) {
     using namespace ti;
     int bad = 0, done = 0;
@@ -61506,6 +61625,7 @@ int runUiTest(const std::string& outDir) {
         if (std::string(only) == "strategycards") return strategyCardsCheck(outDir) > 0 ? 0 : 1;  // the strategy cards (0.61.0)
         if (std::string(only) == "genericnotes") return genericNotesCheck(outDir) > 0 ? 0 : 1;    // the generic promissory notes (0.61.0)
         if (std::string(only) == "issues0967") return issues0967Check(outDir) > 0 ? 0 : 1;  // (0.91.67: GitHub #31-#38)
+        if (std::string(only) == "issues0969") return issues0969Check(outDir) > 0 ? 0 : 1;  // (0.91.69: GitHub #39)
         if (std::string(only) == "legendary") return legendaryCheck(outDir) > 0 ? 0 : 1;          // the legendary planets (0.61.0)
         if (std::string(only) == "tecards") return teCardsCheck(outDir) > 0 ? 0 : 1;              // Thunder's Edge action cards (0.61.0)
         if (std::string(only) == "uscards") return usCardsCheck(outDir) > 0 ? 0 : 1;              // Uncharted Space action cards (0.61.0)

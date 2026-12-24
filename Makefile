@@ -186,6 +186,9 @@ test: build/host/ti4
 	@mkdir -p build/test/issues0967 && TI4_UITEST_ONLY=issues0967 ./build/host/ti4 --uitest build/test/issues0967 > build/test/issues0967/stdout.txt 2>&1 \
 	  && grep -q "issues0967: [0-9]* checked, 0 wrong" build/test/issues0967/stdout.txt \
 	  || { echo "FAILED: the 0.91.67 GitHub reports"; grep -E "WRONG|checked" build/test/issues0967/stdout.txt | tail -8; exit 1; }; echo "ok   the 0.91.67 GitHub reports (#31 the Naalu mech, #33 Spy, #35 Freelancers' war sun, #36 a purged technology, #38 secret cards)"
+	@mkdir -p build/test/issues0969 && TI4_UITEST_ONLY=issues0969 ./build/host/ti4 --uitest build/test/issues0969 > build/test/issues0969/stdout.txt 2>&1 \
+	  && grep -q "issues0969: [0-9]* checked, 0 wrong" build/test/issues0969/stdout.txt \
+	  || { echo "FAILED: GitHub #39 (leaving an asteroid field)"; grep -E "WRONG|checked" build/test/issues0969/stdout.txt | tail -8; exit 1; }; echo "ok   GitHub #39: ships leave an asteroid field without Antimass (d120 with Thunder's Edge too); a command token or a nebula's move 1 still stop them"
 	@mkdir -p build/test/wide && TI4_SCREENW=854 ./build/host/ti4 --headless tests/wide/screen_buttons.txt build/test/wide > build/test/wide/stdout.txt 2>&1 \
 	  || { echo "FAILED: screen buttons"; tail -5 build/test/wide/stdout.txt; exit 1; }; echo "ok   screen buttons in the top banner (16:9)"
 	@mkdir -p build/test/intro && TI4_TITLEINTRO=1 ./build/host/ti4 --headless tests/intro/opening.txt build/test/intro > build/test/intro/stdout.txt 2>&1 \

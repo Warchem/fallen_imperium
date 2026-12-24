@@ -1,7 +1,13 @@
 FALLEN IMPERIUM - for Windows, the Steam Deck and the Miyoo Mini Plus
 (an unofficial fan project of Twilight Imperium)
 Not affiliated with or endorsed by Asmodee or Fantasy Flight Games.
-Version 0.91.67 - Beta
+Version 0.91.69 - Beta
+
+NEW IN 0.91.69 - no freeze on a computer that has been on for weeks
+  - On a computer that had been running for 25 to 50 days without a
+    restart, a game froze at its first event. It now plays normally
+    however long the computer has been on. Thanks to nellthu for the
+    fix (GitHub #40).
 
 NEW IN 0.91.67 - fixes from the GitHub reports
   - The Naalu have their own mech, the Iconoclast. It showed as the
