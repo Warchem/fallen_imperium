@@ -17,6 +17,10 @@ struct Glyph {
 };
 
 bool available();
+// (the PC interface revamp) the interface's own letters - Barlow Semi Condensed and Oxanium (uifont_data.inc) - in use for this
+// font: look::pc() says so. How wide a letter is then, in game units (the bitmap fonts' widths are DejaVu's).
+bool uiFace(const FontData& f);
+float uiAdvance(const FontData& f, uint32_t cp);
 // The glyph of `cp` for font `f` drawn `scale` times its size (cached; a glyph stays where it is until thousands of
 // other glyphs have been made since).
 const Glyph* glyph(const FontData& f, uint32_t cp, float scale);

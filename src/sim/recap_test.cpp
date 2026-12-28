@@ -145,9 +145,8 @@ int recapTest(const std::string& outDir) {
                     drawnFrames(30);
                     shot("recap_replay_2");
                     for (int k = 0; k < 400 && state() == 2; ++k) frame();  // it goes on by itself to its end
-                    report("the replay goes on by itself and comes back to the recap", state() == 1);
-                    frame(Btn::B);
-                    report("B closes it", state() == 0);
+                    // (0.91.75: to the game - it came back to the recap, where A only started it again)
+                    report("the replay goes on by itself, then it's your turn", state() == 0);
                     continue;
                 }
                 if (looked && !toggled) {  // (0.91.47) X no longer changes when it opens by itself: Options > Game has it

@@ -1,5 +1,7 @@
 #include "ui/cards.h"
 
+#include "gfx/look.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -169,6 +171,7 @@ const FontData& numberFont(int box) { return box >= 40 ? FONT_XL : box >= 26 ? F
 
 // ------------------------------------------------------------------ objectives
 void objective(Canvas& c, int o, Rect r, int alpha) {
+    const look::Classic classic;  // (our own design, whatever the interface looks like)
     if (o < 0 || o >= kObjectiveCount || r.w < 8 || r.h < 8) return;
     const ObjectiveDef& d = kObjectives[o];
     const uint32_t col = objColour(d.kind);
@@ -238,6 +241,7 @@ void objective(Canvas& c, int o, Rect r, int alpha) {
 }
 
 void objectiveBack(Canvas& c, int kind, Rect r, int alpha) {
+    const look::Classic classic;  // (our own design, whatever the interface looks like)
     if (r.w < 8 || r.h < 8) return;
     const uint32_t col = objColour(kind);
     const int w = r.w, h = r.h;
@@ -361,6 +365,7 @@ void techWireframe(Canvas& c, int tech, Rect r, uint32_t col, int alpha) {
 }
 
 void techTile(Canvas& c, int t, Rect r, int alpha) {
+    const look::Classic classic;  // (our own design, whatever the interface looks like)
     if (t < 0 || t >= kTechCount || r.w < 8 || r.h < 8) return;
     const TechDef& d = kTechs[t];
     const uint32_t col = techColour(d.unitUpgrade ? TechColor::None : d.color);
@@ -391,6 +396,7 @@ void techTile(Canvas& c, int t, Rect r, int alpha) {
 }
 
 void tech(Canvas& c, int t, Rect r, int alpha) {
+    const look::Classic classic;  // (our own design, whatever the interface looks like)
     if (t < 0 || t >= kTechCount || r.w < 8 || r.h < 8) return;
     const TechDef& d = kTechs[t];
     const uint32_t col = techColour(d.unitUpgrade ? TechColor::None : d.color);
@@ -573,6 +579,7 @@ void strategyTf(Canvas& c, int card, int x, int y, int w, int alpha) {
 }  // namespace
 
 void strategy(Canvas& c, int card, int x, int y, int w, int alpha) {
+    const look::Classic classic;  // (our own design, whatever the interface looks like)
     if (card < 0 || card >= kStrategyCards || w < 20) return;
     if (twilightStrategy()) {
         strategyTf(c, card, x, y, w, alpha);
@@ -652,8 +659,50 @@ void strategy(Canvas& c, int card, int x, int y, int w, int alpha) {
     }
 }
 
+void strategyFull(Canvas& c, int card, int x, int y, int w, int alpha) {
+    if (card < 0 || card >= kStrategyCards || w < 20) return;
+    if (w >= 380) return strategy(c, card, x, y, w, alpha);
+    const int lw = 400, lh = strategyHeight(lw);
+    const Canvas big(8, 8, c.scale() * float(w) / float(lw));  // (only its scale is asked)
+    const Image* img = bake(big, std::string(twilightStrategy() ? "tf" : "") + "stratFull" + std::to_string(card), lw, lh,
+                            [&](Canvas& k) { strategy(k, card, 0, 0, lw, 255); });
+    c.blit(*img, x, y, alpha);
+}
+
+void techFull(Canvas& c, int t, Rect r, int alpha) {
+    if (t < 0 || t >= kTechCount || r.w < 20) return;
+    if (r.w >= 340) return tech(c, t, r, alpha);
+    const int lw = 340, lh = lw * r.h / r.w;
+    const Canvas big(8, 8, c.scale() * float(r.w) / float(lw));  // (only its scale is asked)
+    const Image* img = bake(big, "techFull" + std::to_string(t) + "_" + std::to_string(lh), lw, lh, [&](Canvas& k) { tech(k, t, Rect{0, 0, lw, lh}, 255); });
+    c.blit(*img, r.x, r.y, alpha);
+}
+
+void objectiveFull(Canvas& c, int o, Rect r, int alpha) {
+    if (o < 0 || o >= kObjectiveCount || r.w < 12) return;
+    if (r.w >= 120) return objective(c, o, r, alpha);
+    const int lw = 120, lh = 120 * r.h / r.w;
+    const Canvas big(8, 8, c.scale() * float(r.w) / float(lw));  // (only its scale is asked)
+    const Image* img = bake(big, "objFull" + std::to_string(o) + "_" + std::to_string(lh), lw, lh, [&](Canvas& k) { objective(k, o, Rect{0, 0, lw, lh}, 255); });
+    c.blit(*img, r.x, r.y, alpha);
+}
+
+Rect small(Canvas& c, tfcards::Kind k, const tfcards::Face& f, Rect r, uint32_t, int alpha) {
+    int lw = 250, lh = 350;
+    tfcards::faceLayout(k, f, lw, lh);
+    const float s = std::min(float(r.w) / float(lw), float(r.h) / float(lh));
+    const int w = std::max(1, int(float(lw) * s)), h = std::max(1, int(float(lh) * s));
+    const Rect at{r.x + (r.w - w) / 2, r.y, w, h};
+    const Canvas big(8, 8, c.scale() * float(w) / float(lw));  // (only its scale is asked)
+    const Image* img = bake(big, "small" + std::to_string(int(k)) + f.title + f.sub + "_" + std::to_string(lw) + "x" + std::to_string(lh), lw, lh,
+                            [&](Canvas& q) { tfcards::face(q, k, f, Rect{0, 0, lw, lh}, 0, 255); });
+    c.blit(*img, at.x, at.y, alpha);
+    return at;
+}
+
 // ------------------------------------------------------------------ control tokens
 void controlToken(Canvas& c, int faction, uint32_t colour, int cx, int cy, int diameter, int alpha) {
+    const look::Classic classic;  // (our own design, whatever the interface looks like)
     if (diameter < 6) return;
     const int d = diameter;
     const std::string key = "ctl" + std::to_string(faction) + "_" + std::to_string(colour) + "_" + std::to_string(d);
@@ -732,6 +781,7 @@ void shipSilhouette(Canvas& k, float cx, float cy, float r, uint32_t colour) {
 int commandTokenHeight(int w) { return int(std::lround(0.866f * (w / 0.92f) * 0.85f)); }
 
 void commandToken(Canvas& c, int faction, uint32_t colour, int cx, int cy, int w, int alpha, bool shipSide) {
+    const look::Classic classic;  // (our own design, whatever the interface looks like)
     if (w < 5) return;
     const int h = commandTokenHeight(w);
     const int m = 2 + w / 24;  // room for the rim
@@ -788,6 +838,7 @@ void commandToken(Canvas& c, int faction, uint32_t colour, int cx, int cy, int w
 
 // ------------------------------------------------------------------ exploration backs
 void exploreBack(Canvas& c, int deck, Rect r, int alpha) {
+    const look::Classic classic;  // (our own design, whatever the interface looks like)
     if (r.w < 8 || r.h < 8) return;
     static const char* names[4] = {"cultural", "hazardous", "industrial", "frontier"};
     static const char* titles[4] = {"CULTURAL", "HAZARDOUS", "INDUSTRIAL", "FRONTIER"};
@@ -833,6 +884,7 @@ const Image& actionBackPicture() {  // (0.91.x: read once - ahead, on the preloa
 void preloadPictures() { (void)actionBackPicture(); }
 
 void actionBack(Canvas& c, Rect r, int alpha) {
+    const look::Classic classic;  // (our own design, whatever the interface looks like)
     if (r.w < 8 || r.h < 8) return;
     const Image& src = actionBackPicture();
     if (src.empty()) {  // drawn instead: a red card with the action card emblem
@@ -858,6 +910,7 @@ void actionBack(Canvas& c, Rect r, int alpha) {
 
 // ------------------------------------------------------------------ faction labels
 void factionLabel(Canvas& c, int faction, uint32_t colour, int x, int y, int w, int h, int alpha) {
+    const look::Classic classic;  // (our own design, whatever the interface looks like)
     if (faction < 0 || faction >= kFactionCount || w < 40 || h < 12) return;
     const std::string key = "label" + std::to_string(faction) + "_" + std::to_string(colour) + "_" + std::to_string(w) + "x" + std::to_string(h);
     const Image* lab = bake(c, key, w, h, [&](Canvas& k) {

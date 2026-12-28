@@ -29,6 +29,8 @@
 #include "net/net.h"
 #include "net/online.h"
 #include "ui/hits.h"
+#include "ui/holo.h"
+#include "ui/menu_page.h"
 #include "ui/icons.h"
 #include "app/keyboard.h"
 #include "ui/pcolors.h"
@@ -148,9 +150,16 @@ public:
     bool animating() const override { return titleScreenAnimated(); }
     void draw(App&, Canvas& c, uint32_t now) override {
         titleScreenBackdrop(c, now);
-        drawTextAligned(c, FONT_LG, 0, 18, 640, Align::Center, "Playing online", theme::gold);
-        const Rect r{40, 50, 560, 384};
-        titleScreenPanel(c, r, 12);
+        std::unique_ptr<menupage::Page> pg;
+        Rect r{40, 50, 560, 384};
+        if (holo::on()) {
+            pg.reset(new menupage::Page(c, "Online game \xC2\xB7 How it works"));
+            const Rect in = pg->panel(720);
+            r = Rect{in.x - 14, in.y - 10, in.w + 28, in.h + 20};
+        } else {
+            drawTextAligned(c, FONT_LG, 0, 18, 640, Align::Center, "Playing online", theme::gold);
+            titleScreenPanel(c, r, 12);
+        }
         struct Para {
             const char* head;
             const char* text;
@@ -173,17 +182,19 @@ public:
             {"Another night", "The host picks Continue online game: the game goes on where it stopped. Friends Join a game with the new "
                               "code and the name they played with."},
         };
-        int y = r.y + 12;
+        int y = r.y + (pg ? 7 : 12);
         for (const Para& p : kParas) {
-            drawText(c, FONT_SMB, r.x + 18, y, p.head, theme::gold);
-            y += 16;
+            if (pg) holo::label(c, r.x + 18, y + 1, p.head);
+            else drawText(c, FONT_SMB, r.x + 18, y, p.head, theme::gold);
+            y += pg ? 14 : 16;
             for (const std::string& l : wrapText(FONT_SM, keyText(p.text), r.w - 36)) {
                 drawText(c, FONT_SM, r.x + 18, y, l, theme::text);
                 y += 15;
             }
             y += 5;
         }
-        drawHintBar(c, {{"B", "Back"}});
+        if (pg) pg->hints({{"B", "Back"}});
+        else drawHintBar(c, {{"B", "Back"}});
     }
 };
 
@@ -348,7 +359,12 @@ public:
             return;
         }
         titleScreenBackdrop(c, now);
-        drawTextAligned(c, FONT_LG, 0, 16, 640, Align::Center, saved_ ? "Continue your online game" : "Invite your friends", theme::gold);
+        if (host_ && holo::on()) {
+            drawLobbyPc(c, now);
+            return;
+        }
+        if (holo::on()) menupage::Page pg(c, "Online game \xC2\xB7 Your lobby", "Back", 31);
+        else drawTextAligned(c, FONT_LG, 0, 16, 640, Align::Center, saved_ ? "Continue your online game" : "Invite your friends", theme::gold);
         if (!host_) {
             const Rect r{80, 120, 480, 150};
             titleScreenPanel(c, r, 12);
@@ -357,43 +373,7 @@ public:
             drawHintBar(c, {{"B", "Back"}});
             return;
         }
-        // the codes: (0.91.31) over the internet first - the router asked to open the way - then the home networks'
-        struct Shown {
-            std::string big, small;
-            uint32_t bigCol, smallCol;
-            bool code;
-        };
-        std::vector<Shown> shown;
-        const upnp::Result inet = host_->internet();
-        const std::string fwd = "TCP port " + std::to_string(inet.externalPort > 0 ? inet.externalPort : host_->port());
-        switch (inet.kind) {
-            case upnp::Result::Kind::Working:
-                shown.push_back({"Over the internet: asking your router" + std::string(size_t(now / 400 % 4), '.'),
-                                 "Friends at home can join already with the code below", theme::dim, theme::faint, false});
-                break;
-            case upnp::Result::Kind::Opened:
-                shown.push_back({online::makeCode(inet.publicIp, inet.externalPort, host_->pin()),
-                                 "Over the internet - your router opened the way by itself (" + fwd + ")", theme::gold, theme::green, true});
-                break;
-            case upnp::Result::Kind::ByHand:
-                shown.push_back({online::makeCode(inet.publicIp, inet.externalPort, host_->pin()),
-                                 "Over the internet - once " + fwd + " is open to " + (inet.localIp.empty() ? std::string("this computer") : inet.localIp) +
-                                     " in your router's settings",
-                                 theme::gold, rgb(240, 180, 80), true});
-                break;
-            case upnp::Result::Kind::SharedAddress:
-                shown.push_back({"Not reachable over the internet", "Your provider shares this address with other homes: friends far away use Tailscale or ZeroTier",
-                                 rgb(240, 180, 80), theme::faint, false});
-                break;
-            default:
-                shown.push_back({"No internet address found", "Friends far away: Tailscale or ZeroTier (How it works)", theme::dim, theme::faint, false});
-                break;
-        }
-        for (const auto& code : codes_)
-            if (!(inet.kind == upnp::Result::Kind::Opened || inet.kind == upnp::Result::Kind::ByHand) ||
-                code.second != online::makeCode(inet.publicIp, inet.externalPort, host_->pin()))
-                shown.push_back({code.second, code.first, theme::gold, theme::faint, true});
-        if (shown.size() > 3 && friends_.size() >= 4) shown.resize(3);  // (room for the seats of a big game)
+        const std::vector<Shown> shown = shownCodes(now);
         const Rect top{40, 44, 560, 40 + int(shown.size()) * 40};
         titleScreenPanel(c, top, 12);
         drawTextAligned(c, FONT_SM, top.x, top.y + 10, top.w, Align::Center,
@@ -484,6 +464,164 @@ public:
             const Rect b{320 - w / 2, mid.y + mid.h - 1, w, 14};
             drawTextAligned(c, FONT_XS, b.x, b.y, b.w, Align::Center, t, host_->draft().on ? theme::gold : theme::faint);
             hits::addAction(b, [this] { draftClick_ = true; });  // (0.91.43: a click only - pointing at it switched it, owner's video)
+        }
+    }
+
+    // the codes: (0.91.31) over the internet first - the router asked to open the way - then the home networks'
+    struct Shown {
+        std::string big, small;
+        uint32_t bigCol, smallCol;
+        bool code;
+    };
+    std::vector<Shown> shownCodes(uint32_t now) const {
+        std::vector<Shown> shown;
+        const upnp::Result inet = host_->internet();
+        const std::string fwd = "TCP port " + std::to_string(inet.externalPort > 0 ? inet.externalPort : host_->port());
+        switch (inet.kind) {
+            case upnp::Result::Kind::Working:
+                shown.push_back({"Over the internet: asking your router" + std::string(size_t(now / 400 % 4), '.'),
+                                 "Friends at home can join already with the code below", theme::dim, theme::faint, false});
+                break;
+            case upnp::Result::Kind::Opened:
+                shown.push_back({online::makeCode(inet.publicIp, inet.externalPort, host_->pin()),
+                                 "Over the internet - your router opened the way by itself (" + fwd + ")", theme::gold, theme::green, true});
+                break;
+            case upnp::Result::Kind::ByHand:
+                shown.push_back({online::makeCode(inet.publicIp, inet.externalPort, host_->pin()),
+                                 "Over the internet - once " + fwd + " is open to " + (inet.localIp.empty() ? std::string("this computer") : inet.localIp) +
+                                     " in your router's settings",
+                                 theme::gold, rgb(240, 180, 80), true});
+                break;
+            case upnp::Result::Kind::SharedAddress:
+                shown.push_back({"Not reachable over the internet", "Your provider shares this address with other homes: friends far away use Tailscale or ZeroTier",
+                                 rgb(240, 180, 80), theme::faint, false});
+                break;
+            default:
+                shown.push_back({"No internet address found", "Friends far away: Tailscale or ZeroTier (How it works)", theme::dim, theme::faint, false});
+                break;
+        }
+        for (const auto& code : codes_)
+            if (!(inet.kind == upnp::Result::Kind::Opened || inet.kind == upnp::Result::Kind::ByHand) ||
+                code.second != online::makeCode(inet.publicIp, inet.externalPort, host_->pin()))
+                shown.push_back({code.second, code.first, theme::gold, theme::faint, true});
+        if (shown.size() > 3 && friends_.size() >= 4) shown.resize(3);  // (room for the seats of a big game)
+        return shown;
+    }
+    // (the PC interface, board Online game: your lobby) the codes and how it works at the left, every seat at the right, Start in the
+    // console
+    void drawLobbyPc(Canvas& c, uint32_t now) {
+        menupage::Page pg(c, saved_ ? "Online game \xC2\xB7 Go on" : "Online game \xC2\xB7 Your lobby", "Close the lobby");
+        const int W = pg.W, gap = 10, x0 = pg.in.x, w = pg.in.w, lw = (w - gap) * 53 / 100;
+        const Rect L{x0, pg.in.y, lw, pg.in.h}, R{x0 + lw + gap, pg.in.y, w - lw - gap, pg.in.h};
+        // ---- the codes
+        const std::vector<Shown> shown = shownCodes(now);
+        const int rowC = 47, ch = 48 + int(shown.size()) * rowC + (codes_.empty() ? 20 : 0);
+        const Rect C{L.x, L.y, L.w, ch};
+        holo::glass(c, C, 1, 0, 232);
+        holo::label(c, C.x + 14, C.y + 10, "Invite code", true);
+        const std::string say = "Friends choose Online game > Join a game and type this code:";
+        drawText(c, FONT_SM, C.x + 14, C.y + 24, textWidth(FONT_SM, say) <= C.w - 28 ? say : "Friends join with this code (Join a game):", theme::text);
+        int y = C.y + 45;
+        for (const Shown& sh : shown) {
+            const std::string code = sh.code ? online::spaced(sh.big) : sh.big;
+            const FontData& f = !sh.code ? (textWidth(FONT_MDB, code + "...") <= C.w - 28 ? FONT_MDB : FONT_SMB) : textWidth(FONT_LG, code) <= C.w - 28 ? FONT_LG : FONT_MDB;
+            drawText(c, f, C.x + 14, y + (sh.code ? 0 : 4), fitText(f, code, C.w - 28), sh.code ? theme::text : sh.bigCol);
+            c.fillCircle(float(C.x) + 18.f, float(y) + 31.f, 3.f, sh.smallCol == theme::faint ? (sh.code ? holo::tint() : theme::dim) : sh.smallCol);
+            menupage::words(c, FONT_XS, C.x + 27, y + 24, C.w - 41, sh.small, sh.smallCol == theme::faint ? theme::dim : sh.smallCol, 1);
+            y += rowC;
+        }
+        if (codes_.empty()) drawText(c, FONT_SM, C.x + 14, y, "No network found on this computer. Is it connected?", theme::red);
+        // ---- what happens, and how it works
+        const Rect H{L.x, C.y + C.h + gap, L.w, L.y + L.h - C.y - C.h - gap};
+        holo::glass(c, H, 0, 0, 232);
+        int hy = H.y + 10;
+        const int hb = H.y + H.h - 8;
+        if (!notes_.empty() && H.h > 50) {
+            holo::label(c, H.x + 14, hy, "In the lobby");
+            hy += 16;
+            for (const std::string& n : notes_)
+                if (hy + 14 <= hb) drawText(c, FONT_XS, H.x + 14, hy, fitText(FONT_XS, n, H.w - 28), holo::tintText()), hy += 14;
+            hy += 6;
+        }
+        if (hy + 34 <= hb) {
+            holo::label(c, H.x + 14, hy, "How it works");
+            hy += 17;
+            const std::string how[] = {saved_ ? "Friends join with the same name as last time; the computer plays for anyone not here until they join."
+                                       : host_->draft().on ? "When you start, everyone drafts: a random seat picks first, then round the table."
+                                                           : "Friends pick their own faction and colour here, then say Ready.",
+                                       "If a friend drops out, a computer player keeps their seat until they join again with the same code and name.",
+                                       "Friends at home use the same code. Far away and it won't connect? Tailscale or ZeroTier.",
+                                       "Another night: Continue online game, and friends join with the new code."};
+            for (const std::string& s : how) {
+                const int need = int(wrapText(FONT_SM, s, H.w - 38).size()) * 16;
+                if (hy + need > hb) break;
+                c.fillRect(H.x + 14, hy + 2, 3, 13, holo::tint(), 150);
+                hy = menupage::words(c, FONT_SM, H.x + 24, hy, H.w - 38, s, rgb(200, 212, 226), 0, 16) + 6;
+            }
+        }
+        // ---- the seats
+        holo::glass(c, R, 1, 0, 232);
+        holo::label(c, R.x + 14, R.y + 10, "Seats", true);
+        drawTextAligned(c, FONT_XS, R.x, R.y + 9, R.w - 12, Align::Right,
+                        saved_ ? "round " + std::to_string(saved_->game().round) : std::to_string(setup_.players) + " players \xC2\xB7 " + std::to_string(setup_.vpGoal) + " points", theme::dim);
+        const int n = setup_.players, foot = draftable_ ? 40 : 6, rh = std::min(48, (R.h - 28 - foot) / std::max(1, n));
+        const std::vector<int>& cols = host_->colors();
+        const std::vector<online::FactionChoice>& fc = host_->factions();
+        int waiting = 0, choosing = 0;
+        for (int q = 0; q < n; ++q) {
+            const Rect r{R.x + 8, R.y + 26 + q * rh, R.w - 16, rh - 3};
+            const bool host = q == setup_.human, pal = isFriend(q);
+            const int col = q < int(cols.size()) ? cols[size_t(q)] : -1;
+            if (host) holo::row(c, r, false);
+            holo::rule(c, r.x, r.x + r.w, r.y + r.h + 1, 30);
+            c.fillRect(r.x, r.y, 4, r.h, col >= 0 ? pcolours::base(col) : theme::border);
+            std::string who = host ? name_ + " (you, the host)" : pal ? "" : "Computer", state;
+            uint32_t sc = theme::faint;
+            if (host) state = "READY", sc = theme::green;
+            else if (pal) {
+                const bool rdy = saved_ || host_->ready(q);
+                if (host_->connected(q)) who = host_->seatName(q), state = rdy ? "READY" : "PICKING", sc = rdy ? theme::green : holo::trim(), choosing += !rdy;
+                else if (host_->seatTaken(q) && saved_ && !host_->started()) who = host_->seatName(q), state = "NOT HERE YET", ++waiting;
+                else if (host_->seatTaken(q)) who = host_->seatName(q), state = "DROPPED OUT", sc = rgb(240, 180, 80), ++waiting;
+                else who = "Waiting for a friend" + std::string(size_t(now / 400U % 4U), '.'), state = "WAITING", ++waiting;
+            }
+            std::string fac = host_->draft().on ? "faction draft" : q < int(fc.size()) ? online::factionChoiceName(fc[size_t(q)]) : "";
+            const int f = !host_->draft().on && q < int(fc.size()) ? fc[size_t(q)].faction : -1;
+            const int is = std::min(24, r.h - 6), ix = r.x + 11, iy = r.y + (r.h - is) / 2;
+            if (f >= 0) drawFactionIcon(c, f, ix, iy, is);
+            else {
+                c.ring(float(ix) + float(is) / 2.f, float(iy) + float(is) / 2.f, float(is) / 2.f - 2.f, 1.2f, theme::border);
+                drawTextAligned(c, FONT_SMB, ix, iy + (is - FONT_SMB.lineHeight) / 2, is, Align::Center, "?", theme::dim);
+            }
+            const int tx = ix + is + 8, sw = state.empty() ? 0 : capsWidth(FONT_CAP, state, 1.f) + 10, tw = r.x + r.w - 8 - sw - tx;
+            const bool two = rh >= 34;
+            const int ty = r.y + (r.h - (two ? 31 : 16)) / 2;
+            drawText(c, FONT_SMB, tx, ty, fitText(FONT_SMB, who, tw), host || pal ? theme::text : theme::dim);
+            if (two) drawText(c, FONT_XS, tx, ty + 16, fitText(FONT_XS, "Seat " + std::to_string(q + 1) + (fac.empty() ? "" : " \xC2\xB7 " + fac) + (col >= 0 ? std::string(" \xC2\xB7 ") + pcolours::info(col).brief : ""), tw), theme::dim);
+            if (sw) drawCaps(c, FONT_CAP, r.x + r.w - sw, r.y + (r.h - FONT_CAP.lineHeight) / 2, state, sc, 1.f);
+        }
+        if (draftable_) {
+            const Rect b{R.x + 10, R.y + R.h - 36, R.w - 20, 26};
+            holo::button(c, b, host_->draft().on ? "Faction draft for everyone: on" : "Faction draft for everyone: off", "X", host_->draft().on ? holo::Btn_::On : holo::Btn_::Plain);
+            hits::addAction(b, [this] { draftClick_ = true; });
+        }
+        // ---- the console: how far it is, and Start
+        const bool go = (waiting == 0 && choosing == 0) || saved_;
+        const Rect b{x0 + w - 196, c.height() - 37, 196, 30};
+        holo::button(c, b, saved_ ? "Go on" : host_->draft().on ? "Start the draft" : "Start the game", "A", go ? holo::Btn_::Primary : holo::Btn_::Off, true);
+        if (go) hits::addButton(b, Btn::A);
+        std::string s;
+        uint32_t col = theme::dim;
+        if (!error_.empty()) s = error_, col = theme::red;
+        else if (waiting) s = waiting == 1 ? "Waiting for 1 friend" : "Waiting for " + std::to_string(waiting) + " friends", col = holo::trim();
+        else if (choosing) s = choosing == 1 ? "Everyone is here: 1 friend is still choosing" : "Everyone is here: " + std::to_string(choosing) + " friends are still choosing", col = holo::trim();
+        else s = "Everyone is ready", col = theme::green;
+        drawTextAligned(c, FONT_SMB, 0, c.height() - 28, W, Align::Center, fitText(FONT_SMB, s, W - 2 * 210), col);
+        {
+            const int bx = x0 + 4, kw = holo::keyWidth("B");
+            holo::key(c, bx, c.height() - 28, "B");
+            const int tw = drawText(c, FONT_SM, bx + kw + 6, c.height() - 29, "Cancel", theme::dim);
+            hits::addButton(Rect{bx - 4, c.height() - 34, kw + tw + 14, 26}, Btn::B);
         }
     }
 
@@ -811,14 +949,37 @@ public:
             return;
         }
         titleScreenBackdrop(c, now);
-        drawTextAligned(c, FONT_LG, 0, 30, 640, Align::Center, "Join a game", theme::gold);
         const bool lobbyNow = client_ && client_->phase() == online::Client::Phase::Lobby;  // (0.91.31: then the lobby takes the screen)
+        if (lobbyNow && holo::on()) {
+            drawLobbyPc(c, now);
+            if (pickWin_ >= 0) drawPickWin(c, now);
+            return;
+        }
+        if (holo::on()) menupage::Page pg(c, lobbyNow ? "Online game \xC2\xB7 The lobby" : "Online game \xC2\xB7 Join a game", "Back", 31);
+        else drawTextAligned(c, FONT_LG, 0, 30, 640, Align::Center, "Join a game", theme::gold);
         if (!lobbyNow) drawTextAligned(c, FONT_SM, 0, 62, 640, Align::Center, "Type the code your host's screen shows.", theme::dim);
         const Rect r{120, 92, 400, 3 * 46 + 16};
-        if (!lobbyNow) {
+        if (!lobbyNow && holo::on()) {  // (board Join a game) the code and the name in their boxes, Join under them
+            const Rect p{r.x, r.y - 4, r.w, 176};
+            holo::glass(c, p, 1, 0, 232);
+            auto box = [&](int i, int by, const char* label, const std::string& v, const char* empty, const FontData& f) {
+                const Rect b{p.x + 18, by, p.w - 36, 30};
+                holo::label(c, b.x, by - 15, label, true);
+                c.fillRect(b.x, b.y, b.w, b.h, rgb(5, 10, 18), 235);
+                c.frameRect(b.x, b.y, b.w, b.h, !client_ && sel_ == i ? holo::tint() : theme::border, !client_ && sel_ == i ? 2 : 1);
+                drawText(c, v.empty() ? FONT_SM : f, b.x + 10, b.y + (b.h - (v.empty() ? FONT_SM : f).lineHeight) / 2, fitText(v.empty() ? FONT_SM : f, v.empty() ? empty : v, b.w - 20), v.empty() ? theme::dim : theme::text);
+                if (!client_) hits::add(b, [this, i] { sel_ = i; });
+            };
+            box(0, p.y + 24, "Code from your host", code_.empty() ? "" : codeShown(code_), keyText("Press A, or type the numbers").c_str(), FONT_MDB);
+            box(1, p.y + 78, "Your name - what the others see", name_, "", FONT_MDB);
+            const Rect j{p.x + 18, p.y + 128, p.w - 36, 32};
+            holo::button(c, j, client_ ? "Connecting" : "Join", !client_ && sel_ == 2 ? "A" : "", client_ ? holo::Btn_::Off : holo::Btn_::Primary, true);
+            if (!client_ && sel_ == 2) c.frameRect(j.x - 3, j.y - 3, j.w + 6, j.h + 6, holo::tint(), 1);
+            if (!client_) hits::add(j, [this] { sel_ = 2; });
+        } else if (!lobbyNow) {
             titleScreenPanel(c, r, 12);
             const std::vector<MenuItem> items = {
-                {"Invite code", code_.empty() ? "A: type it (or use the number keys)" : codeShown(code_)},
+                {"Invite code", code_.empty() ? keyText("A: type it (or use the number keys)") : codeShown(code_)},
                 {"Your name", name_ + "  \xC2\xB7  what the others see"},
                 {"Join", client_ ? "Connecting..." : "Connect to the host"}};
             titleScreenMenu(c, Rect{r.x + 12, r.y + 10, r.w - 24, 3 * 46}, items, client_ ? -1 : sel_, now, client_ ? nullptr : &sel_, 46);
@@ -849,7 +1010,8 @@ public:
                 auto rowAt = [&](int row, int y0, const std::string& label, const std::function<int(int, int)>& value) {
                     const bool on = !ready && !fixed && lobbyRow_ == row;
                     const int lw = 96;
-                    if (on) c.fillRoundRect(s.x + 40, y0 - 3, s.w - 80, 20, 6, rgb(60, 50, 20), 160);
+                    if (on && holo::on()) holo::row(c, Rect{s.x + 40, y0 - 3, s.w - 80, 20});
+                    else if (on) c.fillRoundRect(s.x + 40, y0 - 3, s.w - 80, 20, 6, rgb(60, 50, 20), 160);
                     drawText(c, FONT_SM, s.x + 52, y0, label, on ? theme::gold : theme::dim);
                     const int x0 = s.x + 52 + lw;
                     const int w = value(x0 + 18, y0);
@@ -880,9 +1042,14 @@ public:
                 if (!fixed) {  // the Ready button (0.91.43: the third row - A on it, START anywhere, or a click)
                     const Rect b{s.x + s.w / 2 - 70, s.y + 80, 140, 24};
                     const bool on = lobbyRow_ == 2 || ready;
+                    if (holo::on()) {
+                        holo::button(c, b, ready ? "Ready \xE2\x9C\x93" : "Ready?", "", ready ? holo::Btn_::Good : holo::Btn_::Primary);
+                        if (on) c.frameRect(b.x - 2, b.y - 2, b.w + 4, b.h + 4, holo::tint(), 1);
+                    } else {
                     c.fillRoundRect(b.x, b.y, b.w, b.h, 8, ready ? rgb(30, 70, 40) : rgb(70, 56, 20), 230);
                     c.frameRoundRect(b.x, b.y, b.w, b.h, 8, ready ? theme::green : theme::gold, on ? 2 : 1);
-                    drawTextAligned(c, FONT_SMB, b.x, b.y + 4, b.w, Align::Center, ready ? "Ready \xE2\x9C\x93" : "Ready?", ready ? theme::green : theme::gold);
+                    }
+                    if (!holo::on()) drawTextAligned(c, FONT_SMB, b.x, b.y + 4, b.w, Align::Center, ready ? "Ready \xE2\x9C\x93" : "Ready?", ready ? theme::green : theme::gold);
                     if (pickWin_ < 0) hits::addAction(b, [this]() { readyClick_ = true; });
                 }
                 int ly = s.y + (fixed ? 84 : 112);
@@ -911,6 +1078,124 @@ public:
     }
 
 private:
+    // (the PC interface) the friend's lobby: their own faction, colour and Ready at the left, every seat at the right - as the host's
+    void drawLobbyPc(Canvas& c, uint32_t now) {
+        menupage::Page pg(c, "Online game \xC2\xB7 The lobby", "Leave");
+        const int gap = 10, x0 = pg.in.x, w = pg.in.w, lw = (w - gap) * 50 / 100;
+        const Rect L{x0, pg.in.y, lw, pg.in.h}, R{x0 + lw + gap, pg.in.y, w - lw - gap, pg.in.h};
+        const int me = client_->seat();
+        const bool fixed = client_->coloursFixed(), ready = client_->readyAt(me), drafting = client_->draft().on, open = pickWin_ < 0;
+        const bool canFaction = !client_->factionOptions().empty() && !fixed && !drafting;
+        const std::vector<online::FactionChoice>& facs = client_->factions();
+        const std::vector<int>& cols = client_->colors();
+        const online::FactionChoice mine = me >= 0 && me < int(facs.size()) ? facs[size_t(me)] : online::FactionChoice{};
+        const int col = me >= 0 && me < int(cols.size()) ? cols[size_t(me)] : -1;
+        // ---- your seat
+        const Rect Y{L.x, L.y, L.w, fixed ? 160 : 214};
+        holo::glass(c, Y, 1, 0, 232);
+        holo::label(c, Y.x + 14, Y.y + 10, me >= 0 ? "Your seat \xC2\xB7 " + std::to_string(me + 1) : "Your seat", true);
+        const std::string say = fixed ? "You're in! Waiting for the host to go on." : ready ? "Ready! Waiting for the host to start." : drafting ? "You're in! Pick your colour." : "You're in! Pick your faction and colour.";
+        const FontData& sf = textWidth(FONT_MDB, say) <= Y.w - 28 ? FONT_MDB : FONT_SMB;
+        drawText(c, sf, Y.x + 14, Y.y + 26, fitText(sf, say, Y.w - 28), ready || fixed ? theme::green : theme::text);
+        auto rowAt = [&](int row, int y, const char* label, const std::string& value, bool can, const std::function<void(int, int)>& sign) {
+            const Rect r{Y.x + 10, y, Y.w - 20, 48};
+            const bool on = !ready && !fixed && lobbyRow_ == row;
+            if (on) holo::row(c, r);
+            else c.fillRect(r.x, r.y, r.w, r.h, rgb(5, 10, 18), 150), c.frameRect(r.x, r.y, r.w, r.h, theme::border, 1);
+            if (can && open) hits::add(r, [this, row]() { lobbyRow_ = row; });
+            sign(r.x + 34, r.y + 24);
+            drawText(c, FONT_XS, r.x + 60, r.y + 7, label, theme::dim);
+            const int vw = r.w - (can ? 90 : 70);
+            const FontData& vf = textWidth(FONT_MDB, value) <= vw ? FONT_MDB : FONT_SMB;
+            drawText(c, vf, r.x + 60, r.y + 21, fitText(vf, value, vw), theme::text);
+            if (!can) return;
+            const Rect a{r.x, r.y, 20, r.h}, b{r.x + r.w - 26, r.y, 26, r.h};
+            drawText(c, FONT_SMB, a.x + 7, r.y + 16, "\xE2\x97\x80", on ? holo::tintText() : theme::faint);
+            drawText(c, FONT_SMB, b.x + 8, r.y + 16, "\xE2\x96\xB6", on ? holo::tintText() : theme::faint);
+            if (!open) return;
+            hits::addAction(a, [this, row]() { nudge_ = -1, nudgeRow_ = row; }, hits::Light::Round);
+            hits::addAction(b, [this, row]() { nudge_ = 1, nudgeRow_ = row; }, hits::Light::Round);
+        };
+        rowAt(0, Y.y + 50, "Faction", drafting ? std::string("Drafted when the game starts") : online::factionChoiceName(mine), canFaction && !ready, [&](int cx, int cy) {
+            if (mine.faction >= 0 && !drafting) drawFactionIcon(c, mine.faction, cx - 15, cy - 15, 30);
+            else drawTextAligned(c, FONT_LG, cx - 15, cy - FONT_LG.lineHeight / 2, 30, Align::Center, "?", theme::dim);
+        });
+        rowAt(1, Y.y + 103, "Colour", col >= 0 ? std::string(pcolours::info(col).name) : std::string("Auto"), !ready && !fixed, [&](int cx, int cy) {
+            if (col < 0) return;
+            pcolours::Finish fin(c, pcolours::around(float(cx), float(cy), 12.f, 12.f), col, uint32_t(col) * 7u);
+            c.fillCircle(float(cx), float(cy), 11.f, pcolours::base(col));
+        });
+        if (!fixed) {  // Ready: A on it, START anywhere, or a click
+            const Rect b{Y.x + 10, Y.y + Y.h - 44, Y.w - 20, 32};
+            const bool on = lobbyRow_ == 2 || ready;
+            holo::button(c, b, ready ? "Ready \xE2\x9C\x93" : "Ready", ready || on ? "A" : "START", ready ? holo::Btn_::Good : holo::Btn_::Primary, !ready);
+            if (on) c.frameRect(b.x - 3, b.y - 3, b.w + 6, b.h + 6, holo::tint(), 1);
+            if (open) hits::addAction(b, [this]() { readyClick_ = true; });
+        }
+        const Rect H{L.x, Y.y + Y.h + gap, L.w, L.y + L.h - Y.y - Y.h - gap};
+        if (H.h > 40) {
+            holo::glass(c, H, 0, 0, 232);
+            holo::label(c, H.x + 14, H.y + 10, "How it works");
+            int hy = H.y + 27;
+            const std::string how[] = {fixed ? "This game goes on where it stopped: your seat and colour are the ones you had." : drafting ? "When the host starts, everyone drafts: a random seat picks first, then round the table."
+                                                                                                                                        : "The host starts the game when every friend is ready.",
+                                       "If you drop out, a computer player keeps your seat until you join again with the same code and name.",
+                                       "In the game: Chat is in the game menu."};
+            for (const std::string& s : how) {
+                const int need = int(wrapText(FONT_SM, s, H.w - 38).size()) * 16;
+                if (hy + need > H.y + H.h - 6) break;
+                c.fillRect(H.x + 14, hy + 2, 3, 13, holo::tint(), 150);
+                hy = menupage::words(c, FONT_SM, H.x + 24, hy, H.w - 38, s, rgb(200, 212, 226), 0, 16) + 6;
+            }
+        }
+        // ---- the seats
+        holo::glass(c, R, 1, 0, 232);
+        holo::label(c, R.x + 14, R.y + 10, "Seats", true);
+        const int n = int(cols.size());
+        if (!n) {  // (the host's list hasn't come yet: its lines)
+            int y = R.y + 32;
+            for (const std::string& l : client_->lobbyLines()) drawText(c, FONT_SM, R.x + 14, y, fitText(FONT_SM, l, R.w - 28), theme::text), y += 18;
+        } else {
+            drawTextAligned(c, FONT_XS, R.x, R.y + 9, R.w - 12, Align::Right, std::to_string(n) + " players", theme::dim);
+        }
+        const int rh = std::min(48, (R.h - 34) / std::max(1, n));
+        for (int q = 0; q < n; ++q) {
+            const Rect r{R.x + 8, R.y + 26 + q * rh, R.w - 16, rh - 3};
+            const bool person = client_->personAt(q), you = q == me;
+            if (you) holo::row(c, r, false);
+            holo::rule(c, r.x, r.x + r.w, r.y + r.h + 1, 30);
+            const int qc = cols[size_t(q)];
+            c.fillRect(r.x, r.y, 4, r.h, qc >= 0 ? pcolours::base(qc) : theme::border);
+            // (the host's own line says so; it is always ready)
+            const std::string seatWord = "Seat " + std::to_string(q + 1) + " ";
+            bool host = false;
+            for (const std::string& l : client_->lobbyLines()) host |= l.compare(0, seatWord.size(), seatWord) == 0 && l.find("(the host)") != std::string::npos;
+            const std::string nm = client_->nameOf(q);
+            const std::string who = person ? (nm.empty() ? "Waiting for a friend" : nm + (you ? " (you)" : host ? " (the host)" : "")) : "Computer";
+            const bool rdy = host || client_->readyAt(q);
+            const std::string state = !person ? "" : nm.empty() || (!client_->present(q) && !host && !you) ? "NOT HERE" : rdy ? "READY" : fixed ? "" : "PICKING";
+            const uint32_t sc = state == "READY" ? theme::green : state == "PICKING" ? holo::trim() : theme::faint;
+            const online::FactionChoice f = q < int(facs.size()) ? facs[size_t(q)] : online::FactionChoice{};
+            const int is = std::min(24, r.h - 6), ix = r.x + 11, iy = r.y + (r.h - is) / 2;
+            if (f.faction >= 0 && !drafting) drawFactionIcon(c, f.faction, ix, iy, is);
+            else {
+                c.ring(float(ix) + float(is) / 2.f, float(iy) + float(is) / 2.f, float(is) / 2.f - 2.f, 1.2f, theme::border);
+                drawTextAligned(c, FONT_SMB, ix, iy + (is - FONT_SMB.lineHeight) / 2, is, Align::Center, "?", theme::dim);
+            }
+            const int tx = ix + is + 8, sw = state.empty() ? 0 : capsWidth(FONT_CAP, state, 1.f) + 10, tw = r.x + r.w - 8 - sw - tx;
+            const bool two = rh >= 34;
+            const int ty = r.y + (r.h - (two ? 31 : 16)) / 2;
+            drawText(c, FONT_SMB, tx, ty, fitText(FONT_SMB, who, tw), person ? theme::text : theme::dim);
+            if (two) drawText(c, FONT_XS, tx, ty + 16, fitText(FONT_XS, "Seat " + std::to_string(q + 1) + " \xC2\xB7 " + (drafting ? std::string("faction draft") : online::factionChoiceName(f)) + (qc >= 0 ? std::string(" \xC2\xB7 ") + pcolours::info(qc).brief : ""), tw), theme::dim);
+            if (sw) drawCaps(c, FONT_CAP, r.x + r.w - sw, r.y + (r.h - FONT_CAP.lineHeight) / 2, state, sc, 1.f);
+        }
+        (void)now;
+        if (!open) return;
+        if (fixed) pg.hints({{"B", "Leave"}});
+        else if (ready) pg.hints({{"A", "Not ready"}, {"B", "Leave"}});
+        else if (lobbyRow_ == 2) pg.hints({{"\xE2\x86\x91\xE2\x86\x93", "Choose"}, {"A", "Ready"}, {"B", "Leave"}});
+        else pg.hints({{"\xE2\x86\x91\xE2\x86\x93", "Choose"}, {"A", lobbyRow_ == 0 ? "All factions" : "All colours"}, {"\xE2\x97\x80\xE2\x96\xB6", "Next"}, {"START", "Ready"}, {"B", "Leave"}});
+    }
     void connect(App& app, uint32_t now) {
         std::string text = code_.substr(0, std::min<size_t>(17, code_.size()));
         if (code_.size() > 17) text += "-" + code_.substr(17);
@@ -1285,8 +1570,10 @@ public:
     bool animating() const override { return true; }
     void draw(App&, Canvas& c, uint32_t now) override {
         titleScreenBackdrop(c, now);
-        drawTextAligned(c, FONT_XL, 0, 34, 640, Align::Center, "Online game", theme::gold);
-        drawTextAligned(c, FONT_SM, 0, 80, 640, Align::Center, "Experimental \xC2\xB7 Windows, Linux and Steam Deck play together", theme::dim);
+        if (!holo::on()) {
+            drawTextAligned(c, FONT_XL, 0, 34, 640, Align::Center, "Online game", theme::gold);
+            drawTextAligned(c, FONT_SM, 0, 80, 640, Align::Center, "Experimental \xC2\xB7 Windows, Linux and Steam Deck play together", theme::dim);
+        }
         std::vector<MenuItem> items;
         for (int a : actions()) switch (a) {
                 case kContinue:
@@ -1300,6 +1587,45 @@ public:
                 default: items.push_back({"Back", ""}); break;
             }
         const int n = int(items.size());
+        if (holo::on()) {  // (the PC interface) what to do at the left, how it works beside it
+            {
+                menupage::Page pg(c, "Online game", "Back to menu");
+                const int gap = 12, w = std::min(790, pg.in.w), lw = (w - gap) * 48 / 100, x = (pg.W - w) / 2, h = std::min(360, pg.in.h), y = pg.in.y + (pg.in.h - h) / 2;
+                const Rect L{x, y, lw, h}, R{x + lw + gap, y, w - lw - gap, h};
+                holo::glass(c, L, 1, 0, 230);
+                holo::label(c, L.x + 16, L.y + 11, "Play with friends", true);
+                const int rh = std::min(52, (h - 84) / n);
+                for (int i = 0; i < n; ++i) {
+                    const Rect r{L.x + 10, L.y + 30 + i * rh, L.w - 20, rh - 5};
+                    const bool sel = i == sel_;
+                    if (sel) holo::row(c, r);
+                    else holo::rule(c, r.x, r.x + r.w, r.y + r.h + 2, 30);
+                    if (!keys_.open) hits::add(r, [this, i] { sel_ = i; });
+                    const MenuItem& it = items[size_t(i)];
+                    const int th = it.detail.empty() ? 18 : 33, ty = r.y + (r.h - th) / 2;
+                    drawText(c, FONT_MDB, r.x + 12, ty, fitText(FONT_MDB, it.label, r.w - 24), sel ? theme::text : rgb(205, 214, 226));
+                    if (!it.detail.empty()) drawText(c, FONT_XS, r.x + 12, ty + 19, fitText(FONT_XS, it.detail, r.w - 24), theme::dim);
+                }
+                if (!error_.empty()) menupage::words(c, FONT_SM, L.x + 16, L.y + h - 52, L.w - 32, error_, theme::red, 2);
+                drawText(c, FONT_XS, L.x + 16, L.y + h - 20, fitText(FONT_XS, "Version " TI4_VERSION " \xC2\xB7 everyone needs the same version", L.w - 32), theme::dim);
+                holo::glass(c, R, 0, 0, 230);
+                holo::label(c, R.x + 16, R.y + 11, "How it works");
+                drawTextAligned(c, FONT_XS, R.x, R.y + 10, R.w - 16, Align::Right, "experimental", holo::trim());
+                static const char* const kHow[] = {"One player hosts; up to seven friends join. Windows, Linux and Steam Deck play together.",
+                                                   "The host's screen shows a code. The friends choose Join a game and type it.",
+                                                   "Friends pick their own faction and colour in the lobby - or everyone drafts.",
+                                                   "If a friend's connection drops, a computer player keeps their seat until they join again with the same code and name.",
+                                                   "Another night: Continue online game, and the friends join with the new code."};
+                int ty = R.y + 34;
+                for (const char* s : kHow) {
+                    c.fillRect(R.x + 16, ty + 2, 3, 13, holo::tint(), 150);
+                    ty = menupage::words(c, FONT_SM, R.x + 27, ty, R.w - 43, s, rgb(205, 214, 226), 0, 16) + 9;
+                }
+                pg.hints({{"\xE2\x86\x91\xE2\x86\x93", "Choose"}, {"A", "Open"}, {"B", "Back"}});
+            }
+            if (keys_.open) keys_.draw(c, now, "Your name", "What the other players see");
+            return;
+        }
         const Rect menu{150, 116 - (n - 5) * 10, 340, n * 40};
         titleScreenPanel(c, Rect{menu.x - 14, menu.y - 12, menu.w + 28, menu.h + 18}, 12);
         titleScreenMenu(c, menu, items, sel_, now, &sel_);

@@ -4,4 +4,5 @@
 
 #include "ui/decision_ui.h"
 
+Rect galaxyDraftArea();  // (the PC interface) where the whole galaxy is shown while it is built
 std::unique_ptr<DecisionUI> makeGalaxyDraftUI(const ti::Game& g, const ti::Decision& d, MapView& map);

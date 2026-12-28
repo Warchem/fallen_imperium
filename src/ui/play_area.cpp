@@ -1,6 +1,8 @@
 // Play areas (0.43.0): see play_area.h.
 #include "ui/play_area.h"
 
+#include "gfx/look.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -295,6 +297,7 @@ std::vector<Item> of(const Game& g, int p, int viewer) {
 }
 
 void drawCard(Canvas& c, const Item& it, int x, int y, int w, int h, int alpha, uint32_t now) {
+    const look::Classic classic;  // (our own design, whatever the interface looks like)
     if (w < 6 || h < 6) return;
     const int a = it.dim && it.kind != Kind::Omen ? alpha * 2 / 5 : alpha;
     const int r = std::max(2, w / 6);
@@ -432,6 +435,7 @@ void drawCard(Canvas& c, const Item& it, int x, int y, int w, int h, int alpha, 
 }
 
 void drawCell(Canvas& c, const std::vector<Item>& items, float x, float y, float size, int alpha, uint32_t now) {
+    const look::Classic classic;  // (our own design, whatever the interface looks like)
     if (items.empty()) return;
     const int n = int(items.size());
     if (size < 34) {  // just how many
@@ -496,7 +500,7 @@ public:
         c.fillRect(0, 0, 640, 480, rgb(0, 0, 0), 160);
         const Rect r{10, 10, 620, 436};
         const uint32_t pc = colourOf(g_, p_);
-        drawPanel(c, r, theme::panel, pc, 12);
+        drawPanel(c, r, theme::old::panel, pc, 12);
         hits::addBlock(r);  // clicks inside the window don't close it (outside: A closes; right click: B)
         // title: whose play area, and where we are in it
         int tx = r.x + 14;
@@ -508,7 +512,7 @@ public:
         drawText(c, FONT_LG, tx, r.y + 10, fitText(FONT_LG, who + " - in play", r.w - 150 - (tx - r.x)), pc);
         if (n > 0) drawTextAligned(c, FONT_MDB, r.x, r.y + 14, r.w - 16, Align::Right, std::to_string(sel_ + 1) + " / " + std::to_string(n), theme::gold);
         if (n == 0) {
-            drawTextAligned(c, FONT_MD, r.x, r.y + 180, r.w, Align::Center, "Nothing in play.", theme::dim);
+            drawTextAligned(c, FONT_MD, r.x, r.y + 180, r.w, Align::Center, "Nothing in play.", theme::old::dim);
             hints(c);
             return;
         }
@@ -528,9 +532,9 @@ public:
             drawCard(c, items[size_t(i)], x, y, tw, th, i == sel_ ? 255 : 170, now);
             if (i == sel_) c.frameRoundRect(x - 2, y - 2, tw + 4, th + 4, 8, mix(theme::goldDim, theme::gold, int(pulse * 255)), 2);
         }
-        if (first > 0) drawText(c, FONT_SMB, sx - 14, sy + th / 2 - 6, "\xE2\x97\x80", theme::dim);
-        if (first + shown < n) drawText(c, FONT_SMB, sx + stripW + 4, sy + th / 2 - 6, "\xE2\x96\xB6", theme::dim);
-        c.fillRect(r.x + 14, sy + th + 12, r.w - 28, 1, theme::border);
+        if (first > 0) drawText(c, FONT_SMB, sx - 14, sy + th / 2 - 6, "\xE2\x97\x80", theme::old::dim);
+        if (first + shown < n) drawText(c, FONT_SMB, sx + stripW + 4, sy + th / 2 - 6, "\xE2\x96\xB6", theme::old::dim);
+        c.fillRect(r.x + 14, sy + th + 12, r.w - 28, 1, theme::old::border);
         // the card, large, with arrows either side
         const playarea::Item& it = items[size_t(sel_)];
         const int cw = 168, ch = 222, cx = r.x + 46, cy = sy + th + 30;
@@ -549,7 +553,7 @@ public:
         }
         if (!it.kindLine.empty())
             for (const std::string& l : wrapText(FONT_SM, it.kindLine, w)) {
-                drawText(c, FONT_SM, x, y, l, theme::dim);
+                drawText(c, FONT_SM, x, y, l, theme::old::dim);
                 y += FONT_SM.lineHeight + 1;
             }
         y += 8;
@@ -557,7 +561,7 @@ public:
         const std::string body = it.text.empty() ? it.detail : it.text;
         for (const std::string& l : wrapText(FONT_MD, body, w)) {
             if (y + FONT_MD.lineHeight > maxY) {
-                drawText(c, FONT_SM, x, y, "...", theme::dim);
+                drawText(c, FONT_SM, x, y, "...", theme::old::dim);
                 break;
             }
             drawText(c, FONT_MD, x, y, l, theme::text);
@@ -589,7 +593,7 @@ private:
     }
     void arrow(Canvas& c, Rect a, const char* glyph, int dir) {
         hits::addAction(a, [this, dir]() { pending_ = dir; });
-        c.fillRoundRect(a.x, a.y, a.w, a.h, 6, theme::panelHi, 220);
+        c.fillRoundRect(a.x, a.y, a.w, a.h, 6, theme::old::panelHi, 220);
         drawTextAligned(c, FONT_MDB, a.x, a.y + a.h / 2 - FONT_MDB.lineHeight / 2, a.w, Align::Center, glyph, theme::gold);
     }
     void hints(Canvas& c) {

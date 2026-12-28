@@ -11,11 +11,14 @@
 
 #include "engine/data.h"
 #include "gfx/canvas.h"
+#include "ui/tf_cards.h"
 
 namespace cards {
 // A public or secret objective, face up, filling r (2:3 works best). Small
 // cards show the name only; bigger ones add our short description.
 void objective(Canvas& c, int objective, Rect r, int alpha = 255);
+// the same with its words on it whatever its size (laid out at 150 units and made smaller)
+void objectiveFull(Canvas& c, int objective, Rect r, int alpha = 255);
 // Face down: kind 1 = stage I, 2 = stage II, 3 = secret.
 void objectiveBack(Canvas& c, int kind, Rect r, int alpha = 255);
 
@@ -24,6 +27,8 @@ void objectiveBack(Canvas& c, int kind, Rect r, int alpha = 255);
 void techTile(Canvas& c, int tech, Rect r, int alpha = 255);
 // A full technology card with its name and text (about 3:2 landscape).
 void tech(Canvas& c, int tech, Rect r, int alpha = 255);
+// the same with its words on it whatever its size (laid out at 400 units and made smaller)
+void techFull(Canvas& c, int tech, Rect r, int alpha = 255);
 // Wireframes, fitted into r (centred, keeping their shape) as thin lines in
 // col: a unit's (traced from the board game's unit cards, owner's
 // permission) and a technology's (unit upgrades show their unit, the others
@@ -35,6 +40,8 @@ void techWireframe(Canvas& c, int tech, Rect r, uint32_t col, int alpha = 255);
 // and name; wide cards (380+) also carry both abilities.
 int strategyHeight(int w);
 void strategy(Canvas& c, int card, int x, int y, int w, int alpha = 255);
+// the same with both abilities on it whatever its size: the large card, laid out at 400 units and made smaller
+void strategyFull(Canvas& c, int card, int x, int y, int w, int alpha = 255);
 uint32_t strategyTfColour(int card);  // (0.89.0) the Twilight's Fall cards' colours (Lux red .. Aeterna pink)
 
 // A control token: a starry disc, a glow in the player's colour and the
@@ -51,6 +58,8 @@ void commandToken(Canvas& c, int faction, uint32_t colour, int cx, int cy, int w
 
 // An exploration card back: deck 0 cultural, 1 hazardous, 2 industrial, 3 frontier.
 void exploreBack(Canvas& c, int deck, Rect r, int alpha = 255);
+// A card's face made small for a shelf of them (laid out at its own size, drawn once, kept): it fits in r, at its top; returns where.
+Rect small(Canvas& c, tfcards::Kind k, const tfcards::Face& f, Rect r, uint32_t now, int alpha = 255);
 // The back of an action card (0.33.1: the owner's picture, art/action_back-*.png; drawn in its place if missing)
 void preloadPictures();  // (0.91.x) the card back pictures read now (thread-safe: the preload thread calls it)
 void actionBack(Canvas& c, Rect r, int alpha = 255);

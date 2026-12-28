@@ -129,6 +129,7 @@ std::string checkLandPlan(const Game& g, int p, int sys, const std::vector<int>&
     const int mask = spec.typeMask ? spec.typeMask : ((1 << int(UnitType::Infantry)) | (1 << int(UnitType::Mech)));
     int used[kUnitTypes] = {};
     int onMust = 0;
+    std::map<int, int> inf;  // planet -> infantry landing
     std::map<int, std::pair<int, int>> perPlanet;  // planet -> (ground forces, fighters) landing (Matriarch)
     for (size_t i = 0; i < data.size(); i += 3) {
         int pl = data[i], t = data[i + 1], k = data[i + 2];
@@ -145,6 +146,7 @@ std::string checkLandPlan(const Game& g, int p, int sys, const std::vector<int>&
         if (!spec.bombard && s.custodians && !g.custodiansRemoved && !std::strcmp(kPlanets[g.planets[pl].def].key, "mr"))
             return "Remove the custodians token before landing on Mecatol Rex.";
         used[t] += k;
+        if (t == int(UnitType::Infantry)) inf[pl] += k;
         if (pl == spec.mustLand) onMust += k;
         if (t == int(UnitType::Fighter)) perPlanet[pl].second += k;
         else perPlanet[pl].first += k;
@@ -161,6 +163,10 @@ std::string checkLandPlan(const Game& g, int p, int sys, const std::vector<int>&
         for (auto& e : perPlanet)
             if (e.second.second > 0 && e.second.first == 0)
                 return "Fighters can only land together with ground forces (Matriarch).";
+    for (size_t i = 0; i + 1 < spec.commits.size(); i += 2)  // (fixes 66, GitHub #50: Impactor I)
+        if (inf[spec.commits[i]] < spec.commits[i + 1])
+            return std::to_string(spec.commits[i + 1]) + " infantry bombarded " + std::string(kPlanets[g.planets[size_t(spec.commits[i])].def].name) +
+                   ": they must land there (Impactor I).";
     if (spec.mustLand >= 0 && onMust == 0)
         return "You removed the custodians token, so at least 1 ground force must land on " +
                std::string(kPlanets[g.planets[spec.mustLand].def].name) + ".";
@@ -319,6 +325,11 @@ std::string checkMovePlanCore(const Game& g, int p, int active, const std::vecto
     int caracasUsed[2] = {0, 0};                   // (0.89.88) Caracas: destroyers / cruisers given capacity 1, counted
     std::map<int, int> vogulUsed;  // Eye of Vogul: system * 16 + type -> ships moved that way
     const int topMove = g.fx.mendosa && p == g.activePlayer ? maxShipMove(g) : 0;  // Captain Mendosa
+    // (fixes 67) the ship he would save the most +move for: used when the boosts don't go round
+    struct {
+        int save = 0, gain = 0, carrier = -1, sys = -1;
+        UnitType t = UnitType::Fighter;
+    } mendosaFor;
     // 0.44.2 (fixes >= 7, tester: "with Fighter II the game always assumes they fly on their own - I cannot carry them"):
     // fighters that reach the system only with Gravity Drive's +1 are carried when a moving ship can take them, instead
     // of each using up the +1 (which the carrier needed)
@@ -347,6 +358,29 @@ std::string checkMovePlanCore(const Game& g, int p, int active, const std::vecto
             const std::vector<int>* route = routeOf(sys);
             std::string routeWhy;
             Reach r = route ? shipReachVia(g, p, sys, *route, active, ut, bmax, &routeWhy) : shipReach(g, p, sys, active, ut, bmax);
+            // (fixes 66, GitHub #43) the Eye of Vogul: the ships picked for it come first and need nothing else; any more of the same kind
+            // from there go the usual way (they were refused together)
+            if (g.fixes >= 66 && (r.vogul || !r.ok || r.needsBonus || r.viaRift)) {
+                const int eye = std::min(k, std::max(0, vogulShips(g, p, sys, ut) - vogulUsed[sys * 16 + t]));
+                if (eye > 0) {
+                    vogulUsed[sys * 16 + t] += eye;
+                    if (eye == k) {
+                        r = Reach();
+                        r.ok = true;
+                    } else {
+                        if (!route) r = shipReachNoVogul(g, p, sys, active, ut, bmax);
+                        if (!r.ok && ut != UnitType::Fighter)
+                            return std::string("The Eye of Vogul only brings the ships picked for it from ") + sysLabel(g, sys) + ".";
+                        k -= eye;
+                        const int capE = std::max(0, int(unitDef(g, p, ut).capacity));  // (those the Eye brings carry too)
+                        if (capE > 0) {
+                            capacity += eye * capE;
+                            carriers.push_back({sys, ut, eye, 0});
+                        }
+                    }
+                }
+            }
+            int viaMendosa = 0;  // (fixes 67) how much further he brings it: also to what it picks up on the way
             if (!r.ok && topMove > 0 && ut != UnitType::Fighter) {
                 int mv = moveValue(g, p, sys, ut);
                 if ((mv > 0 || zeroMoveShip(g, p, ut)) && mv < topMove) {  // (fixes 50: Twilight's Fall's move-0 war sun too)
@@ -354,6 +388,11 @@ std::string checkMovePlanCore(const Game& g, int p, int active, const std::vecto
                     if (r.ok) {
                         mendosaUsed += k;
                         r.needsBonus = false;
+                        if (g.fixes >= 67) {
+                            const int more = std::max(0, int(r.bonus) - (topMove - mv));  // (a +move on top of him)
+                            bonusUsed += k * more;
+                            viaMendosa = topMove - mv + more;
+                        }
                     }
                 }
             }
@@ -391,6 +430,15 @@ std::string checkMovePlanCore(const Game& g, int p, int active, const std::vecto
                 } else {
                     bonusUsed += k * need;
                 }
+                const int gain = topMove > 0 && g.fixes >= 67 ? mendosaGain(g, p, sys, ut) : 0;
+                const int save = gain > 0 ? (boosted < k ? need : need - 1) - std::max(0, need - gain) : 0;
+                if (save > mendosaFor.save) {
+                    mendosaFor.save = save;
+                    mendosaFor.gain = gain;
+                    mendosaFor.sys = sys;
+                    mendosaFor.t = ut;
+                    mendosaFor.carrier = k == 1 && unitDef(g, p, ut).capacity > 0 ? int(carriers.size()) : -1;  // (the next one in)
+                }
             }
             // Rift Engines (Axis, 0.43.0 D113): the +2 belongs to the one ship that went through the rift
             if (k > 1 && g.fixes >= 2 && g.fx.dsRiftOwner == p && t == g.fx.dsRiftType && sys == g.fx.dsRiftSys && !route &&
@@ -402,7 +450,7 @@ std::string checkMovePlanCore(const Game& g, int p, int active, const std::vecto
                 !shipReachNoRift(g, p, sys, active, ut, bmax).ok)
                 return std::string("The Wraith Engine moves one ship only: move just 1 ") + unitTypeName(ut) + " from " + sysLabel(g, sys) +
                        " (the others can't reach the active system).";
-            if (r.vogul) {
+            if (r.vogul && g.fixes < 66) {
                 vogulUsed[sys * 16 + t] += k;
                 if (vogulUsed[sys * 16 + t] > vogulShips(g, p, sys, ut))
                     return std::string("The Eye of Vogul only brings the ships picked for it from ") + sysLabel(g, sys) + ".";
@@ -435,7 +483,7 @@ std::string checkMovePlanCore(const Game& g, int p, int active, const std::vecto
             if (cap > 0 || extra > 0) {
                 capacity += (k - boosted) * cap + extra;
                 mechOnly += boosted * cap;
-                carriers.push_back({sys, ut, k, need});
+                carriers.push_back({sys, ut, k, std::max(need, viaMendosa)});
             }
         }
     }
@@ -474,6 +522,16 @@ std::string checkMovePlanCore(const Game& g, int p, int active, const std::vecto
         if (g.fixes >= 18) return travelCostNoRoll(g, p, from, via) + travelCostNoRoll(g, p, via, active);
         return travelCost(g, p, from, via) + travelCost(g, p, via, active);
     };
+    // (fixes 67) more +move wanted than there is: Captain Mendosa takes one of those ships
+    auto mendosaHelps = [&]() {
+        if (bonusUsed <= boostShips(g, p) || mendosaUsed > 0 || mendosaFor.save <= 0) return;
+        mendosaUsed = 1;
+        bonusUsed -= mendosaFor.save;
+        if (mendosaFor.carrier >= 0 && mendosaFor.carrier < int(carriers.size())) {
+            Mover& m = carriers[size_t(mendosaFor.carrier)];
+            if (m.sys == mendosaFor.sys && m.t == mendosaFor.t) m.need = std::max(m.need, mendosaFor.gain);
+        }
+    };
     for (const BoostFighters& b : boostFighters) {  // carried as far as there's room and a ship passing them, the rest fly
         bool served = false;
         for (const Mover& m : carriers) {
@@ -498,8 +556,12 @@ std::string checkMovePlanCore(const Game& g, int p, int active, const std::vecto
         }
         bonusUsed += (b.k - take) * b.need;
     }
+    mendosaHelps();
     if (bonusUsed > boostShips(g, p)) {
         const int b = boostShips(g, p);  // (0.44.7: the real number - and not "Gravity Drive" when it isn't Gravity Drive)
+        if (topMove > 0 && g.fixes >= 67)
+            return std::string(tfOn(g) ? "Captain's Genome" : "Captain Mendosa") + " speeds up 1 ship" +
+                   (b <= 0 ? std::string(": the others can't get here.") : " and " + std::to_string(b) + (b == 1 ? " other" : " others") + " can move 1 further: that's not enough for all of these.");
         if (b == 1 && ownsTechKey(g, p, "gd")) return "Gravity Drive can only boost one ship.";
         return b <= 0 ? std::string("None of these ships can move 1 further.")
                       : "Only " + std::to_string(b) + (b == 1 ? " ship" : " ships") + " can move 1 further.";
@@ -582,6 +644,18 @@ std::string checkMovePlanCore(const Game& g, int p, int active, const std::vecto
                 break;
             }
         }
+        if (!served && viaBoost < 0 && v13 && g.fixes >= 67 && topMove > 0 && mendosaUsed == 0)  // (fixes 67) the detour with Captain Mendosa
+            for (size_t mi = 0; mi < carriers.size() && !served; ++mi) {
+                Mover& m = carriers[mi];
+                const int gain = mendosaGain(g, p, m.sys, m.t);
+                if (gain <= 0 || routeOf(m.sys) || !passableFor(g, p, src)) continue;
+                const int more = std::max(0, legs(m.sys, src) - moveValue(g, p, m.sys, m.t) - gain);
+                if (more > bmax) continue;
+                served = true;
+                mendosaUsed = 1;
+                bonusUsed += more;
+                if (m.k == 1) m.need = std::max(m.need, gain + more);
+            }
         if (!served && viaBoost >= 0) {  // one ship of that group makes the detour with the boosts
             served = true;
             bonusUsed += extraNeed;
@@ -589,6 +663,7 @@ std::string checkMovePlanCore(const Game& g, int p, int active, const std::vecto
         }
         if (!served) return "No moving ship with capacity starts in or passes through " + sysLabel(g, src) + ".";
     }
+    mendosaHelps();
     if (v13 && bonusUsed > boostShips(g, p)) {
         const int b = boostShips(g, p);
         return b <= 0 ? std::string("None of these ships can move further (a pick-up on the way needs it).")
@@ -910,6 +985,13 @@ void Rules::landEvent(int p, int sys, int pl, UnitType t, int sum, const std::st
     E.emit(std::move(e));
 }
 
+// (0.91.75, GitHub #51: "have the Res/Inf Values of each planet listed like how they are in the window for resolving diplo's effect") a list
+// of planets says what each is worth, where it says nothing else
+static void planetWorth(const Game& g, std::vector<Option>& opts) {
+    for (Option& o : opts)
+        if (o.detail.empty() && o.id >= 0 && o.id < int(g.planets.size()) && !g.planets[size_t(o.id)].destroyed)
+            o.detail = std::to_string(planetResources(g, o.id)) + " res / " + std::to_string(planetInfluence(g, o.id)) + " inf";
+}
 int Rules::pick(int p, Tag tag, const std::string& prompt, std::vector<Option> opts, const std::string& context,
                 bool onMap, bool onPlanets) {
     if (p == kNeutral) {  // Thunder's Edge: neutral units make no decisions (the rare one is the first that fits)
@@ -926,6 +1008,7 @@ int Rules::pick(int p, Tag tag, const std::string& prompt, std::vector<Option> o
     d.options = std::move(opts);
     d.onMap = onMap;
     d.onPlanets = onPlanets;
+    if (onPlanets) planetWorth(G, d.options);
     d.onSpots = spotPick_;
     d.card = curCard_;
     d.agenda = curAgenda_;
@@ -964,6 +1047,7 @@ std::vector<int> Rules::pickMany(int p, Tag tag, const std::string& prompt, std:
     d.minPick = minPick;
     d.maxPick = maxPick;
     d.onPlanets = onPlanets;
+    if (onPlanets) planetWorth(G, d.options);
     d.card = curCard_;
     d.agenda = curAgenda_;
     d.explore = curExplore_;

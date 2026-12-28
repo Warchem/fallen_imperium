@@ -247,6 +247,19 @@ void release() {
 
 void draw(Canvas& c, uint32_t now, float pan, float sky) {
     if (!load()) return;
+    // (0.91.71, the owner: "The main menu background for the Classic tileset in the main menu is not full screen") the whole
+    // screen, not just the centred 4:3 view, as the other title backdrops do (unless the caller narrowed the clip itself)
+    struct Whole {
+        Canvas& c;
+        Rect old;
+        bool set;
+        explicit Whole(Canvas& cc) : c(cc), old(cc.clip()), set(cc.clipIsView()) {
+            if (set) c.setClip(Rect{-c.viewX(), 0, c.fullWidth(), c.height()});
+        }
+        ~Whole() {
+            if (set) c.setClip(old);
+        }
+    } whole(c);
     State& s = st();
     if (s.pw != c.pw() || s.ph != c.ph()) build(c);
     if (s.layer.empty()) return;

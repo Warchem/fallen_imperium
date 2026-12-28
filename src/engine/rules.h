@@ -143,6 +143,7 @@ struct LandSpec {
     std::vector<int> targets;  // allowed planets (empty = every planet in the system)
     int mustLand = -1;         // planet that must receive at least 1 unit (custodians)
     bool bombard = false;
+    std::vector<int> commits;  // (fixes 66) planet, infantry, ...: at least so many infantry must land there (Impactor I)
 };
 
 // Waypoints (0.56.0, owner): a move plan may carry the route the player chose for the ships moving out of a system -

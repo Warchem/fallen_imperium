@@ -9,6 +9,7 @@ enum class Btn : int {
     L1, R1, L2, R2,
     Select, Start, Menu,
     Power, VolUp, VolDown,
+    Nego, Sheet, Rules,  // (the PC interface revamp) keyboard only: Negotiations (N), Faction overview (F), Rules Reference (F1)
     Count,
     None = -1
 };

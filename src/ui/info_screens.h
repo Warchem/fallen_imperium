@@ -32,6 +32,7 @@ public:
     virtual int pick(const Input& in) = 0;
     virtual void paint(Canvas& c, uint32_t now) = 0;
     virtual bool detailOpen() const = 0;
+    virtual void setSkip(bool) {}  // the question can be declined (X)
 };
 std::unique_ptr<ResearchPick> makeResearchPick(const ti::Game& g, int player, const std::vector<int>& techs,
                                                const std::vector<std::string>& notes, const std::string& prompt);

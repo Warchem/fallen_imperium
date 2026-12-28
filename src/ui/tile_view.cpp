@@ -1,4 +1,6 @@
 #include "ui/battle_fx.h"
+
+#include "gfx/look.h"
 #include "ui/superweapon_ui.h"
 #include "ui/pharadn_ui.h"
 #include "ui/tile_view.h"
@@ -713,6 +715,7 @@ static void planetPlace(int np, int i, bool nexus, bool mecatol, float R, float&
 }
 
 void draw(Canvas& c, const Game& g, int sys, Rect area, uint32_t now, const CombatShow* combat) {
+    const look::Classic classic;  // (our own design, whatever the interface looks like)
     if (sys < 0 || sys >= int(g.systems.size())) return;
     const SystemState& s = g.systems[size_t(sys)];
     const SystemDef& d = s.d();
@@ -892,7 +895,7 @@ void draw(Canvas& c, const Game& g, int sys, Rect area, uint32_t now, const Comb
         // name, resources / influence, specialty, legendary, attachments
         const int ly = int(py - pr) - 30;
         drawTextAligned(c, FONT_SMB, int(px) - 70, ly, 140, Align::Center, fitText(FONT_SMB, pd.name, 138),
-                        ps.exhausted ? theme::dim : theme::text);
+                        ps.exhausted ? theme::old::dim : theme::text);
         const int iy = ly + 22;
         drawResourceIcon(c, int(px) - 11, iy, 16, planetResources(g, pl), FONT_XS, false);
         drawResourceIcon(c, int(px) + 11, iy, 16, planetInfluence(g, pl), FONT_XS, true);
@@ -1056,7 +1059,7 @@ void draw(Canvas& c, const Game& g, int sys, Rect area, uint32_t now, const Comb
                 x += dw + gap;
             }
             drawTextAligned(c, FONT_XS, int(side == 0 ? cx - halfW : cx), y + dw + 1, int(halfW), Align::Center,
-                            std::to_string(last->hits) + (last->hits == 1 ? " hit" : " hits"), last->hits ? theme::green : theme::dim);
+                            std::to_string(last->hits) + (last->hits == 1 ? " hit" : " hits"), last->hits ? theme::green : theme::old::dim);
         }
         if (combat->ended && !combat->result.empty()) {
             const int w = int(R * 1.3f);
@@ -1078,7 +1081,7 @@ void draw(Canvas& c, const Game& g, int sys, Rect area, uint32_t now, const Comb
             drawSlots(c, g, slots, at, false, now);
             ladyLordCaptions(c, g, sys, slots, at);
         } else if (spaceOnly && !d.anomalies && !wormholesOf(g, sys)) {
-            drawTextAligned(c, FONT_SM, int(cx - halfW), int(cy + R * 0.4f), int(2 * halfW), Align::Center, "Empty space", theme::faint);
+            drawTextAligned(c, FONT_SM, int(cx - halfW), int(cy + R * 0.4f), int(2 * halfW), Align::Center, "Empty space", theme::old::faint);
         }
     }
 

@@ -1,5 +1,7 @@
 #include "ui/dice.h"
 
+#include "gfx/look.h"
+
 #include <algorithm>
 #include <cmath>
 #include <string>
@@ -47,6 +49,7 @@ void edges(Canvas& c, const Xf& t, const float (*p)[2], int n, uint32_t col, flo
 }  // namespace
 
 void drawD10(Canvas& c, float cx, float cy, float size, int value, bool hit, float spin, int faction, int alpha) {
+    const look::Classic classic;  // (our own design, whatever the interface looks like)
     if (alpha <= 0) return;
     const bool rolling = spin >= 0.f;
     Xf t{cx, cy, size, 1.f, 0.f, 1.f};
@@ -127,6 +130,7 @@ bool Timing::settled(uint32_t now, int n) const { return n <= 0 || spin(now, n -
 
 int drawRoll(Canvas& c, float cx, float bottom, float size, int perRow, const std::vector<int8_t>& values, const std::vector<int8_t>& need,
              int faction, const Timing& t, uint32_t now) {
+    const look::Classic classic;  // (our own design, whatever the interface looks like)
     const int a = t.alpha(now);
     const int n = int(values.size());
     if (a <= 0 || n == 0) return 0;

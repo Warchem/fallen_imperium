@@ -10,6 +10,7 @@
 #include "engine/query.h"
 #include "gfx/font.h"
 #include "ui/hits.h"
+#include "ui/holo.h"
 #include "ui/icons.h"
 #include "ui/pcolors.h"
 #include "ui/theme.h"
@@ -310,7 +311,8 @@ Recap build(const Game& g, const Chronicle& c, int me) {
 std::vector<Row> rows(const Game& g, const Recap& r, int width) {
     std::vector<Row> out;
     auto wrapped = [&](const std::string& text, uint32_t col, int indentW, int player) {
-        for (const std::string& l : wrapText(FONT_SM, text, width - indentW)) out.push_back(Row{l, col, 2, player});
+        bool cont = false;
+        for (const std::string& l : wrapText(FONT_SM, text, width - indentW)) out.push_back(Row{l, col, 2, player, cont}), cont = true;
     };
     if (!r.aimed.empty()) {
         out.push_back(Row{"AIMED AT YOU", theme::red, 0, -1});
@@ -543,7 +545,7 @@ void drawChart(Canvas& c, const Game& g, const Summary& s, Rect R, int you) {
     int top = std::max(1, g.vpGoal);
     for (const auto& v : s.vp)
         for (int x : v) top = std::max(top, x);
-    const int L = R.x + 30, T = R.y + 12, W = R.w - 44, H = R.h - 36;
+    const int L = R.x + 30, T = R.y + 12, W = R.w - (holo::on() ? 58 : 44), H = R.h - 36;
     auto X = [&](int r) { return float(L) + float(W) * float(r) / float(rounds); };
     auto Y = [&](int v) { return float(T + H) - float(H) * float(v) / float(top); };
     for (int v = 0; v <= top; v += top > 12 ? 4 : 2) {
@@ -570,9 +572,126 @@ void drawChart(Canvas& c, const Game& g, const Summary& s, Rect R, int you) {
         }
     }
 }
+
+// (the PC interface) the story over the whole width: the points beside the key moments, the players beside the awards; one under the
+// other on a narrow screen
+static void drawSummaryPc(Canvas& c, const Game& g, const Summary& s, int page, int you) {
+    const int w = g.winner;
+    const std::string who = w >= 0 ? (w == you ? "Your victory" : playerName(g, w) + " wins") : "Game over";
+    const Rect in = holo::page(c, "The game's story", who + " \xC2\xB7 " + count(std::max(1, g.round), "round", "rounds"), 830);
+    const bool wide = in.w >= 740;
+    // the two pages
+    int tx = in.x + 14;
+    for (int i = 0; i < kSummaryPages; ++i) {
+        const char* const t = i == 0 ? "The story" : "The players";
+        const Rect r{tx, in.y + 9, capsWidth(FONT_CAP, t, 1.2f) + 20, 21};
+        holo::button(c, r, "", "", i == page ? holo::Btn_::On : holo::Btn_::Plain);
+        drawCaps(c, FONT_CAP, r.x + 10, r.y + (21 - FONT_CAP.lineHeight) / 2, t, i == page ? theme::text : theme::dim, 1.2f);
+        if (i != page) hits::addButton(r, Btn::Right);
+        tx += r.w + 5;
+    }
+    const int top = in.y + 42, bottom = in.y + in.h - 10, x0 = in.x + 14, W = in.w - 28;
+    if (page == 0) {
+        const int cw = wide ? W * 54 / 100 : W, ch = wide ? bottom - top - 18 : 168;
+        holo::label(c, x0, top, "Victory points by round", true);
+        drawChart(c, g, s, Rect{x0, top + 18, cw, ch}, you);
+        const int mx = wide ? x0 + cw + 22 : x0, mw = wide ? W - cw - 22 : W;
+        int y = wide ? top : top + 18 + ch + 10;
+        holo::label(c, mx, y, "Key moments", true);
+        y += 18;
+        const int last = bottom - 16 * int(std::min<size_t>(2, s.career.size()));
+        for (const Moment& m : s.moments) {
+            const uint32_t col = seated(g, m.player) ? colourOf(g, m.player) : theme::text;
+            const std::string round = m.round > 0 ? "Round " + std::to_string(m.round) : "";
+            if (wide) {
+                const std::vector<std::string> ls = wrapText(FONT_SM, m.text, mw - 14);
+                const int h = 18 + 16 * int(ls.size()) + 8;
+                if (y + h > last + 8) break;
+                c.fillRect(mx, y + 1, 3, h - 10, seated(g, m.player) ? colourOf(g, m.player) : holo::tint());
+                drawText(c, FONT_SMB, mx + 10, y, m.title, holo::trim());
+                drawTextAligned(c, FONT_XS, mx, y + 2, mw, Align::Right, round, theme::faint);
+                for (size_t k = 0; k < ls.size(); ++k) drawText(c, FONT_SM, mx + 10, y + 18 + int(k) * 16, ls[k], col);
+                y += h;
+            } else {
+                const std::vector<std::string> ls = wrapText(FONT_SM, m.text, mw - 170);
+                if (y + 8 + 16 * int(ls.size()) > last + 6) break;
+                drawText(c, FONT_SMB, mx, y, m.title, holo::trim());
+                drawText(c, FONT_XS, mx + 118, y + 2, round, theme::faint);
+                for (size_t k = 0; k < ls.size(); ++k) drawText(c, FONT_SM, mx + 170, y + int(k) * 16, ls[k], col);
+                y += 8 + 16 * int(ls.size());
+            }
+        }
+        if (s.moments.empty()) drawText(c, FONT_SM, mx, y, "A quiet game: no battles, no change of lead.", theme::dim);
+        for (size_t k = 0; k < s.career.size() && k < 2; ++k)
+            drawText(c, FONT_SM, mx, last + 2 + int(k) * 16, fitText(FONT_SM, s.career[k], mw), k == 0 ? holo::trim() : theme::text);
+    } else {
+        std::vector<int> order;
+        for (int p = 0; p < g.numPlayers; ++p) order.push_back(p);
+        std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return g.players[size_t(a)].vp > g.players[size_t(b)].vp; });
+        const int tw = wide ? W * 66 / 100 : W, nameW = wide ? 150 : 158, cols = 8;
+        static const char* const kHead[8] = {"VP", "Planets", "Battles", "Destroyed", "Lost", "Trade goods", "Deals", "Promises"};
+        static const char* const kShort[8] = {"VP", "Planets", "Battles", "Destr.", "Lost", "TG", "Deals", "Promises"};
+        auto colX = [&](int i) { return x0 + nameW + (tw - nameW) * i / cols; };
+        const int cellW = (tw - nameW) / cols;
+        bool full = true;
+        for (const char* h : kHead) full = full && textWidth(FONT_XS, h) <= cellW - 2;
+        for (int i = 0; i < cols; ++i) drawTextAligned(c, FONT_XS, colX(i), top, cellW, Align::Center, full ? kHead[i] : kShort[i], holo::tintText());
+        int y = top + 18;
+        const int rowH = wide ? std::min(38, (bottom - 40 - y) / std::max(1, g.numPlayers)) : g.numPlayers > 6 ? 23 : 28;
+        for (int p : order) {
+            const PlayerStats& st = s.stats[size_t(p)];
+            const Rect r{x0, y, tw, rowH - 2};
+            if (p == you) holo::row(c, r, false);
+            c.fillRect(r.x, r.y, 4, r.h, colourOf(g, p));
+            const int ty = r.y + (r.h - FONT_SMB.lineHeight) / 2;
+            drawFactionIcon(c, g.players[size_t(p)].faction, r.x + 9, r.y + r.h / 2 - 9, 18);
+            drawText(c, FONT_SMB, r.x + 32, ty, fitText(FONT_SMB, playerName(g, p) + (p == you ? " (you)" : ""), nameW - 34), colourOf(g, p));
+            auto cell = [&](int i, const std::string& v, uint32_t col = theme::text) { drawTextAligned(c, FONT_SMB, colX(i), ty, cellW, Align::Center, v, col); };
+            cell(0, std::to_string(g.players[size_t(p)].vp), p == w ? holo::trim() : theme::text);
+            cell(1, std::to_string(st.planets));
+            cell(2, std::to_string(st.battlesWon) + "-" + std::to_string(st.battlesLost));
+            cell(3, std::to_string(st.killed));
+            cell(4, std::to_string(st.lost));
+            cell(5, std::to_string(st.tg));
+            cell(6, std::to_string(st.deals));
+            cell(7, std::to_string(st.kept) + "/" + std::to_string(st.broken), st.broken > st.kept ? theme::red : theme::text);
+            holo::rule(c, x0, x0 + tw, y + rowH - 1, 40);
+            y += rowH;
+        }
+        for (const std::string& l : wrapText(FONT_XS, std::string("Battles: won-lost \xC2\xB7 Destroyed: their units you destroyed") + (full ? "" : " \xC2\xB7 TG: trade goods gained") + " \xC2\xB7 Promises: kept/broken", tw))
+            drawText(c, FONT_XS, x0, y + 4, l, theme::faint), y += 13;
+        const int ax = wide ? x0 + tw + 20 : x0, aw = wide ? W - tw - 20 : W;
+        int ay = wide ? top : y + 10;
+        holo::label(c, ax, ay, "Awards", true);
+        ay += 18;
+        const int across = wide ? 1 : 2, bw = (aw - (across - 1) * 8) / across;
+        int row = ay, high = 0;
+        for (size_t k = 0; k < s.awards.size(); ++k) {
+            const Award& a = s.awards[k];
+            const int bx = ax + int(k) % across * (bw + 8);
+            if (int(k) % across == 0) row += high, high = 0;
+            const int ind = 10 + 20 * int(a.players.size());
+            std::string names;
+            for (size_t q = 0; q < a.players.size(); ++q) names += (q ? " & " : "") + playerName(g, a.players[q]);
+            const std::vector<std::string> ls = wrapText(FONT_XS, names + " \xC2\xB7 " + a.why, bw - ind - 8);
+            const int bh = 24 + 13 * int(ls.size());
+            if (row + bh > bottom) break;
+            holo::glass(c, Rect{bx, row, bw, bh}, 1, 0, 200, false);
+            for (size_t q = 0; q < a.players.size(); ++q) drawFactionIcon(c, g.players[size_t(a.players[q])].faction, bx + 6 + int(q) * 20, row + bh / 2 - 9, 18);
+            drawText(c, FONT_SMB, bx + ind, row + 3, a.title, holo::trim());
+            for (size_t q = 0; q < ls.size(); ++q) drawText(c, FONT_XS, bx + ind, row + 20 + int(q) * 13, ls[q], theme::text);
+            high = std::max(high, bh + 5);
+        }
+        if (s.awards.empty()) for (const std::string& l : wrapText(FONT_SM, "No awards: a peaceful game with nothing to count.", aw)) drawText(c, FONT_SM, ax, ay, l, theme::dim), ay += 16;
+    }
+}
 }  // namespace
 
 void drawSummary(Canvas& c, const Game& g, const Summary& s, int page, int you) {
+    if (holo::on()) {
+        drawSummaryPc(c, g, s, page, you);
+        return;
+    }
     const Rect P{12, 10, 616, 430};
     drawPanel(c, P, theme::panel, theme::gold, 12, 248);
     const int w = g.winner;

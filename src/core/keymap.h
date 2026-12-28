@@ -25,6 +25,7 @@ enum Key : int {
 enum Act : int {
     Up, Down, Left, Right, A, B, X, Y, L1, R1, L2, R2, Select, Start, Menu,  // = Btn
     CamUp, CamDown, CamLeft, CamRight, CamFast,
+    Nego, Sheet, Rules,  // (the PC interface revamp) Negotiations, Faction overview, Rules Reference - Btn::Nego ..
     ActCount
 };
 

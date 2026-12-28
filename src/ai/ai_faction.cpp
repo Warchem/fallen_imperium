@@ -2172,7 +2172,7 @@ bool aiFactionAnswer(const Game& g, const Decision& d, Rng& rng, Answer& out) {
                 std::vector<int> ids;
                 for (const Option& o : d.options)
                     if (o.id >= 0) ids.push_back(o.id);
-                std::stable_sort(ids.begin(), ids.end(), [&](int a, int b) { return stackAt(a / 64) > stackAt(b / 64); });
+                std::stable_sort(ids.begin(), ids.end(), [&](int a, int b) { return stackAt(a / unitPickStep(g)) > stackAt(b / unitPickStep(g)); });
                 out = Answer();
                 for (int id : ids)
                     if (int(out.picks.size()) < d.maxPick) out.picks.push_back(id);

@@ -1,5 +1,7 @@
 #include "gfx/canvas.h"
 
+#include "gfx/look.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -283,7 +285,11 @@ void Canvas::pxRoundRect(int x, int y, int w, int h, int r, uint32_t c, int a) {
     }
 }
 
+// (the PC interface revamp: plates and rows have square corners there - our own cards, drawn under look::Classic, keep theirs)
+static inline int cornerOf(int r) { return r > 2 && look::pc() ? 2 : r; }
+
 void Canvas::fillRoundRect(int x, int y, int w, int h, int r, uint32_t c, int a) {
+    r = cornerOf(r);
     if (one_) {
         pxRoundRect(x + ox_, y, w, h, r, c, a);
         return;
@@ -327,6 +333,7 @@ void Canvas::pxFrameRoundRect(int x, int y, int w, int h, int r, int t, uint32_t
 }
 
 void Canvas::frameRoundRect(int x, int y, int w, int h, int r, uint32_t c, int t, int a) {
+    r = cornerOf(r);
     if (one_) {
         if (std::max(0, std::min(r, std::min(w, h) / 2)) == 0) {
             frameRect(x, y, w, h, c, t, a);

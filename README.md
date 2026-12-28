@@ -4,7 +4,7 @@ An unofficial fan-made digital version of **Twilight Imperium 4th Edition** for 
 (Linux), played against computer opponents (3 to 8 players, or hot-seat with friends). It began on the Miyoo Mini
 Plus handheld, which still gets a build now and then (the latest: **0.91.69**).
 
-**Current version: 0.91.69 (Beta).** Downloads are on the [Releases](../../releases) page.
+**Current version: 0.91.75 (Beta).** Downloads are on the [Releases](../../releases) page.
 
 > Unofficial fan project. Twilight Imperium is a trademark of Fantasy Flight Games; this project is not
 > affiliated with or endorsed by Fantasy Flight Games or Asmodee. It is free and not for sale.
@@ -49,6 +49,9 @@ Plus handheld, which still gets a build now and then (the latest: **0.91.69**).
   maps it, in vector light) and **Cosmic Hatred** (a blood-red engraving); animated space and ground battles; galaxy
   drafting; mouse, keyboard and controller support. Classic tileset art (c) Fantasy Flight Games, supplied by Async,
   redesigned by Warchem.
+- **A screen made for the PC** (Windows and the Steam Deck): metal frames, hologram panels and a console with the
+  actions of the moment. N opens Negotiations, F the faction overview, F1 the Rules Reference, Tab shows the map. Every
+  key can be changed, and the key pictures on the screen follow.
 - **Fog of war** (Game options): a handicap for the people at the table - you see only what your units can see.
 - Animated pixel cards for every public objective and relic, by Mobiusuchronic.
 - An animated opening: the name written in the Lazaxian alphabet, then Mecatol Rex at dawn behind the title
@@ -60,6 +63,16 @@ Plus handheld, which still gets a build now and then (the latest: **0.91.69**).
 The full list, version by version, is in `GUIDE.txt` (in the download, and `package/README.txt` here). Games
 started with an older version keep their own rules, so old saves replay exactly as before.
 
+- **0.91.75 - the new look, and the GitHub reports #41-#51.** Every screen is new on Windows and the Steam Deck: the
+  title, New Game, the Career, online games, the map, the strategy cards, voting, research, combat, negotiations, your
+  cards, the faction overview, the Rules Codex, options and the end of the game. The Classic tileset's skies were painted
+  again (#44, #49). Computer players keep Bribery, Distinguished Councilor and Ancient Burial Sites until they do
+  something (#42). Fixed rules: the Eye of Vogul next to a move boost (#43), the frontier token under Thunder's Edge (#45),
+  a mech with Foresight or Field Marshal Mercer (#48), Impactor I's landing (#50), and Captain Mendosa next to Gravity
+  Drive. Lists of planets show what each is worth (#51). A Career win reads 1st (#47), and the Zelian hero's log line
+  names the right system (#41).
+- **0.91.71 - the title screen uses the whole widescreen.** No black bars beside the Classic title, and Credits,
+  Tutorial and Rules sit in the screen's own corners.
 - **0.91.69 - no freeze on a computer that has been on for weeks.** On a computer that had been running for 25 to 50
   days without a restart, a game froze at its first event (#40, fixed by nellthu).
 - **0.91.67 - the GitHub reports #31-#38.** The Naalu have their own mech (#31). A skipped cutscene hands the game
@@ -219,9 +232,9 @@ printed text.
 - **Windows:** unzip `TI4-Windows-<version>.zip` and run `TwilightImperium.exe`.
 - **Steam Deck / Linux:** unpack `TI4-SteamDeck-<version>.tar.gz` and run `TwilightImperium.sh` (on the Deck you
   can add it to Steam as a non-Steam game). See `README.txt` inside the download.
-- **Miyoo Mini Plus (OnionOS):** unzip `TI4-Miyoo-0.91.59.zip` onto the SD card (it goes into
+- **Miyoo Mini Plus (OnionOS):** unzip `TI4-Miyoo-0.91.69.zip` onto the SD card (it goes into
   `App/TwilightImperium`, over the old folder - your saves are kept in it) and start it from the Apps list. The
-  handheld gets a build now and then; 0.91.59 has every fix since 0.91.17.
+  handheld gets a build now and then; 0.91.69 has every fix since 0.91.17.
 - `GUIDE.txt` (in the download, and `package/README.txt` here) explains the controls and lists what is new in
   each version.
 
@@ -254,6 +267,7 @@ The Miyoo Mini Plus build: `make toolchain && make package` (dist/TI4-Miyoo-<ver
   Cacotopos (after Blarknob's Monuments) and **Blue Reverie** by TacticBlue.
 - Card art: the public objective and relic cards by **Mobiusuchronic** (also the project's playtester); card
   design influence by **Cacotopos**.
-- DejaVu fonts (Bitstream Vera licence); the Lazaxian font supplied by the project owner.
+- DejaVu fonts (Bitstream Vera licence); Oxanium and Barlow Semi Condensed (SIL Open Font License, texts in
+  `assets/fonts`); the Lazaxian font supplied by the project owner.
 - [stb](https://github.com/nothings/stb) image / truetype (public domain), [minimp3](https://github.com/lieff/minimp3)
   (CC0), SDL2 headers (zlib licence, `third_party/SDL2`), SDL 1.2 headers (LGPL 2.1, `third_party/SDL12`).

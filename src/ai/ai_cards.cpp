@@ -225,6 +225,15 @@ int strategizePick(const Game& g, int p, const Decision& d, bool primary) {
 // ------------------------------------------------------------------ agenda values
 float lawLikeValue(const Game& g, int p, int a);
 
+// (0.91.73, GitHub #42: played at someone without a cultural planet) the votes Ancient Burial Sites takes from q
+int burialVotes(const Game& g, int p, int q) {
+    if (q == p || g.players[size_t(q)].eliminated || isFaction(g, q, "nekro")) return 0;
+    int n = 0;
+    for (int x : controlledPlanets(g, q))
+        if (hasTraitOf(g, x, Trait::Cultural) && !g.planets[size_t(x)].exhausted && !obeliskGuards(g, x, p)) n += std::max(0, voteValue(g, q, x));
+    return n;
+}
+
 // How good outcome o of agenda a would be for player p (rough "victory point" scale).
 float outcomeValue(const Game& g, int p, int a, int o) {
     if ((agKey(a, "covert") || agKey(a, "absol_covert")) && g.covertAgenda >= 0) a = g.covertAgenda;
@@ -746,7 +755,11 @@ float playValue(const Game& g, const Decision& d, int card) {
     if (is("fire_team")) return d.value >= 2 ? 2.f : 0.f;
     if (is("war_machine")) return spendable(g, p, false) >= 3 ? 1.5f : 0.f;
     if (is("stability")) return me.holdsCard(7) || me.holdsCard(0) ? 1.5f : 0.f;
-    if (is("abs")) return 1.f;
+    if (is("abs")) {
+        int most = 0;
+        for (int q = 0; q < g.numPlayers; ++q) most = std::max(most, burialVotes(g, p, q));
+        return most >= 2 ? std::min(1.5f, 0.3f + 0.2f * float(most)) : 0.f;
+    }
     if (is("dp")) return 1.f;
     if (w == Win::AgendaRevealed && is("veto")) {
         float best = -1e9f;
@@ -788,8 +801,13 @@ float playValue(const Game& g, const Decision& d, int card) {
         // a rider costs our vote: only worth it when we're fairly sure
         return conf >= 0.7f ? reward * conf - 0.8f : 0.f;
     }
-    if (is("bribery")) return me.tradeGoods >= 3 ? 0.6f : 0.f;
-    if (is("distinguished")) return 1.5f;
+    // (0.91.73, GitHub #42: both were played for votes that couldn't win) only when the votes change who wins
+    if (is("bribery")) {
+        int n = 0;
+        const float v = aiExtraVotesWorth(g, p, me.tradeGoods, true, &n);
+        return n > 0 ? v - 0.15f * float(n) : 0.f;
+    }
+    if (is("distinguished")) return aiExtraVotesWorth(g, p, 5, false, nullptr);
     if (is("confusing")) return outcomeValue(g, p, g.currentAgenda, p) < -0.5f ? 3.f : 0.f;
     if (is("confounding")) return outcomeValue(g, p, g.currentAgenda, p) > 1.f ? 3.f : 0.f;
     if (is("deadly_plot")) return outcomeValue(g, p, g.currentAgenda, d.value) < -1.5f ? 2.f : 0.f;
@@ -1027,7 +1045,12 @@ Answer cardTarget(const Game& g, const Decision& d) {
         if (is("confusing")) return one(bestBy([&](int q) { return float(g.players[q].vp); }));
         return one(bestBy([&](int q) { return -float(g.players[q].vp); }));
     }
-    if (is("abs") || is("insub") || is("assassin") || is("dp") || is("spy"))
+    if (is("abs"))
+        return one(bestBy([&](int q) {
+            const int n = burialVotes(g, p, q);
+            return n > 0 ? float(n) + 0.5f * float(g.players[size_t(q)].vp) : q == p ? -100.f : -1.f;
+        }));
+    if (is("insub") || is("assassin") || is("dp") || is("spy"))
         return one(bestBy([&](int q) {
             if (q == p) return -100.f;
             float v = float(g.players[q].vp) * 2.f;
@@ -1076,7 +1099,8 @@ Answer cardTarget(const Game& g, const Decision& d) {
     if (is("s_retreat"))
         return one(bestBy([&](int s) { return g.systems[s].home == p ? 10.f : float(g.systems[s].space[p].ships()); }));
     if (is("bribery")) {
-        int n = std::min<int>(g.players[p].tradeGoods, 3);
+        int n = 0;  // just what it takes (0: nothing would change the vote)
+        aiExtraVotesWorth(g, p, g.players[size_t(p)].tradeGoods, true, &n);
         return one(has(d, n) ? n : first(d));
     }
     if (is("f_deployment"))

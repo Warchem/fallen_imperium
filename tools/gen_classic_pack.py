@@ -47,7 +47,6 @@ FS = 1024             # a turning layer, PC
 BIG_PRINTED = 85.0    # printed radius (scan pixels) from which a planet is drawn at Mecatol Rex's size
 
 ASTEROID, NEBULA, SUPERNOVA, RIFT, SCAR = 1, 2, 4, 8, 16
-NO_TOKEN_CUT = {"17", "51", "82a", "82b"}  # (the Creuss gate and Mallice: the wormhole is the tile's own picture)
 
 
 def to_u8(a):
@@ -104,28 +103,34 @@ def fill_corners(rgb, alpha):
     return np.clip(rgb * a[..., None] + est * (1 - a[..., None]), 0, 1)
 
 
+CENTRED = {"41", "43", "81"}  # (a rift or a sun in the tile's middle: only there does the turning layer fit its picture)
+
+
+def sky_stars(rgb, key, anomalies, seed):
+    """where the sharp stars go (3x pixels): scattered as in print, none on rocks, a black hole's disc or a bright cloud"""
+    rng = np.random.default_rng(seed + 11)
+    h, w = rgb.shape[:2]
+    L = gc.lum(rgb)
+    sat = (rgb.max(-1) - rgb.min(-1)) / np.maximum(rgb.max(-1), 0.02)
+    out = []
+    for _ in range(46 if anomalies else 74):
+        x, y = rng.uniform(6, w - 6), rng.uniform(6, h - 6)
+        b = 0.05 + 0.30 * rng.random() ** 4
+        l, s = L[int(y), int(x)], sat[int(y), int(x)]
+        if l > 0.42 or (anomalies & (RIFT | SCAR) and l < 0.05) or (anomalies & ASTEROID and s < 0.45) or (anomalies & SUPERNOVA and rgb[int(y), int(x), 0] > 0.35):
+            continue
+        out.append((x * cp.SC, y * cp.SC, b))
+    return out
+
+
 def system_sky(key, info, anomalies, wormholes, seed):
-    """(sky RGB at 1035 x 897, the middle to turn or None): the printed tile, its planets' things taken out, painted"""
-    f = gc.tile_file(key)
-    raw = np.asarray(Image.open(f).convert("RGBA")).astype(np.float32) / 255
-    if raw.shape[0] != 299 or raw.shape[1] != 345:
-        raw = cv2.resize(raw, (345, 299), interpolation=cv2.INTER_AREA)
-    planets = gc.planets_of(key)
-    img = gc.descreen(raw)
-    radii = [gc.planet_radius(img, cx, cy) for (_, _, cx, cy, _) in planets]
-    wh = cp.wormhole_token(raw, planets, radii) if wormholes and key not in NO_TOKEN_CUT else None
-    home = bool(info.get("home"))
-    lo, mask = cp.clean_sky(raw, planets, radii, wh, home)
-    # the transparent corners: filled from inside, before painting - and the printed edge (a dark line a few pixels wide) and
-    # the tile's number at its left corner with them
-    al = cv2.erode((raw[..., 3] > 0.5).astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (23, 23))).astype(np.float32)
-    al[136:164, 0:30] = 0
-    al = cv2.GaussianBlur(al, (0, 0), 1.0)
-    lof = fill_corners(lo.astype(np.float32) / 255, al)
+    """the sky at 1035 x 897 (RGB float): the printed one without anything printed on it (classic_sky.py), painted at 3x"""
+    import classic_sky as cs
+    lof, _ = cs.clean(key, home=bool(info.get("home")), anomaly=anomalies != 0, wormholes=wormholes != 0, pool=cs.pool_of(key))
     lo = (np.clip(lof, 0, 1) * 255).astype(np.uint8)
-    sky, veil, stars = cp.paint_sky(lo, seed)
-    cp.add_stars(sky, stars, seed + 1)
-    return sky, raw, planets, radii
+    sky, _, _ = cp.paint_sky(lo, seed, keep_stars=False)
+    cp.add_stars(sky, sky_stars(lof, key, anomalies, seed), seed + 1)
+    return sky
 
 
 def turn_split(sky, frac=0.42, inner=0.0):
@@ -286,7 +291,46 @@ def title_parts():
     return sky1920, alb, lights, gc.rim_colour(img, cx, cy, r)
 
 
+def read_pack(path):
+    d = open(path, "rb").read()
+    n, = struct.unpack_from("<I", d, 4)
+    p, out = 8, []
+    for _ in range(n):
+        k, = struct.unpack_from("<H", d, p)
+        name = d[p + 2:p + 2 + k].decode()
+        off, size = struct.unpack_from("<II", d, p + 2 + k)
+        p += 10 + k
+        out.append((name, d[off:off + size]))
+    return out
+
+
+def merge(old_dir, part_dirs, out_dir):
+    """--merge OLD OUT PART...: the skies and planets of the parts (made with --only) put into the old packs, everything else as it was"""
+    for f in ("classic-pc.dat", "classic-miyoo.dat"):
+        files = dict(read_pack(os.path.join(old_dir, f)))
+        lines = files.pop("index.txt").decode().splitlines()
+        new, sky = {}, {}
+        for d in part_dirs:
+            for n, b in read_pack(os.path.join(d, f)):
+                if n == "index.txt":
+                    for ln in b.decode().splitlines():
+                        if ln.split()[0] in ("sky", "planet", "style"):
+                            sky[tuple(ln.split()[:2])] = ln
+                elif not n.startswith("veil"):
+                    new[n] = b
+        for what, k in sky:
+            if what == "sky":  # (its turning middle comes again, if it still has one)
+                files.pop("flow_" + k, None)
+        files.update(new)
+        lines = [sky.pop(tuple(ln.split()[:2]), ln) for ln in lines]
+        assert not sky, sky
+        write_pack(os.path.join(out_dir, f), list(files.items()) + [("index.txt", ("\n".join(lines) + "\n").encode())])
+
+
 def main():
+    if len(sys.argv) > 4 and sys.argv[1] == "--merge":
+        merge(sys.argv[2], sys.argv[4:], sys.argv[3])
+        return
     if len(sys.argv) < 3:
         print(__doc__)
         return
@@ -303,7 +347,7 @@ def main():
     index.append("# Classic (0.91.65): skies painted from the printed tiles - tools/gen_classic_pack.py")
     for line in ("look 0", "latticek 0", "edge e2bd6a", "rule e2bd6a", "base 0a1430", "lane 3a9cff 7acfff e8f8ff", "lanedot 9ad8ff",
                  "star ffffff d2e8ff ffe8c8", "ring 7fd8ff", "night 02040e", "tendril 1a3a80 7acfff 3a8cff", "nebtendrils 0",
-                 "sunbreath 1", "lattice 4a78c8", "shimmer 7fd8ff"):
+                 "sunbreath 2", "lattice 4a78c8", "shimmer 7fd8ff"):
         index.append("style " + line)
 
     def add(name, a, kind="jpg", q=88, mw=None, mh=None):
@@ -337,10 +381,10 @@ def main():
         an, wo = s.get("anomalies", 0), s.get("wormholes", 0)
         info = {"home": any(data["planets"][pi].get("home") for pi in s.get("planets", []))}
         seed = 5000 + zlib.crc32(key.encode()) % 50000
-        sky, raw, planets, radii = system_sky(key, info, an, wo, seed)
+        sky = system_sky(key, info, an, wo, seed)
         sky = cv2.resize(sky, (BW, BH), interpolation=cv2.INTER_AREA)
         flow, motion, speed = "veil%d" % (zlib.crc32(key.encode()) % 4), "drift", "1.0"
-        if an & RIFT or an & SUPERNOVA:
+        if key in CENTRED:
             base, layer = turn_split(sky, 0.45 if an & RIFT else 0.35)
             sky = base
             flow = "flow_" + key
@@ -351,18 +395,19 @@ def main():
         elif an & ASTEROID:
             speed = "0.7"
         add(key, sky, mw=MBW, mh=MBH)
-        tint = "ff7a5a" if an & (RIFT | SUPERNOVA) else "ff6aa0" if an & NEBULA else "7ab8ff"
+        # (the clouds that drift over a black hole are a dim blue: any brighter and the hole is a brown disc)
+        tint = "ff7a5a" if key in CENTRED or an & SUPERNOVA else "1c3458" if an & RIFT else "ff6aa0" if an & NEBULA else "7ab8ff"
         skies.append("sky %s %s %s %s %s %d" % (key, flow, motion, speed, tint, 4 if an else 8))
         have.add(key)
-        print("sky", key, len(planets), "planets", "turn" if motion == "turn" else "", flush=True)
+        print("sky", key, "turn" if motion == "turn" else "", flush=True)
     # starfields for the systems with no printed picture, and the hyperlanes' sky: from the empty systems
-    for k, key in enumerate(["46", "47", "48", "49", "50", "d103", "d111", "46"]):
+    for k, key in enumerate(["47", "48", "49", "50", "77", "78", "d117", "47"]):
         if only and "star" not in only:
             break
         f = gc.tile_file(key)
         if not f:
             continue
-        sky, *_ = system_sky(key, {}, 0, 0, 7000 + k)
+        sky = system_sky(key, {}, 0, 0, 7000 + k)
         sky = cv2.resize(sky, (BW, BH), interpolation=cv2.INTER_AREA)
         if k == 7:
             sky = np.ascontiguousarray(sky[::-1, ::-1])

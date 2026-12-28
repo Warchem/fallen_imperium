@@ -78,6 +78,9 @@ VotePlan aiVotePlan(const Game& g, int p, int agenda, const std::vector<int>& op
                     int riderCard, int predicted, int forceOutcome);
 float aiVoteStake(const Game& g, int p, int agenda);                          // the most p gains by voting on it
 float aiVoteWorth(const Game& g, int p, int agenda, int winner, int myVote);  // that outcome to p (myVote -100: abstained)
+// (0.91.73, GitHub #42) p has voted: what up to `extra` more votes for the same outcome are worth to it (0: it wins anyway, or they can't
+// make it win), and in *need the fewest that do. allVoted: nobody votes any more (Bribery).
+float aiExtraVotesWorth(const Game& g, int p, int extra, bool allVoted, int* need);
 int aiVoteLikelyWinner(const Game& g, int p, int agenda);                     // the outcome winning on the current table
 float aiVoteSaveWeight(const Game& g, int p);                                 // how much it likes keeping votes for later
 std::vector<int> aiVotePlanets(const Game& g, int p, const std::vector<int>& planets, int want, bool exec);

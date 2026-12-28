@@ -95,7 +95,7 @@ struct Setup {
     // Rule fixes (0.33.0) that change what happened in older games, so they only apply to games started
     // with them: 1 = Lucky Shot destroys the ship that was picked (it misread odd-numbered systems).
     // Saves without the line load as 0.
-    int fixes = 65;  // 1 Lucky Shot target (0.33.0), 2 the 0.43.0 fixes, 3 the Fracture's planets at its ends (0.43.2),
+    int fixes = 67;  // 1 Lucky Shot target (0.33.0), 2 the 0.43.0 fixes, 3 the Fracture's planets at its ends (0.43.2),
                     // 4 a token gained in a tactical action no longer gives another action (0.43.3),
                     // 5 the 0.43.4 fixes (entropic scars at the start of the status phase, ...),
                     // 6 the Veldyr start with all 4 Branch Offices (0.44.1: Tax Haven was missing),
@@ -442,6 +442,15 @@ struct Setup {
                     // 65 (0.91.67, GitHub #35 / #36) a war sun produced by Freelancers or Salvage Operations unlocks Magmus (the
                     //    Muaat commander: "Produce a war sun"); a technology a player purged (Mystic Library, Blessing of the
                     //    Ancients) can't be researched or gained by them again
+                    // 66 (0.91.73, GitHub #43 #45 #48 #50) the ships the Eye of Vogul brings need no +move and no way through a
+                    //    rift, and more ships of the same kind may come along the usual way; Thunder's Edge leaves a frontier
+                    //    token where it lands; a mech can be taken along with Foresight (Naalu) and Field Marshal Mercer (Nomad)
+                    //    - its option id ran into the next planet's; Impactor I infantry must be landed on the planet they
+                    //    bombarded (Decision::commits)
+                    // 67 (0.91.75, the tester: "Captain Mendosa does not work properly, ships that do not reach a place like flagship
+                    //    cannot be chosen") a ship that Gravity Drive or another +move could bring may use Captain Mendosa instead, so
+                    //    another ship gets the +move; the ship he speeds up picks up units on its longer way; a +move it needs on top
+                    //    of him is counted
     // 0.54.0: the human players' habits from their earlier games (the bots adapt to them); saved as "habits" when known
     HabitProfile habits;
     // The Council Keleres (0.21.0): per seat, the faction whose home system a

@@ -15,17 +15,23 @@ inline int screenW() { return screenWRef(); }
 // where a screen laid out for 640 units starts when it is drawn centred on a wider one
 inline int legacyX() { return (screenW() - kScreenW) / 2; }
 
+// (the PC interface revamp) the panels, their borders and the light follow the tileset on a sharp picture (ui/holo.cpp,
+// refresh()); old:: = the colours they were made with - the Miyoo, the 640x480 picture and the game's own cards keep them
+namespace old {
 constexpr uint32_t bg = rgb(7, 10, 20);
 constexpr uint32_t bgTop = rgb(12, 17, 34);
 constexpr uint32_t panel = rgb(17, 23, 40);
 constexpr uint32_t panelHi = rgb(27, 36, 62);
 constexpr uint32_t border = rgb(44, 58, 92);
-constexpr uint32_t text = rgb(226, 230, 240);
 constexpr uint32_t dim = rgb(134, 145, 170);
 constexpr uint32_t faint = rgb(80, 90, 115);
+constexpr uint32_t cyan = rgb(84, 196, 232);
+}  // namespace old
+inline uint32_t bg = old::bg, bgTop = old::bgTop, panel = old::panel, panelHi = old::panelHi, border = old::border;
+inline uint32_t dim = old::dim, faint = old::faint, cyan = old::cyan;
+constexpr uint32_t text = rgb(226, 230, 240);
 constexpr uint32_t gold = rgb(232, 182, 76);
 constexpr uint32_t goldDim = rgb(150, 112, 40);
-constexpr uint32_t cyan = rgb(84, 196, 232);
 constexpr uint32_t red = rgb(224, 82, 82);
 constexpr uint32_t green = rgb(92, 204, 122);
 constexpr uint32_t black = rgb(0, 0, 0);

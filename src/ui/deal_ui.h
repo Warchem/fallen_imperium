@@ -36,8 +36,13 @@ void drawSpeakerToken(Canvas& c, float x, float top, float w, int alpha, uint32_
 void drawTyrantToken(Canvas& c, float x, float top, float w, int alpha, uint32_t now);
 void drawFactionWeb(Canvas& c, const ti::Game& g, const FactionWeb& w, int viewer, int selected, uint32_t now,
                     const std::vector<bool>* enabled = nullptr);
-void drawWebLegend(Canvas& c, int x, int y);
+void drawWebLegend(Canvas& c, int x, int y, int top);  // (top: where the PC interface puts it, one under the other)
 // D-pad step on the web: the nearest allowed player in direction (dx, dy).
 int webStep(const FactionWeb& w, int from, int dx, int dy, const std::vector<bool>& allowed);
 // What 'me' and q have going on: trading, promises, past deals.
+// (2026-12-24, the PC interface, board Negotiations) the whole window: the web at the left, the chosen player and "Make an offer" at
+// the right. area: where the web goes (factionWebLayout). note: a line over the button (warn: in red); can: the button works.
+Rect negotiationsWebArea();
+void drawNegotiationsPc(Canvas& c, const ti::Game& g, const FactionWeb& w, int me, int sel, const std::vector<bool>* allowed, uint32_t now,
+                        const std::string& title, const std::string& sub, bool can, const std::string& note, bool warn);
 void drawRelationsPanel(Canvas& c, const ti::Game& g, Rect r, int me, int q);

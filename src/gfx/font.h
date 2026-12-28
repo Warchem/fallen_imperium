@@ -28,6 +28,9 @@ extern const FontData FONT_XS, FONT_SM, FONT_SMB, FONT_MD, FONT_MDB, FONT_LG, FO
 // The Lazaxian alphabet (0.57.0, the owner's font): only ! " ' ( ) , - . 0-9 ? A-Z a-z and the space.
 extern const FontData FONT_LAZ;
 extern const FontData FONT_LAZXL;  // 0.59.70: the same alphabet at FONT_XL's size (the title screen's reveal)
+// (the PC interface revamp) Oxanium for small spaced capitals: section labels, window captions (drawCaps). Off a sharp picture
+// they are FONT_XS / FONT_SMB.
+extern const FontData FONT_CAP, FONT_CAPB;
 
 enum class Align { Left, Center, Right };
 
@@ -36,6 +39,9 @@ int textWidth(const FontData& f, const std::string& s);
 int drawText(Canvas& c, const FontData& f, int x, int y, const std::string& s, uint32_t color, int alpha = 255);
 int drawTextAligned(Canvas& c, const FontData& f, int x, int y, int w, Align al, const std::string& s,
                     uint32_t color, int alpha = 255);
+// Spaced capitals ("PUBLIC OBJECTIVES"): a-z are raised, `track` more units between the letters. Returns the width.
+int drawCaps(Canvas& c, const FontData& f, int x, int y, const std::string& s, uint32_t color, float track = 1.4f, int alpha = 255);
+int capsWidth(const FontData& f, const std::string& s, float track = 1.4f);
 // Drop shadow for text over busy backgrounds (the galaxy map).
 int drawTextShadow(Canvas& c, const FontData& f, int x, int y, const std::string& s, uint32_t color,
                    uint32_t shadow = 0);

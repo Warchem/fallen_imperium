@@ -1,7 +1,7 @@
 FALLEN IMPERIUM - Windows version
 (an unofficial fan project of Twilight Imperium)
 Not affiliated with or endorsed by Asmodee or Fantasy Flight Games.
-Version 0.91.17 - Beta (what is new in each version: GUIDE.txt)
+Version 0.91.75 - Beta (what is new in each version: GUIDE.txt)
 
 The same game as the Miyoo Mini Plus version (Fourth Edition + Prophecy of
 Kings, Codex, Uncharted Space, Thunder's Edge and Discordant Stars, 3 to 8
@@ -1444,10 +1444,13 @@ CONTROLS - KEYBOARD AND MOUSE
                                      pick; otherwise: objectives
   V                   Y              in editors: a suggestion; on map choices:
                                      list view; otherwise: game log
+  N                   -              Negotiations
+  F                   -              the faction overview
+  F1                  -              the Rules Reference
   The buttons in the hint bar along the bottom can be clicked too, and so
   can the arrows next to numbers you set (moving, paying, producing...).
-  The SCREENS panel on the map opens the game menu's screens as windows
-  over the map (see NEW IN 0.47.0).
+  The row of buttons over the map opens the game's screens as windows over
+  the map.
   The click that brings the window to the front is ignored, so it can't
   confirm something by accident.
 

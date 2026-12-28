@@ -44,6 +44,7 @@
 #include "ui/map_view.h"
 #include "game/fog.h"
 #include "ui/retro.h"
+#include "ui/title_classic.h"
 #include "ui/title_hatred.h"
 #include "ui/title_synth.h"
 #include "ui/backdrops.h"
@@ -52,11 +53,14 @@
 #include "ui/ground_units.h"
 #include "ui/hits.h"
 #include "ui/icons.h"
+#include "ui/dice.h"
 #include "ui/painted.h"
 #include "ui/pcolors.h"
 #include "ui/space_battle.h"
 #include "ui/art_card.h"
 #include "ui/tf_cards.h"
+#include "ui/emblems.h"
+#include "game/leagues.h"
 #include "ui/speech.h"
 #include "ui/tile_view.h"
 #include "ui/voidfall.h"
@@ -1033,6 +1037,35 @@ static int watchGame(const std::string& outDir, uint32_t seed, std::set<std::str
         } else if (sp->holding()) {
             if (!holdSince) holdSince = t;
             const bool agendaHold = sp->heldKind() == ti::EventKind::Agenda;
+            // (TI4_WATCH_HELD=N: the first N cards that wait for A, each as held_NN.ppm)
+            static const int heldWanted = std::getenv("TI4_WATCH_HELD") ? std::atoi(std::getenv("TI4_WATCH_HELD")) : 0;
+            static int heldShots = 0;
+            static uint32_t heldLast = 0;
+            if (heldShots < heldWanted && heldLast != holdSince && t - holdSince > 1300u) {
+                heldLast = holdSince;
+                drawTop(*scene, app, c, t);
+                char nm[32];
+                std::snprintf(nm, sizeof nm, "/held_%02d.ppm", heldShots++);
+                savePpm(c, outDir + nm);
+                // (... and the map with the card put aside - held_NN_map.ppm - and the card back again: the same card, still held)
+                uint32_t t2 = t + 1;
+                auto tab = [&]() {
+                    for (bool down : {true, false}) {
+                        in.beginFrame();
+                        in.update(t2);
+                        in.handle(Btn::R2, down, t2);
+                        scene->update(app, in, t2);
+                        t2 += 1;
+                    }
+                };
+                tab();
+                drawTop(*scene, app, c, t2);
+                nm[8] = 0;
+                savePpm(c, outDir + nm + "_map.ppm");
+                tab();
+                if (!sp->holding()) std::printf("uitest: held_%02d was let go by looking at the map: 1 wrong\n", heldShots - 1);
+                if (heldShots == heldWanted) return captured;
+            }
             if (agendaHold && waitMenu == 0 && t - holdSince > 2000u) {  // the menu over the held agenda: the prompt says so
                 in.handle(Btn::Menu, true, t);
                 waitMenu = 1;
@@ -4292,6 +4325,33 @@ int ladyScreens(const std::string& outDir) {
                 ++fi;
                 ++drawn;
             }
+        }
+    }
+    retro::setTileset(retro::kSimplistic);
+    return drawn;
+}
+
+// (0.91.7x) Every tile of a tileset as the game draws it, 24 to a sheet (TI4_UITEST_ONLY=tilesheet, TI4_TILESET=5: Classic): for
+// looking over a tileset's art after a change.
+int tileSheets(const std::string& outDir) {
+    const char* e = std::getenv("TI4_TILESET");
+    retro::setTileset(e ? std::atoi(e) : 5);
+    const int cols = 6, rows = 4, cw = 142, ch = 120;
+    int page = 0, at = 0, drawn = 0;
+    Canvas c(cols * cw, rows * ch, testScale());
+    c.clear(rgb(24, 26, 34));
+    for (int d = 0; d < ti::kSystemCount; ++d) {
+        if (ti::kSystems[d].back == ti::Back::Hyperlane) continue;
+        const int x = (at % cols) * cw, y = (at / cols) * ch;
+        MapView::drawTile(c, d, float(x + cw / 2), float(y + ch / 2), 66.f, 777777u);
+        drawText(c, FONT_SMB, x + 3, y + 1, ti::kSystems[d].key, rgb(255, 255, 255));
+        ++drawn;
+        if (++at == cols * rows || d == ti::kSystemCount - 1) {
+            char name[40];
+            std::snprintf(name, sizeof name, "/tiles_%02d.ppm", page++);
+            savePpm(c, outDir + name);
+            c.clear(rgb(24, 26, 34));
+            at = 0;
         }
     }
     retro::setTileset(retro::kSimplistic);
@@ -53714,6 +53774,358 @@ int issues0967Check(const std::string& outDir) {
 // (0.91.69) GitHub #39 (TI4_UITEST_ONLY=issues0969): ships in an asteroid field leave it without Antimass Deflectors - the
 // reporter's d120 (Asteroid Nebula) with Thunder's Edge placed in it and ships built there; a destroyer there moves 1 (a
 // nebula's start) into the next system, by the real activation and movement
+// (0.91.69, the PC interface revamp's drafts - TI4_UITEST_ONLY=uidraft) clean pictures to draw the new frames over: each
+// tileset's title backdrop with no menu, and a round-3 board at the size of a PC screen, without panels (uidraft_*.ppm)
+int uiDraftShots(const std::string& outDir) {
+    using namespace ti;
+    int n = 0;
+    const int W = testW();
+    for (int art : {retro::kClassic, retro::kRetrowave, retro::kVoidfall, retro::kArtificial, retro::kHatred}) {
+        if (!retro::tilesetAvailable(art)) continue;
+        retro::setTileset(art);
+        const char* tag = art == retro::kClassic ? "classic" : art == retro::kRetrowave ? "retro" : art == retro::kVoidfall ? "voidfall"
+                          : art == retro::kArtificial ? "artificial" : "hatred";
+        Canvas c(W, 480, testScale());
+        c.clear(rgb(4, 6, 14));
+        for (uint32_t t = 9000; t <= 12000; t += 500) {  // (a few frames: pictures load, animations settle)
+            if (art == retro::kClassic) titleclassic::draw(c, t, 1.f, 1.f);
+            else if (art == retro::kRetrowave) titlebg::finish(), titlebg::draw(c, t, 1.f, 1.f);
+            else if (art == retro::kVoidfall) titlewar::draw(c, t, 1.f, 1.f);
+            else if (art == retro::kArtificial) titlesynth::drawAt(c, t, 1.f, 1.f);
+            else titlehate::drawAt(c, t, 1.f, 1.f);
+        }
+        savePpm(c, outDir + "/uidraft_title_" + tag + ".ppm");
+        ++n;
+    }
+    Engine e;
+    Setup s;
+    s.players = 6;
+    s.human = -1;
+    s.seed = 777;
+    e.start(s);
+    Rng rng(5);
+    for (int steps = 0; e.waiting() && steps < 60000 && !(e.game().round >= 3 && e.game().phase == Phase::Action); ++steps)
+        if (!e.answer(aiAnswer(e.game(), e.decision(), rng))) break;
+    for (int art : {retro::kClassic, retro::kRetrowave, retro::kVoidfall}) {
+        if (!retro::tilesetAvailable(art)) continue;
+        retro::setTileset(art);
+        Canvas c(W, 480, testScale());
+        c.clear(rgb(4, 6, 14));
+        MapView map;
+        map.setViewport(Rect{0, 0, W, 480});
+        map.setInfoTiles(true);
+        map.setZoom(2);
+        map.setCursor(e.game(), std::max(0, e.game().mecatol()));
+        for (uint32_t now = 4000; now <= 6000; now += 33) map.draw(c, e.game(), now);
+        savePpm(c, outDir + std::string("/uidraft_map_") + (art == retro::kClassic ? "classic" : art == retro::kRetrowave ? "retro" : "voidfall") + ".ppm");
+        ++n;
+        // (owner 2026-12-23: the drafts' map without the info tiles, the whole width, at each zoom)
+        if (art == retro::kClassic)
+            for (int z = 0; z <= 2; ++z) {
+                Canvas c2(W, 480, testScale());
+                c2.clear(rgb(4, 6, 14));
+                MapView m2;
+                m2.setViewport(Rect{0, 0, W, 480});
+                m2.setInfoTiles(false);
+                m2.setZoom(z);
+                m2.setCursor(e.game(), std::max(0, e.game().mecatol()));
+                for (uint32_t now = 4000; now <= 6000; now += 33) m2.draw(c2, e.game(), now);
+                savePpm(c2, outDir + "/uidraft_mapfull_z" + std::to_string(z) + ".ppm");
+                ++n;
+            }
+    }
+    std::printf("uidraft: %d pictures\n", n);
+    return n;
+}
+
+// (owner 2026-12-23, the PC interface redrafts: "keep our cards") the game's own card designs, each on its own picture, for the
+// design drafts: strategy cards (wide and small), technology tiles and cards, objectives and backs, the striped card faces
+// (agenda, action, relic, promissory, secret, stage I / II), relic pictures, card backs, and every league emblem.
+// TI4_UITEST_ONLY=carddeck (TI4_SCALE sets the size)
+void drawSpeakerToken(Canvas& c, float x, float top, float w, int alpha, uint32_t now);  // deal_ui.cpp
+void drawTyrantToken(Canvas& c, float x, float top, float w, int alpha, uint32_t now);
+int cardDeckShots(const std::string& outDir) {
+    using namespace ti;
+    int n = 0;
+    const float sc = testScale();
+    auto save = [&](Canvas& c, const std::string& name) {
+        savePpm(c, outDir + "/cd_" + name + ".ppm");
+        ++n;
+    };
+    // (round 3 drafts) TI4_CARDDECK_BG=white draws every picture on white too: a black and a white copy give each
+    // picture its see-through edges (alpha) without any black square around the card's shape
+    const char* bgEnv = std::getenv("TI4_CARDDECK_BG");
+    const uint32_t bgCol = bgEnv && !std::strcmp(bgEnv, "white") ? rgb(255, 255, 255) : rgb(0, 0, 0);
+    auto bg = [bgCol](Canvas& c) { c.clear(bgCol); };
+    setStrategyTexts(false);
+    for (int i = 0; i < 8; ++i) {
+        for (int w : {420, 300, 150, 64}) {
+            const int h = cards::strategyHeight(w);
+            Canvas c(w + 8, h + 8, sc);
+            bg(c);
+            cards::strategy(c, i, 4, 4, w);
+            save(c, "strat_" + std::to_string(w) + "_" + std::to_string(i + 1));
+        }
+    }
+    auto techIdx = [](const char* nm) {
+        for (int t = 0; t < kTechCount; ++t)
+            if (!std::strcmp(kTechs[t].name, nm) && kTechs[t].faction < 0) return t;
+        return -1;
+    };
+    const char* kTechNames[] = {"Antimass Deflectors", "Gravity Drive", "Fleet Logistics", "Light/Wave Deflector", "Neural Motivator",
+                                "Dacxive Animators", "Hyper Metabolism", "X-89 Bacterial Weapon", "Sarween Tools", "Graviton Laser System",
+                                "Transit Diodes", "Integrated Economy", "Plasma Scoring", "Magen Defense Grid", "Duranium Armor",
+                                "Assault Cannon", "Carrier II", "Fighter II", "Dreadnought II"};
+    int k = 0;
+    for (const char* nm : kTechNames) {
+        const int t = techIdx(nm);
+        ++k;
+        if (t < 0) { std::printf("carddeck: no tech %s\n", nm); continue; }
+        Canvas c(158, 66, sc);
+        bg(c);
+        cards::techTile(c, t, Rect{4, 4, 150, 58});
+        save(c, "techtile_" + std::to_string(k));
+        if (k == 2 || k == 18) {
+            Canvas c2(308, 208, sc);
+            bg(c2);
+            cards::tech(c2, t, Rect{4, 4, 300, 200});
+            save(c2, "tech_" + std::to_string(k));
+        }
+    }
+    auto objIdx = [](const char* nm) {
+        for (int o = 0; o < kObjectiveCount; ++o)
+            if (!std::strcmp(kObjectives[o].name, nm)) return o;
+        return -1;
+    };
+    const char* kObjNames[] = {"Expand Borders", "Develop Weaponry", "Sway the Council", "Intimidate Council", "Subdue the Galaxy",
+                               "Form a Spy Network", "Control the Region", "Negotiate Trade Routes"};
+    k = 0;
+    for (const char* nm : kObjNames) {
+        const int o = objIdx(nm);
+        ++k;
+        if (o < 0) { std::printf("carddeck: no objective %s\n", nm); continue; }
+        Canvas c(128, 188, sc);
+        bg(c);
+        cards::objective(c, o, Rect{4, 4, 120, 180});
+        save(c, "obj_" + std::to_string(k));
+        tfcards::Kind fk;
+        tfcards::Face ff;
+        if (tfcards::baseFace(tfcards::Deck::Objective, o, fk, ff)) {
+            const int fh = tfcards::faceHeight(fk, ff, 180);
+            Canvas c2(188, fh + 8, sc);
+            bg(c2);
+            tfcards::face(c2, fk, ff, Rect{4, 4, 180, fh}, 9000);
+            save(c2, "objface_" + std::to_string(k));
+        }
+    }
+    for (int kind = 1; kind <= 3; ++kind) {
+        Canvas c(128, 188, sc);
+        bg(c);
+        cards::objectiveBack(c, kind, Rect{4, 4, 120, 180});
+        save(c, "objback_" + std::to_string(kind));
+    }
+    auto face = [&](tfcards::Deck d, const char* nm, const std::string& tag) {
+        int count = d == tfcards::Deck::Agenda ? kAgendaCount : d == tfcards::Deck::Action ? kActionCardCount : kRelicCount;
+        for (int i = 0; i < count; ++i) {
+            const char* name = d == tfcards::Deck::Agenda ? kAgendas[i].name : d == tfcards::Deck::Action ? kActionCards[i].name : kRelics[i].name;
+            if (std::strcmp(name, nm)) continue;
+            tfcards::Kind fk;
+            tfcards::Face ff;
+            if (!tfcards::baseFace(d, i, fk, ff)) return;
+            const int fh = tfcards::faceHeight(fk, ff, 180);
+            Canvas c(188, fh + 8, sc);
+            bg(c);
+            tfcards::face(c, fk, ff, Rect{4, 4, 180, fh}, 9000);
+            save(c, tag);
+            if (d == tfcards::Deck::Relic && artcard::has(artcard::Kind::Relic, i)) {
+                Canvas c2(152, 208, sc);
+                bg(c2);
+                artcard::draw(c2, artcard::Kind::Relic, i, artcard::fit(artcard::Kind::Relic, Rect{4, 4, 144, 200}), 9000);
+                save(c2, tag + "_art");
+            }
+            return;
+        }
+        std::printf("carddeck: no card %s\n", nm);
+    };
+    face(tfcards::Deck::Agenda, "Incentive Program", "agenda_1");
+    face(tfcards::Deck::Agenda, "Compensated Disarmament", "agenda_2");
+    const char* kActions[] = {"Leadership Rider", "Uprising", "Sabotage", "Direct Hit", "Morale Boost", "War Machine", "Plagiarize", "Summit"};
+    k = 0;
+    for (const char* nm : kActions) face(tfcards::Deck::Action, nm, "action_" + std::to_string(++k));
+    face(tfcards::Deck::Relic, "Scepter of Emelpar", "relic_1");
+    face(tfcards::Deck::Relic, "The Obsidian", "relic_2");
+    for (int t = 0; t < kNoteTypes; ++t) {
+        tfcards::Face ff;
+        ff.title = noteName(t);
+        ff.text = noteText(t);
+        const int fh = tfcards::faceHeight(tfcards::Kind::Promissory, ff, 180);
+        Canvas c(188, fh + 8, sc);
+        bg(c);
+        tfcards::face(c, tfcards::Kind::Promissory, ff, Rect{4, 4, 180, fh}, 9000);
+        save(c, "note_" + std::to_string(t + 1));
+    }
+    for (tfcards::Kind bk : {tfcards::Kind::ActionCard, tfcards::Kind::Agenda, tfcards::Kind::Relic, tfcards::Kind::Secret, tfcards::Kind::Promissory,
+                             tfcards::Kind::Cultural, tfcards::Kind::Hazardous, tfcards::Kind::Industrial}) {
+        Canvas c(136, 188, sc);
+        bg(c);
+        tfcards::back(c, bk, Rect{4, 4, 128, 180}, 9000);
+        save(c, "back_" + std::to_string(int(bk)));
+    }
+    {
+        Canvas c(136, 188, sc);
+        bg(c);
+        cards::actionBack(c, Rect{4, 4, 128, 180});
+        save(c, "actionback_pic");
+    }
+    for (const league::LeagueDef* d : league::all()) {
+        if (!d->emblem || !*d->emblem) continue;
+        Canvas c(140, 140, sc);
+        bg(c);
+        emblems::draw(c, d->emblem, 70.f, 70.f, 60.f, d->color, emblems::kEarned, 9000);
+        save(c, std::string("emb_") + d->id);
+        std::printf("carddeck: league %s | %s | %s | %06x | after %s\n", d->id, d->name, d->emblem, unsigned(d->color), d->after);
+    }
+    // ---- (round 3 drafts) the game's icons, faction emblems, values, tokens, wireframes, dice and bigger cards
+    for (const char* nm : {"trade_good", "trade_goods", "commodity", "commodities", "action_card", "promissory", "relic", "secret", "public1",
+                           "public2", "agenda", "propulsion", "biotic", "cybernetic", "warfare", "cultural", "hazardous", "industrial", "frontier",
+                           "legendary", "codex", "pok", "resources", "influence", "secret_public", "legendary_complete",
+                           // (round 5, owner: "make sure we didn't miss any icons in the game") the rest of the pack
+                           "biotic_dark", "cybernetic_dark", "propulsion_dark", "warfare_dark", "influence_bg", "resources_bg",
+                           "legendary_bg", "legendary_black", "legendary_white"}) {
+        Canvas c(72, 72, sc);
+        bg(c);
+        if (!icons::draw(c, nm, 4, 4, 64)) std::printf("carddeck: no icon %s\n", nm);
+        save(c, std::string("icon_") + nm);
+    }
+    {  // the legendary planet mark as the map draws it (map_view.cpp drawLegendaryMark): the white icon in gold on a dark disc
+        Canvas c(72, 72, sc);
+        bg(c);
+        const float r = 30.f;
+        c.fillCircle(36.f, 36.f, r + 1.f, rgb(10, 12, 20), 230);
+        c.ring(36.f, 36.f, r + 1.f, 2.f, theme::gold);
+        const int is = int(r * 1.7f);
+        icons::draw(c, "legendary_white", 36 - is / 2, 36 - is / 2, is, 255, theme::gold);
+        save(c, "icon_legendary_mark");
+    }
+    for (const char* u : {"flagship", "warsun", "dreadnought", "carrier", "cruiser", "destroyer", "fighter", "mech", "infantry", "pds", "spacedock"}) {
+        Canvas c(136, 104, sc);  // the pixel-art units (the map, combat)
+        bg(c);
+        icons::drawUnitArt(c, std::string("unit/") + u, 68.f, 52.f, 128, 96, rgb(255, 255, 255));
+        save(c, std::string("unitart_") + u);
+    }
+    {
+        Canvas c(88, 88, sc);
+        bg(c);
+        drawSpeakerToken(c, 44.f, 6.f, 76.f, 255, 0);
+        save(c, "token_speaker");
+        Canvas c2(88, 88, sc);
+        bg(c2);
+        drawTyrantToken(c2, 44.f, 6.f, 76.f, 255, 0);
+        save(c2, "token_tyrant");
+    }
+    for (int f = 0; f < kFactionCount; ++f) {
+        Canvas c(104, 104, sc);
+        bg(c);
+        drawFactionIcon(c, f, 4, 4, 96);
+        save(c, std::string("fac_") + kFactions[f].key);
+    }
+    for (int v = 0; v <= 9; ++v)
+        for (int inf = 0; inf < 2; ++inf) {
+            Canvas c(48, 48, sc);
+            bg(c);
+            drawResourceIcon(c, 24, 24, 40, v, FONT_MDB, inf != 0);
+            save(c, std::string(inf ? "inf_" : "res_") + std::to_string(v));
+        }
+    struct Tok { const char* key; uint32_t col; const char* tag; };
+    const Tok toks[] = {{"sol", rgb(243, 154, 26), "sol"},       {"letnev", rgb(224, 69, 58), "letnev"},  {"mentak", rgb(61, 139, 255), "mentak"},
+                        {"titans", rgb(63, 191, 90), "titans"},  {"yssaril", rgb(161, 92, 255), "yssaril"}, {"sardakk", rgb(242, 194, 48), "sardakk"},
+                        {"cabal", rgb(63, 191, 90), "vuil"}, {"hacan", rgb(161, 92, 255), "hacan"},  {"xxcha", rgb(184, 190, 199), "xxcha"},
+                        {"empyrean", rgb(242, 194, 48), "empyrean"}, {"ghost", rgb(224, 69, 58), "creuss"}, {"naalu", rgb(242, 194, 48), "naalu"}};
+    for (const Tok& t : toks) {
+        const int f = findFaction(t.key);
+        if (f < 0) { std::printf("carddeck: no faction %s\n", t.key); continue; }
+        const int th = cards::commandTokenHeight(80);
+        Canvas c(88, th + 8, sc);
+        bg(c);
+        cards::commandToken(c, f, t.col, 44, (th + 8) / 2, 80);
+        save(c, std::string("tok_") + t.tag);
+        Canvas c2(88, th + 8, sc);
+        bg(c2);
+        cards::commandToken(c2, f, t.col, 44, (th + 8) / 2, 80, 255, true);
+        save(c2, std::string("tokship_") + t.tag);
+        Canvas c3(88, 88, sc);
+        bg(c3);
+        cards::controlToken(c3, f, t.col, 44, 44, 80);
+        save(c3, std::string("ctl_") + t.tag);
+    }
+    const std::pair<ti::UnitType, const char*> wires[] = {
+        {ti::UnitType::Flagship, "flagship"}, {ti::UnitType::WarSun, "warsun"},   {ti::UnitType::Dreadnought, "dreadnought"},
+        {ti::UnitType::Carrier, "carrier"},   {ti::UnitType::Cruiser, "cruiser"}, {ti::UnitType::Destroyer, "destroyer"},
+        {ti::UnitType::Fighter, "fighter"},   {ti::UnitType::Mech, "mech"},       {ti::UnitType::Infantry, "infantry"},
+        {ti::UnitType::PDS, "pds"},           {ti::UnitType::SpaceDock, "spacedock"}};
+    for (const auto& w : wires) {
+        Canvas c(208, 108, sc);
+        bg(c);
+        cards::unitWireframe(c, w.first, Rect{4, 4, 200, 100}, rgb(255, 255, 255));
+        save(c, std::string("wire_") + w.second);
+    }
+    for (const char* fk : {"letnev", "nomad"}) {
+        const int f = findFaction(fk);
+        for (int v = 1; v <= 10; ++v)
+            for (int hit = 0; hit < 2; ++hit) {
+                Canvas c(64, 64, sc);
+                bg(c);
+                dice::drawD10(c, 32.f, 32.f, 52.f, v, hit != 0, -1.f, f);
+                save(c, std::string("die_") + fk + "_" + std::to_string(v) + (hit ? "h" : "m"));
+            }
+    }
+    // the agenda cards of the laws on the Laws draft, and the exploration card on the Exploration draft
+    k = 0;
+    for (const char* nm : {"Imperial Arbiter", "Articles of War", "Political Censure", "Judicial Abolishment", "Arms Reduction", "Ixthian Artifact",
+                           "Incentive Program"})
+        face(tfcards::Deck::Agenda, nm, "law_" + std::to_string(++k));
+    for (int i = 0; i < kExploreCardCount; ++i) {
+        if (std::strcmp(kExploreCards[i].name, "Cybernetic Research Facility")) continue;
+        tfcards::Kind fk;
+        tfcards::Face ff;
+        if (!tfcards::baseFace(tfcards::Deck::Explore, i, fk, ff)) break;
+        const int fh = tfcards::faceHeight(fk, ff, 180);
+        Canvas c(188, fh + 8, sc);
+        bg(c);
+        tfcards::face(c, fk, ff, Rect{4, 4, 180, fh}, 9000);
+        save(c, "explore_1");
+        break;
+    }
+    // Mobius's animated cards, big enough for their words (relic Scepter; the eight objectives)
+    for (int r = 0; r < kRelicCount; ++r) {
+        if (std::strcmp(kRelics[r].name, "Scepter of Emelpar") || !artcard::has(artcard::Kind::Relic, r)) continue;
+        Canvas c(296, 408, sc);
+        bg(c);
+        artcard::draw(c, artcard::Kind::Relic, r, artcard::fit(artcard::Kind::Relic, Rect{4, 4, 288, 400}), 9000);
+        save(c, "relicbig_1");
+    }
+    k = 0;
+    for (const char* nm : kObjNames) {
+        const int o = objIdx(nm);
+        ++k;
+        if (o < 0) continue;
+        {
+            Canvas c2(188, 278, sc);  // the plain card, big enough for its description (the Objectives screen keeps these)
+            bg(c2);
+            cards::objective(c2, o, Rect{4, 4, 180, 270});
+            save(c2, "objbig_" + std::to_string(k));
+        }
+        if (!artcard::has(artcard::Kind::Objective, o)) { std::printf("carddeck: no objective art %s\n", nm); continue; }
+        Canvas c(272, 408, sc);
+        bg(c);
+        const bool words = artcard::draw(c, artcard::Kind::Objective, o, artcard::fit(artcard::Kind::Objective, Rect{4, 4, 264, 400}), 9000);
+        save(c, "objart_" + std::to_string(k));
+        if (!words) std::printf("carddeck: objective art %s left out its words\n", nm);
+    }
+    std::printf("carddeck: %d pictures\n", n);
+    return n;
+}
+
 int issues0969Check(const std::string&) {
     using namespace ti;
     int bad = 0, done = 0;
@@ -61555,6 +61967,7 @@ int runUiTest(const std::string& outDir) {
         if (std::string(only) == "battle") return battleScreens(outDir) > 0 ? 0 : 1;
         if (std::string(only) == "ground") return groundScreens(outDir) > 0 ? 0 : 1;
         if (std::string(only) == "groundfx") return groundFxScreens(outDir) > 0 ? 0 : 1;
+        if (std::string(only) == "tilesheet") return tileSheets(outDir) > 0 ? 0 : 1;
         if (std::string(only) == "voidpaint") return voidPaintScreens(outDir) > 0 ? 0 : 1;
         if (std::string(only) == "lady") return ladyScreens(outDir) > 0 ? 0 : 1;
         if (std::string(only) == "tester") return testerChecks(outDir) > 0 ? 0 : 1;
@@ -61626,6 +62039,8 @@ int runUiTest(const std::string& outDir) {
         if (std::string(only) == "genericnotes") return genericNotesCheck(outDir) > 0 ? 0 : 1;    // the generic promissory notes (0.61.0)
         if (std::string(only) == "issues0967") return issues0967Check(outDir) > 0 ? 0 : 1;  // (0.91.67: GitHub #31-#38)
         if (std::string(only) == "issues0969") return issues0969Check(outDir) > 0 ? 0 : 1;  // (0.91.69: GitHub #39)
+        if (std::string(only) == "uidraft") return uiDraftShots(outDir) > 0 ? 0 : 1;  // (the PC interface revamp's drafts)
+        if (std::string(only) == "carddeck") return cardDeckShots(outDir) > 0 ? 0 : 1;  // (the drafts: the game's own cards)
         if (std::string(only) == "legendary") return legendaryCheck(outDir) > 0 ? 0 : 1;          // the legendary planets (0.61.0)
         if (std::string(only) == "tecards") return teCardsCheck(outDir) > 0 ? 0 : 1;              // Thunder's Edge action cards (0.61.0)
         if (std::string(only) == "uscards") return usCardsCheck(outDir) > 0 ? 0 : 1;              // Uncharted Space action cards (0.61.0)

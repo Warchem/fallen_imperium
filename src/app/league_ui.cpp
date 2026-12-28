@@ -1,5 +1,6 @@
 // League mode screens - see league_ui.h.
 #include "app/league_ui.h"
+#include "app/title_ui.h"
 
 #include <algorithm>
 #include <cmath>
@@ -13,6 +14,8 @@
 #include "ui/backdrops.h"
 #include "ui/emblems.h"
 #include "ui/hits.h"
+#include "ui/holo.h"
+#include "ui/menu_page.h"
 #include "ui/icons.h"
 #include "ui/newgame_bg.h"
 #include "ui/pcolors.h"
@@ -52,6 +55,11 @@ std::string ordinal(int place) {
     return place >= 0 && place < 8 ? k[place] : "-";
 }
 void heading(Canvas& c, const std::string& title, const std::string& sub) {
+    if (holo::on()) {  // (the PC interface: the frame says where you are)
+        { menupage::Page pg(c, "Career \xC2\xB7 " + title, "Back", 31); }
+        if (!sub.empty()) drawTextAligned(c, FONT_XS, 0, 36, 640, Align::Center, fitText(FONT_XS, sub, 620), theme::text);
+        return;
+    }
     drawTextAligned(c, FONT_LG, 0, 10, 640, Align::Center, title, theme::gold);
     if (!sub.empty()) drawTextAligned(c, FONT_XS, 0, 36, 640, Align::Center, sub, theme::dim);
 }
@@ -125,6 +133,11 @@ void factionChip(Canvas& c, int faction, int x, int y, int size) {
     else c.ring(float(x + size / 2), float(y + size / 2), float(size) / 2.f - 1.f, 1.f, theme::faint);
 }
 void button(Canvas& c, Rect b, const std::string& label, bool sel, bool big, uint32_t now) {
+    if (holo::on()) {
+        holo::button(c, b, label, sel ? "A" : "", big ? holo::Btn_::Primary : sel ? holo::Btn_::On : holo::Btn_::Plain, big);
+        if (sel) c.frameRect(b.x - 2, b.y - 2, b.w + 4, b.h + 4, big ? holo::tint() : holo::trim(), 1);
+        return;
+    }
     if (sel) {
         const float pulse = 0.5f + 0.5f * std::sin(float(now % 1500) / 1500.f * 6.2831853f);
         c.fillRoundRect(b.x, b.y, b.w, b.h, 8, big ? theme::gold : theme::panelHi, 245);
@@ -136,6 +149,424 @@ void button(Canvas& c, Rect b, const std::string& label, bool sel, bool big, uin
     const FontData& f = big ? FONT_MDB : FONT_SMB;
     drawTextAligned(c, f, b.x, b.y + (b.h - f.lineHeight) / 2, b.w, Align::Center, label, sel && big ? theme::black : theme::text);
 }
+// ================================================================ the PC interface (boards Career A, Faction draft, Rivals)
+// where each league sits in the galaxy (0..1 across and down; the owner's map of 2026-12-24)
+struct GalaxySpot {
+    float x, y;
+    bool big;
+};
+GalaxySpot galaxySpot(const LeagueDef* d) {
+    static const struct {
+        const char* id;
+        int x, y;
+    } kAt[] = {{"bronze", 190, 640}, {"silver", 500, 520}, {"gold", 800, 400}, {"ultimate", 1070, 250}, {"lantern", 80, 500}, {"ionstorm", 260, 470}, {"sunset", 220, 770},
+               {"grand", 360, 330}, {"spacequest", 500, 290}, {"scpt", 630, 330}, {"caco", 260, 200}, {"pearl", 650, 640}, {"grid", 520, 740}, {"blueprint", 400, 805},
+               {"crystal", 700, 200}, {"ashfall", 860, 170}, {"forge", 985, 345}, {"arsenal", 920, 580}, {"necropolis", 1080, 640}, {"tempest", 790, 720},
+               {"pilgrimage", 1120, 470}, {"reverie", 110, 260}, {"builder", 1040, 800}};
+    for (const auto& k : kAt)
+        if (!std::strcmp(k.id, d->id)) {
+            const bool big = !std::strcmp(k.id, "bronze") || !std::strcmp(k.id, "silver") || !std::strcmp(k.id, "gold") || !std::strcmp(k.id, "ultimate");
+            return {float(k.x) / 1190.f, (float(k.y) - 110.f) / 730.f, big};
+        }
+    return {0.08f, 0.95f, false};
+}
+// a league's emblem in the galaxy: in its own colours - dimmed while it is locked, a gold ring once it is won
+void world(Canvas& c, const LeagueDef* d, float cx, float cy, float r, RowState st, uint32_t now) {
+    if (d->emblem && *d->emblem) emblems::draw(c, d->emblem, cx, cy, r, d->color, emblems::kEarned, now);
+    else medal(c, d, cx, cy, r, st, now);
+    if (st == kLocked) c.fillCircle(cx, cy, r + 0.6f, rgb(5, 10, 18), 150);
+    if (st == kFinished) c.ring(cx, cy, r + 3.f, 1.8f, kDone);
+}
+uint32_t stateColour(RowState s) { return s == kFinished ? kDone : s == kInProgress ? kGoing : s == kOpen ? kOpenC : theme::faint; }
+
+// the chosen league beside the map: what it is, its table, its rivals, the reward, the buttons
+void leaguePanel(Canvas& c, Rect P, const LadderEntry& e, uint32_t now, bool map) {
+    const LeagueDef* d = e.def;
+    const Rect in = holo::window(c, P, "Selected league", "", 0, false);
+    const int x = in.x + 12, w = in.w - 24, bottom = P.y + P.h - 10;
+    int y = in.y + 9;
+    world(c, d, float(x + 21), float(y + 21), 19.f, e.state, now);
+    {
+        const FontData& nf = textWidth(FONT_LG, d->name) <= w - 50 ? FONT_LG : FONT_MDB;
+        drawText(c, nf, x + 50, y + 2, fitText(nf, d->name, w - 50), theme::text);
+        menupage::words(c, FONT_XS, x + 50, y + 24, w - 50, statusLine(e), stateColour(e.state), 2, 13);
+    }
+    y += 53;
+    y = menupage::words(c, FONT_XS, x, y, w, d->notes, rgb(200, 212, 226), 3, 13) + 4;
+    auto kv = [&](const char* k, const std::string& v) {
+        const int kw = textWidth(FONT_XS, k) + 12;
+        drawText(c, FONT_XS, x, y, k, theme::dim);
+        const std::vector<std::string> ls = wrapText(FONT_XS, v, w - kw);
+        for (size_t i = 0; i < ls.size() && i < 2; ++i) drawTextAligned(c, FONT_XS, x, y + int(i) * 13, w, Align::Right, i == 1 && ls.size() > 2 ? fitText(FONT_XS, ls[i] + "...", w - kw) : ls[i], theme::text);
+        y += 13 * std::max(1, int(std::min<size_t>(2, ls.size()))) + 2;
+        holo::rule(c, x, x + w, y - 1, 30);
+    };
+    kv("Table", std::to_string(d->players) + " players \xC2\xB7 " + league::difficultyName(d->difficulty) + " bots \xC2\xB7 " + std::to_string(d->vp) + " VP");
+    kv("Galaxy", league::galaxyName(d->galaxy));
+    kv("Rules", d->x1 ? rulesLine(d).substr(0, rulesLine(d).size() - 7) : rulesLine(d));
+    kv("Cards", textWidth(FONT_XS, modulesLine(d)) <= (w - 50) * 2 ? modulesLine(d) : modulesLine(d, true));
+    // the buttons, from the foot up
+    const std::string verb = e.state == kInProgress ? "Continue" : e.state == kLocked ? "Locked" : e.state == kFinished ? "Play again" : d->builder ? "Coming later" : "Open";
+    const Rect a{x, bottom - 30, w, 30}, r1{x, a.y - 27, (w - 6) / 2, 23}, r2{x + (w - 6) / 2 + 6, a.y - 27, w - 6 - (w - 6) / 2, 23};
+    holo::button(c, a, verb, "A", e.state == kLocked || d->builder ? holo::Btn_::Off : holo::Btn_::Primary, true);
+    holo::button(c, r1, "Rivals", "X");
+    holo::button(c, r2, map ? "List" : "Map", "Y");
+    hits::addButton(a, Btn::A);
+    hits::addButton(r1, Btn::X);
+    hits::addButton(r2, Btn::Y);
+    // the reward, over them
+    const int ry = r1.y - 48;
+    holo::label(c, x, ry, "Reward");
+    int rx = x;
+    const int half = w / 2;
+    if (d->emblem && *d->emblem) {
+        emblems::draw(c, d->emblem, float(rx + 12), float(ry + 29), 11.f, d->color, emblems::kEarned, now);
+        menupage::words(c, FONT_XS, rx + 28, ry + (textWidth(FONT_XS, emblems::name(d->emblem)) > half - 32 ? 16 : 22), half - 32, emblems::name(d->emblem), theme::text, 2, 13);
+        rx += half;
+    }
+    if (d->unlockFaction && *d->unlockFaction) {
+        const int f = ti::findFaction(d->unlockFaction);
+        if (e.state == kFinished) factionChip(c, f, rx + 1, ry + 18, 22);
+        else {
+            c.ring(float(rx + 12), float(ry + 29), 10.f, 1.5f, rgb(150, 120, 220));
+            drawTextAligned(c, FONT_SMB, rx + 1, ry + 22, 22, Align::Center, "?", rgb(190, 170, 240));
+        }
+        menupage::words(c, FONT_XS, rx + 28, ry + 16, half - 30, e.state == kFinished ? (f >= 0 ? ti::factionShortName(f) : d->unlockFaction) + std::string(", yours to play") : "A secret faction", theme::text, 2, 13);
+    } else if (d->colour >= 0) {
+        swatch(c, d->colour, float(rx + 12), float(ry + 29), 10.f, 7);
+        menupage::words(c, FONT_XS, rx + 28, ry + 16, half - 30, std::string(pcolours::info(d->colour).name) + " colour", theme::text, 2, 13);
+    } else if (!(d->emblem && *d->emblem)) menupage::words(c, FONT_XS, rx, ry + 16, w, d->reward, theme::text, 2, 13);
+    // the rivals, in what is left
+    const std::vector<const RivalDef*> rv = league::rivalsOf(d->id);
+    y += 3;
+    holo::label(c, x, y, d->rivals > 0 ? "Rivals \xC2\xB7 " + std::to_string(d->rivals) + " at a table" : "No named rivals");
+    y += 16;
+    const int fit = std::max(0, (ry - 6 - y) / 20) * 2;
+    for (int i = 0; i < int(rv.size()) && i < fit; ++i) {
+        const int xx = x + (i % 2) * (half + 2), yy = y + (i / 2) * 20;
+        const bool more = i == fit - 1 && int(rv.size()) > fit;
+        if (more) {
+            drawText(c, FONT_XS, xx, yy + 2, "+" + std::to_string(int(rv.size()) - i) + " more (Rivals)", theme::dim);
+            break;
+        }
+        factionChip(c, ti::findFaction(rv[size_t(i)]->faction), xx, yy, 16);
+        drawText(c, FONT_XS, xx + 20, yy + 2, fitText(FONT_XS, rv[size_t(i)]->name, half - 22), e.state == kLocked ? theme::dim : theme::text);
+    }
+}
+
+void drawPadlock(Canvas& c, float x, float y) {
+    c.fillCircle(x, y, 7.f, rgb(6, 12, 22), 235);
+    c.line(x - 2.2f, y - 1.f, x - 2.2f, y - 3.2f, rgb(201, 213, 226), 1.1f);
+    c.line(x - 2.2f, y - 3.2f, x, y - 4.6f, rgb(201, 213, 226), 1.1f);
+    c.line(x, y - 4.6f, x + 2.2f, y - 3.2f, rgb(201, 213, 226), 1.1f);
+    c.line(x + 2.2f, y - 3.2f, x + 2.2f, y - 1.f, rgb(201, 213, 226), 1.1f);
+    const float xs[4] = {x - 3.4f, x + 3.4f, x + 3.4f, x - 3.4f}, ys[4] = {y - 1.f, y - 1.f, y + 4.f, y + 4.f};
+    c.fillPolygon(xs, ys, 4, rgb(201, 213, 226));
+}
+
+int groupOf(const LeagueDef* d);
+extern const char* kGroupName[5];
+
+// the Career: the galaxy of leagues (or the list), the chosen league beside it
+void drawCareerPc(Canvas& c, const std::vector<LadderEntry>& rows, int sel, uint32_t now, bool map) {
+    if (rows.empty()) return;
+    int done = 0;
+    for (const LadderEntry& e : rows) done += e.state == kFinished;
+    const uint32_t tint = holo::tint();
+    if (map) {  // deep space: a glow in the hologram's colour, the galaxy's arm, stars
+        const int ox = c.viewX(), vw = c.width();
+        c.setView(0, c.fullWidth());
+        c.resetClip();
+        c.fillRect(0, 0, c.width(), c.height(), rgb(3, 6, 11));
+        const float gx = float(c.width()) * 0.36f, gy = 250.f, gw = float(c.width()) * 0.40f;
+        for (int k = 14; k >= 1; --k) {
+            const float f = float(k) / 14.f;
+            float xs[40], ys[40];
+            for (int i = 0; i < 40; ++i) {
+                const float a = 6.2831853f * float(i) / 40.f, ex = std::cos(a) * gw * f, ey = std::sin(a) * 175.f * f;
+                xs[i] = gx + ex * 0.951f + ey * 0.309f, ys[i] = gy - ex * 0.309f + ey * 0.951f;
+            }
+            c.fillPolygon(xs, ys, 40, k == 13 || k == 12 || k == 11 ? mix(tint, rgb(255, 255, 255), 20) : tint, k >= 11 && k <= 13 ? 11 : 6);
+        }
+        uint32_t s = 12345u;
+        auto rnd = [&]() { return float((s = s * 1664525u + 1013904223u) >> 16) / 65536.f; };
+        for (int i = 0; i < 240; ++i) {
+            const float x = rnd() * float(c.width()), y = 34.f + rnd() * 410.f, r = 0.4f + rnd() * 0.6f, tw = 0.75f + 0.25f * std::sin(float(now % 6283U) / 1000.f + float(i));
+            c.fillCircle(x, y, r, rgb(255, 255, 255), int((60.f + 160.f * rnd()) * tw));
+        }
+        c.setView(ox, vw);
+    }
+    menupage::Page pg(c, "Career \xC2\xB7 " + std::to_string(done) + " of " + std::to_string(rows.size()) + " leagues finished", "Back to menu");
+    const int W = pg.W, pw = W >= 800 ? 268 : W >= 760 ? 250 : 236;
+    const Rect P{W - pw - 18, 42, pw, c.height() - 44 - 8 - 42};
+    if (map) {
+        const float x0 = 34.f, y0 = 66.f, aw = float(P.x) - x0 - 34.f, ah = 334.f;
+        auto spot = [&](size_t i) {
+            const GalaxySpot g = galaxySpot(rows[i].def);
+            return std::pair<float, float>(x0 + g.x * aw, y0 + g.y * ah);
+        };
+        auto indexOf = [&](const char* id) {
+            for (size_t i = 0; i < rows.size(); ++i)
+                if (id && *id && !std::strcmp(rows[i].def->id, id)) return int(i);
+            return -1;
+        };
+        // the roads: the main one in the trim's colour, the side leagues dashed
+        for (size_t i = 0; i < rows.size(); ++i) {
+            const int par = indexOf(rows[i].def->after);
+            if (par < 0) continue;
+            const auto a = spot(size_t(par)), b = spot(i);
+            const bool main = galaxySpot(rows[i].def).big, lit = rows[size_t(par)].state == kFinished;
+            if (main) c.line(a.first, a.second, b.first, b.second, holo::trim(), lit ? 2.6f : 2.f, lit ? 240 : 170);
+            else {
+                const float dx = b.first - a.first, dy = b.second - a.second, len = std::sqrt(dx * dx + dy * dy);
+                for (float t = 0.f; t < len; t += 7.f) {
+                    const float t1 = std::min(len, t + 3.2f);
+                    c.line(a.first + dx * t / len, a.second + dy * t / len, a.first + dx * t1 / len, a.second + dy * t1 / len, lit ? holo::trim() : tint, 1.1f, lit ? 190 : 95);
+                }
+            }
+        }
+        const bool wide = W >= 760;
+        for (int pass = 0; pass < 2; ++pass)  // (the names over every road and world)
+            for (size_t i = 0; i < rows.size(); ++i) {
+                const LadderEntry& e = rows[i];
+                const GalaxySpot g = galaxySpot(e.def);
+                const auto p = spot(i);
+                const float r = g.big ? (wide ? 21.f : 17.f) : wide ? 13.f : 10.5f;
+                const bool on = int(i) == sel;
+                if (pass == 0) {
+                    if (on) {
+                        const float pulse = 0.5f + 0.5f * std::sin(float(now % 1500U) / 1500.f * 6.2831853f);
+                        c.fillCircle(p.first, p.second, r + 8.f, holo::trim(), int(46.f + 40.f * pulse));
+                        c.ring(p.first, p.second, r + 5.f, 1.8f, holo::trim());
+                    } else {
+                        c.fillCircle(p.first, p.second, r + 4.f, e.def->color, e.state == kLocked ? 20 : 60);
+                    }
+                    pickHit(Rect{int(p.first - r) - 6, int(p.second - r) - 4, int(2 * r) + 12, int(2 * r) + 20}, int(i));
+                    world(c, e.def, p.first, p.second, r, e.state, e.state == kFinished || on ? now : 0);
+                    if (e.state == kInProgress) {
+                        const float f = float(e.points) / float(std::max(1, e.def->target));
+                        for (int k = 0; k < 32 && float(k) / 32.f <= f; ++k) {
+                            const float a0 = -1.5708f + float(k) / 32.f * 6.2831853f, a1 = a0 + 6.2831853f / 32.f;
+                            c.line(p.first + std::cos(a0) * (r + 3.f), p.second + std::sin(a0) * (r + 3.f), p.first + std::cos(a1) * (r + 3.f), p.second + std::sin(a1) * (r + 3.f), kGoing, 2.f);
+                        }
+                    }
+                    if (e.state == kLocked) drawPadlock(c, p.first + r * 0.8f, p.second + r * 0.8f);
+                } else {
+                    const FontData& f = g.big ? FONT_SMB : FONT_XS;
+                    const std::string name = !wide && !g.big ? narrowName(f, e.def->name, 74) : std::string(e.def->name);
+                    const int tw = textWidth(f, name), tx = std::max(18, std::min(P.x - tw - 6, int(p.first) - tw / 2)), ty = int(p.second + r) + (on ? 7 : 3);
+                    c.fillRect(tx - 4, ty, tw + 8, f.lineHeight - 1, rgb(3, 7, 13), 175);
+                    drawText(c, f, tx, ty, name, on ? holo::trim() : e.state == kLocked ? rgb(143, 161, 181) : e.state == kFinished ? kDone : rgb(255, 255, 255));
+                }
+            }
+        // what the roads mean
+        c.fillRect(30, 49, 22, 2, holo::trim());
+        int lx = 58 + drawText(c, FONT_XS, 58, 43, "the main road", theme::dim) + 14;
+        for (int k = 0; k < 4; ++k) c.fillRect(lx + k * 6, 49, 4, 1, tint);
+        drawText(c, FONT_XS, lx + 28, 43, "side leagues it opens", theme::dim);
+    } else {
+        const Rect L{18, 42, P.x - 26, P.h};
+        holo::glass(c, L, 1, 0, 232);
+        int heads = 0;
+        for (int g = 0; g < 5; ++g)
+            for (const LadderEntry& e : rows)
+                if (groupOf(e.def) == g) {
+                    ++heads;
+                    break;
+                }
+        // two columns of leagues under their headings
+        const int colW = (L.w - 28) / 2, total = int(rows.size()) + heads, per = (total + 1) / 2, step = std::min(26, (L.h - 16) / std::max(1, per + 1));
+        int col = 0, y = L.y + 8, k = 0;
+        auto next = [&]() {
+            y += step;
+            if (++k >= per + (col ? 100 : 0) && !col) col = 1, y = L.y + 8;
+        };
+        for (int g = 0; g < 5; ++g) {
+            bool any = false;
+            for (const LadderEntry& e : rows) any |= groupOf(e.def) == g;
+            if (!any) continue;
+            holo::label(c, L.x + 12 + col * (colW + 8), y + step / 2 - 5, kGroupName[g]);
+            next();
+            for (size_t i = 0; i < rows.size(); ++i) {
+                const LadderEntry& e = rows[i];
+                if (groupOf(e.def) != g) continue;
+                const Rect r{L.x + 8 + col * (colW + 8), y, colW, step - 2};
+                pickHit(r, int(i));
+                if (int(i) == sel) holo::row(c, r);
+                world(c, e.def, float(r.x + 15), float(r.y) + float(r.h) / 2.f, std::min(9.f, float(step) * 0.42f), e.state, e.state == kFinished ? now : 0);
+                std::string st = e.state == kFinished ? "Finished" : e.state == kInProgress ? "Game " + std::to_string(e.game + 1) + " of " + std::to_string(e.def->maxGames) : e.state == kOpen ? "Open" : "";
+                const int sw = st.empty() ? 14 : textWidth(FONT_XS, st);
+                drawText(c, FONT_SMB, r.x + 32, r.y + (r.h - FONT_SMB.lineHeight) / 2, fitText(FONT_SMB, e.def->name, r.w - 46 - sw), e.state == kLocked ? theme::dim : theme::text);
+                if (st.empty()) drawPadlock(c, float(r.x + r.w - 12), float(r.y) + float(r.h) / 2.f);
+                else drawTextAligned(c, FONT_XS, r.x, r.y + (r.h - FONT_XS.lineHeight) / 2, r.w - 8, Align::Right, st, stateColour(e.state));
+                next();
+            }
+        }
+    }
+    if (sel >= 0 && sel < int(rows.size())) leaguePanel(c, P, rows[size_t(sel)], now, map);
+    pg.hints({{map ? "D-PAD" : "\xE2\x86\x91\xE2\x86\x93", "Choose a league"}, {"A", "Open"}, {"X", "Rivals"}, {"Y", map ? "List" : "Map"}, {"B", "Back"}});
+}
+
+// the faction draft (the Career's, and the online group draft)
+void drawDraftPc(Canvas& c, const DraftView& v) {
+    const LeagueDef* d = v.def;
+    menupage::Page pg(c, !d ? "Online game \xC2\xB7 " + v.title : v.pickOnly ? "Career \xC2\xB7 Your faction" : "Career \xC2\xB7 Faction draft");
+    const Rect r = pg.panel(822);
+    const std::string sub = !d ? v.subtitle
+                            : v.pickOnly ? std::string(d->name) + " \xC2\xB7 you keep this faction for the whole league; your rivals keep theirs"
+                                         : std::string(d->name) + " \xC2\xB7 game " + std::to_string(v.game + 1) + " \xC2\xB7 a random seat picks first, then round the table; the last to pick is the speaker";
+    drawText(c, FONT_XS, r.x, r.y - 3, fitText(FONT_XS, sub, r.w), theme::dim);
+    int top = r.y + 15;
+    // the picking order
+    const int n = int(v.order.size());
+    if (n) {
+        const int gap = 5, cw = (r.w - gap * (n - 1)) / n;
+        for (int i = 0; i < n; ++i) {
+            const DraftSeat& s = v.order[size_t(i)];
+            const Rect b{r.x + i * (cw + gap), top, cw, 46};
+            const bool cur = i == v.current && !v.done;
+            holo::glass(c, b, cur ? 1 : 0, cur ? holo::trim() : theme::border, 236, false);
+            if (s.you) c.fillRect(b.x, b.y, 3, b.h, holo::trim());
+            if (s.faction >= 0 && cw >= 86) drawFactionIcon(c, s.faction, b.x + b.w - 27, b.y + 12, 22);
+            const int tw = b.w - 14 - (s.faction >= 0 && cw >= 86 ? 24 : 0);
+            drawText(c, FONT_XS, b.x + 8, b.y + 2, "Pick " + std::to_string(i + 1) + (i == n - 1 ? (cw < 96 ? " \xC2\xB7 spkr" : " \xC2\xB7 speaker") : ""), i == n - 1 ? holo::trim() : theme::faint);
+            drawText(c, FONT_SMB, b.x + 8, b.y + 14, fitText(FONT_SMB, s.you ? "You" : s.name, tw), s.you ? holo::trim() : theme::text);
+            drawText(c, FONT_XS, b.x + 8, b.y + 30, s.faction >= 0 ? narrowName(FONT_XS, ti::factionShortName(s.faction), tw) : cur ? "picking..." : "waiting", s.faction >= 0 ? theme::text : cur ? holo::trim() : theme::faint);
+        }
+        top += 53;
+    }
+    // the factions on offer
+    const int iw = r.w >= 700 ? 264 : 226, gw = r.w - iw - 12, bottomY = r.y + r.h + 4;
+    holo::label(c, r.x, top, "On offer \xC2\xB7 " + std::to_string(v.offer.size()));
+    {
+        const std::string note = !d ? v.offerNote : v.pickOnly && v.offer.size() > 12 ? "every faction this league deals" : "favoured factions come up more often";
+        drawTextAligned(c, FONT_XS, r.x, top - 1, gw, Align::Right, fitText(FONT_XS, note, gw - 110), theme::faint);
+    }
+    const Rect G{r.x, top + 16, gw, bottomY - top - 16};
+    const int cnt = int(v.offer.size()), cols = cnt <= 9 ? 3 : cnt <= 16 ? 4 : 5, rowsN = std::max(1, (cnt + cols - 1) / cols), gap = 6;
+    const int cardW = (G.w - (cols - 1) * gap - (rowsN > 4 ? 8 : 0)) / cols;
+    int cardH = std::min(96, (G.h - (rowsN - 1) * gap) / rowsN), firstRow = 0, vis = rowsN;
+    if (cardH < 60) {
+        cardH = 62;
+        vis = std::max(1, (G.h + gap) / (cardH + gap));
+        firstRow = std::max(0, std::min(rowsN - vis, std::max(0, v.sel) / cols - vis / 2));
+        drawScrollBar(c, Rect{G.x + G.w - 4, G.y, 4, vis * (cardH + gap) - gap}, firstRow, vis, rowsN);
+    }
+    const int icon = std::min(48, cardH - 36);
+    for (int k = 0; k < cnt; ++k) {
+        const int f = v.offer[size_t(k)], row = k / cols - firstRow;
+        if (row < 0 || row >= vis) continue;
+        const Rect b{G.x + (k % cols) * (cardW + gap), G.y + row * (cardH + gap), cardW, cardH};
+        int taker = -1;
+        for (int i = 0; i < n; ++i)
+            if (v.order[size_t(i)].faction == f) taker = i;
+        const bool blockedF = taker < 0 && std::find(v.blocked.begin(), v.blocked.end(), f) != v.blocked.end();
+        const bool lockedF = std::find(v.locked.begin(), v.locked.end(), f) != v.locked.end();
+        const bool sel = k == v.sel && taker < 0;
+        holo::glass(c, b, sel ? 2 : 0, sel ? holo::trim() : theme::border, 240, false);
+        pickHit(b, k);
+        drawFactionIcon(c, f, b.x + (b.w - icon) / 2, b.y + 4, icon, taker >= 0 ? 60 : lockedF || blockedF ? 120 : 255);
+        const int ty = b.y + icon + 5;
+        drawTextAligned(c, FONT_SMB, b.x, ty, b.w, Align::Center, narrowName(FONT_SMB, ti::factionShortName(f), b.w - 6), taker >= 0 || lockedF || blockedF ? theme::faint : theme::text);
+        std::string note;
+        uint32_t nc = theme::faint;
+        if (blockedF) note = "the Keleres need a home", nc = theme::red;
+        else if (taker >= 0) note = "taken by " + (v.order[size_t(taker)].you ? std::string("you") : v.order[size_t(taker)].name);
+        else if (lockedF) note = "locked for you", nc = theme::red;
+        else if (d && league::listHas(d->favoured, ti::kFactions[f].key)) note = "\xE2\x98\x85 favoured", nc = holo::trim();
+        else if (const GuideBlurb* bl = blurbOf(f)) {
+            note = bl->difficulty;
+            if (textWidth(FONT_XS, note) > b.w - 6 && note.find('-') != std::string::npos) note.resize(note.find('-'));
+        }
+        drawTextAligned(c, FONT_XS, b.x, ty + 15, b.w, Align::Center, fitText(FONT_XS, note, b.w - 6), nc);
+    }
+    // the highlighted one, and the button
+    const Rect I{r.x + r.w - iw, top, iw, bottomY - top};
+    holo::glass(c, I, 1, 0, 240, false);
+    const bool yours = v.pickOnly || (!v.done && v.current >= 0 && v.current < n && v.order[size_t(v.current)].you);
+    const Rect btn{I.x + 10, I.y + I.h - 40, I.w - 20, 30};
+    if (v.sel >= 0 && v.sel < cnt) {
+        const int f = v.offer[size_t(v.sel)];
+        drawFactionIcon(c, f, I.x + 12, I.y + 10, 42);
+        std::vector<std::string> nameL = wrapText(FONT_MDB, ti::kFactions[f].name, I.w - 72);
+        const FontData* nf = &FONT_MDB;
+        if (nameL.size() > 2) nf = &FONT_SMB, nameL = wrapText(FONT_SMB, ti::kFactions[f].name, I.w - 72);
+        if (nameL.size() > 2) nameL.resize(2);
+        int ny = I.y + (nameL.size() > 1 ? 6 : 12);
+        for (const std::string& l : nameL) drawText(c, *nf, I.x + 62, ny, l, theme::text), ny += nf->lineHeight;
+        int bottom = btn.y - 6;
+        if (std::find(v.locked.begin(), v.locked.end(), f) != v.locked.end()) {
+            const league::LeagueDef* by = league::find(profile::factionLeague(ti::kFactions[f].key));
+            const std::string how = "Locked for you: finish the " + std::string(by ? by->name : "its league") + " in the Career to play as them. The bots may draft them.";
+            const int yy = btn.y - 4 - 13 * int(wrapText(FONT_XS, how, I.w - 24).size());
+            menupage::words(c, FONT_XS, I.x + 12, yy, I.w - 24, how, theme::red, 0, 13);
+            bottom = yy - 4;
+        }
+        if (const GuideBlurb* b = blurbOf(f)) {
+            drawText(c, FONT_XS, I.x + 62, ny, b->difficulty, holo::trim());
+            int yy = std::max(I.y + 58, ny + 17);
+            yy = menupage::words(c, FONT_XS, I.x + 12, yy, I.w - 24, b->tags, holo::tintText(), 0, 13) + 4;
+            const FitWrap fw = fitWrap({&FONT_SM, &FONT_XS}, b->text, I.w - 24, bottom - yy, -1);
+            for (const std::string& l : fw.lines) {
+                if (yy + fw.font->lineHeight > bottom + 2) break;
+                drawText(c, *fw.font, I.x + 12, yy, l, rgb(205, 214, 226));
+                yy += fw.step;
+            }
+        }
+        std::string what = v.done ? (v.pickOnly ? "Play the first game" : "Start the game") : yours ? "Take " + std::string(ti::factionShortName(f)) : "Hurry them";
+        bool can = v.hints.empty();  // (an online draft says itself what A does - and a friend waiting for the host has no A at all)
+        for (const auto& h : v.hints)
+            if (h.first == "A") {
+                can = true;
+                if (!yours) what = h.second;
+            }
+        if (can) {
+            holo::button(c, btn, what, "A", v.done || yours ? holo::Btn_::Primary : holo::Btn_::Plain, v.done || yours);
+            hits::addButton(btn, Btn::A);
+        } else {
+            holo::button(c, btn, v.done ? "Waiting for the host" : "Waiting for the others", "", holo::Btn_::Off);
+        }
+    }
+    if (!v.hints.empty()) pg.hints(v.hints);
+    else if (v.done) pg.hints({{"A", v.pickOnly ? "Keep it - play the first game" : "Start the game"}, {"B", "Back"}});
+    else if (yours) pg.hints({{"D-PAD", "Choose"}, {"A", "Take it"}, {"B", "Back"}});
+    else pg.hints({{"A", "Hurry"}, {"B", "Back"}});
+}
+
+// the rival commanders, two across, six to a page
+void drawRivalsPc(Canvas& c, const LeagueDef* lg, const std::vector<RivalCard>& cards, int sel) {
+    menupage::Page pg(c, "Career \xC2\xB7 Rival commanders");
+    const Rect r = pg.panel(822);
+    holo::label(c, r.x, r.y - 3, (lg ? std::string(lg->name) + " \xC2\xB7 " : std::string()) + "they remember every game", true);
+    const size_t first = size_t(std::max(0, sel) / 6 * 6);
+    if (cards.size() > 6) drawTextAligned(c, FONT_XS, r.x, r.y - 4, r.w, Align::Right, "page " + std::to_string(first / 6 + 1) + " of " + std::to_string((cards.size() + 5) / 6), theme::dim);
+    const int gap = 8, cw = (r.w - gap) / 2, ch = (r.h - 14 - 2 * gap) / 3;
+    for (size_t i = first; i < cards.size() && i < first + 6; ++i) {
+        const RivalCard& k = cards[i];
+        const RivalDef* d = k.def;
+        const size_t at = i - first;
+        const Rect R{r.x + int(at % 2) * (cw + gap), r.y + 14 + int(at / 2) * (ch + gap), cw, ch};
+        const bool s = int(i) == sel;
+        pickHit(R, int(i));
+        holo::glass(c, R, s ? 2 : 0, s ? holo::tint() : theme::border, 240, false);
+        const int f = ti::findFaction(d->faction);
+        factionChip(c, f, R.x + 10, R.y + 9, 36);
+        const int x = R.x + 56, w = R.w - 66, foot = R.y + R.h - 18;
+        drawText(c, FONT_MDB, x, R.y + 5, fitText(FONT_MDB, d->name, w), theme::text);
+        drawText(c, FONT_XS, x, R.y + 24, fitText(FONT_XS, std::string(f >= 0 ? ti::factionShortName(f) : "?") + " \xC2\xB7 " + archName(d->arch), w), holo::trim());
+        int y = R.y + 39;
+        const int g = std::max(1, std::min(3, (foot - y) / 13 - 1));
+        y = menupage::words(c, FONT_XS, x, y, w, std::string("Grudge: ") + d->grudge, rgb(240, 160, 140), g, 13);
+        if (y + 13 <= foot) menupage::words(c, FONT_XS, x, y, w, std::string("\"") + d->taunt + "\"", rgb(214, 224, 236), std::max(1, (foot - y) / 13), 13);
+        const int room = w - (k.commander ? 96 : 0);
+        std::string rec = rivalRecord(k, false);
+        if (textWidth(FONT_XS, rec) > room) rec = rivalRecord(k, true);
+        drawText(c, FONT_XS, x, foot, fitText(FONT_XS, rec, room), theme::faint);
+        if (k.commander) drawTextAligned(c, FONT_XS, R.x, foot, R.w - 10, Align::Right, "\xE2\x98\x85 In Casual Game", holo::trim());
+    }
+    pg.hints({{"D-PAD", "Choose"}, {"A", "Read the card"}, {"L1/R1", "Page"}, {"B", "Back"}});
+}
+
 // the table's order of the groups on the list (A): the main ladder, then what each of its leagues opens
 int groupOf(const LeagueDef* d) {
     if (d->gate && *d->gate) return 4;  // (0.88.6) the hidden league: its own group, under the Ultimate League on the map
@@ -159,6 +590,11 @@ void drawToast(Canvas& c, const std::string& text) {
 }
 
 void drawBackdrop(Canvas& c, uint32_t now) {
+    if (holo::on()) {  // (the PC interface: the title's own sky, a little darker)
+        titleScreenBackdrop(c, now);
+        c.fillRect(0, 0, 640, 480, rgb(4, 6, 14), 90);
+        return;
+    }
     if (retro::on()) {
 #if defined(__arm__)
         backdrops::drawRetroNewGame(c, now);
@@ -172,6 +608,10 @@ void drawBackdrop(Canvas& c, uint32_t now) {
 
 // ---------------------------------------------------------------- the ladder, A: a list and the chosen league in detail
 void drawLadder(Canvas& c, const std::vector<LadderEntry>& rows, int sel, uint32_t now) {
+    if (holo::on()) {
+        drawCareerPc(c, rows, sel, now, false);
+        return;
+    }
     int done = 0;
     for (const LadderEntry& e : rows) done += e.state == kFinished;
     heading(c, "Career", std::to_string(done) + " of " + std::to_string(rows.size()) +
@@ -327,6 +767,14 @@ int ladderIndex(const std::vector<LadderEntry>& rows, const std::string& id) {
     return -1;
 }
 std::vector<MapPos> ladderMapPositions(const std::vector<LadderEntry>& rows) {
+    if (holo::on()) {  // (the PC interface: where they sit in the galaxy)
+        std::vector<MapPos> v;
+        for (size_t i = 0; i < rows.size(); ++i) {
+            const GalaxySpot g = galaxySpot(rows[i].def);
+            v.push_back({int(i), g.x * 560.f, g.y * 400.f, 14.f});
+        }
+        return v;
+    }
     // the main ladder across the top, each with the leagues it opens hanging below it
     const int colX[4] = {86, 250, 430, 572};
     std::vector<MapPos> pos;
@@ -357,6 +805,10 @@ std::vector<int> ladderListOrder(const std::vector<LadderEntry>& rows) {
 }
 
 void drawLadderMap(Canvas& c, const std::vector<LadderEntry>& rows, int sel, uint32_t now) {
+    if (holo::on()) {
+        drawCareerPc(c, rows, sel, now, true);
+        return;
+    }
     int done = 0;
     for (const LadderEntry& e : rows) done += e.state == kFinished;
     heading(c, "Career", std::to_string(done) + " of " + std::to_string(rows.size()) + " leagues finished");
@@ -441,9 +893,14 @@ void drawLadderMap(Canvas& c, const std::vector<LadderEntry>& rows, int sel, uin
 void drawHub(Canvas& c, const HubView& v, uint32_t now) {
     const LeagueDef* d = v.def;
     if (!d) return;
-    medal(c, d, 34.f, 34.f, 22.f, kInProgress, now);
-    drawText(c, FONT_LG, 64, 10, d->name, theme::text);
-    drawText(c, FONT_SM, 64, 38,
+    if (holo::on()) {
+        { menupage::Page pg(c, std::string("Career \xC2\xB7 ") + d->name, "Back", 31); }
+        world(c, d, 24.f, 49.f, 11.f, kInProgress, now);
+    } else {
+        medal(c, d, 34.f, 34.f, 22.f, kInProgress, now);
+        drawText(c, FONT_LG, 64, 10, d->name, theme::text);
+    }
+    drawText(c, FONT_SM, holo::on() ? 42 : 64, holo::on() ? 41 : 38,
              "Game " + std::to_string(v.game + 1) + " of " + std::to_string(d->maxGames) + " \xC2\xB7 first to " + std::to_string(d->target) +
                  " points wins the league",
              theme::dim);
@@ -554,6 +1011,10 @@ void drawHub(Canvas& c, const HubView& v, uint32_t now) {
 void drawDraft(Canvas& c, const DraftView& v, uint32_t now) {
     const LeagueDef* d = v.def;
     if (!d && v.title.empty()) return;
+    if (holo::on()) {
+        drawDraftPc(c, v);
+        return;
+    }
     if (!d) heading(c, v.title, v.subtitle);  // (0.91.35: the online group draft)
     else if (v.pickOnly)
         heading(c, "Your faction", std::string(d->name) + " \xC2\xB7 you keep this faction for the whole league; your rivals keep theirs");
@@ -755,6 +1216,7 @@ void drawResults(Canvas& c, const ResultView& v, uint32_t now) {
 void drawWon(Canvas& c, const WonView& v, uint32_t now) {
     const LeagueDef* d = v.def;
     if (!d) return;
+    if (holo::on()) menupage::Page pg(c, std::string("Career \xC2\xB7 ") + d->name, "", 31);
     const float cx = 320.f, cy = 150.f;
     if (v.won) {  // rays behind the medal
         const float spin = float(now % 12000) / 12000.f * 6.2831853f;
@@ -830,6 +1292,10 @@ void drawWon(Canvas& c, const WonView& v, uint32_t now) {
 // ---------------------------------------------------------------- the rivals
 void drawRivals(Canvas& c, const LeagueDef* lg, const std::vector<RivalCard>& cards, int sel, uint32_t now) {
     (void)now;
+    if (holo::on()) {
+        drawRivalsPc(c, lg, cards, sel);
+        return;
+    }
     heading(c, "Rival commanders", lg ? std::string(lg->name) + " \xC2\xB7 they remember every game they played with you" : "");
     const int cols = 2, cw = 306, ch = 124;
     const size_t first = size_t(std::max(0, sel) / 6 * 6);  // six to a page
@@ -988,7 +1454,8 @@ void drawRules(Canvas& c, const LeagueDef* d, uint32_t now) {
     }
     const Rect Rr{324, 50, 306, 386};
     drawPanel(c, Rr, theme::panel, mix(theme::border, d->color, 90), 10, 235);
-    medal(c, d, float(Rr.x + 24), float(Rr.y + 24), 14.f, kOpen, now);
+    if (holo::on()) world(c, d, float(Rr.x + 24), float(Rr.y + 24), 14.f, kOpen, now);
+    else medal(c, d, float(Rr.x + 24), float(Rr.y + 24), 14.f, kOpen, now);
     drawText(c, FONT_SMB, Rr.x + 46, Rr.y + 8, "This league", theme::gold);
     drawText(c, FONT_XS, Rr.x + 46, Rr.y + 24,
              fitText(FONT_XS, textWidth(FONT_XS, modulesLine(d)) <= Rr.w - 56 ? modulesLine(d) : modulesLine(d, true), Rr.w - 56), theme::faint);

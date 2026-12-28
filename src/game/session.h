@@ -108,6 +108,11 @@ public:
         holding_ = false;
         if (int32_t(showUntil_ - now) > 0) showUntil_ = now;
     }
+    // (the PC interface: "What happened" beside a card someone plays) while the card is on screen the game plays its result out
+    // behind it - the computer players answer as they would once it is put away, nothing else moves on - and outcome() has the
+    // lines the log is about to get for it. Up to the next card, turn, fight or a person's question; offline games.
+    void lookAhead(uint32_t now);
+    std::vector<FeedLine> outcome() const;
     const std::deque<FeedLine>& feed() const { return feed_; }
     bool presenting(uint32_t now) const { return holding_ || !queue_.empty() || int32_t(now - showUntil_) < 0; }
     // How long an event stays on screen at the current speed (ms).
@@ -211,6 +216,7 @@ private:
     ti::Engine engine_;
     ti::Rng aiRng_{1};
     std::deque<ti::Event> queue_;
+    static bool outcomeEnds(const ti::Event& e);
     std::deque<FeedLine> feed_;
     uint32_t showUntil_ = 0;
     bool hurry_ = false;

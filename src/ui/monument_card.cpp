@@ -1,5 +1,7 @@
 #include "ui/monument_card.h"
 
+#include "gfx/look.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -264,6 +266,7 @@ void art(Canvas& c, int monument, Rect box, uint32_t now, bool cover, float focu
 }
 
 void draw(Canvas& c, int monument, Rect r, uint32_t now) {
+    const look::Classic classic;  // (our own design, whatever the interface looks like)
     if (monument < 0 || monument >= kMonumentCount) return;
     const MonumentDef& m = kMonuments[monument];
     const uint32_t frame = hex(m.frame), sub = hex(m.sub);

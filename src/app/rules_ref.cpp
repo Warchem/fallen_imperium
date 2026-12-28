@@ -11,7 +11,10 @@
 #include "engine/decision.h"
 #include "engine/state.h"
 #include "gfx/font.h"
+#include "app/title_ui.h"
 #include "ui/hits.h"
+#include "ui/holo.h"
+#include "ui/menu_page.h"
 #include "ui/rules_codex.h"
 #include "ui/theme.h"
 #include "ui/widgets.h"
@@ -224,6 +227,8 @@ void Reader::openTopic(int t, bool remember) {
 void Reader::buildRows() {
     rows_.clear();
     const RuleTopic& t = kRuleTopics[topic_];
+    const int W = textW_ > 0 ? textW_ : kTextW;
+    rowsTopic_ = topic_, rowsW_ = textW_;
     auto add = [this](uint8_t kind, const std::string& num, const std::string& text, int h, int indent, uint32_t colour,
                       uint32_t numColour = 0) {
         Row r;
@@ -246,7 +251,7 @@ void Reader::buildRows() {
         while (from <= s.size()) {
             const size_t nl = s.find('\n', from);
             piece = s.substr(from, nl == std::string::npos ? std::string::npos : nl - from);
-            const std::vector<std::string> ls = wrapText(f, piece, kind == 1 || kind == 2 || kind == 7 ? kTextW - 24 : kTextW - indent - 4);
+            const std::vector<std::string> ls = wrapText(f, piece, kind == 1 || kind == 2 || kind == 7 ? W - 24 : W - indent - 4);
             for (const std::string& l : ls) {
                 add(kind, first ? num : "", l, f.lineHeight, indent, colour, numColour);
                 first = false;
@@ -313,6 +318,13 @@ bool Reader::update(App& app, const Input& in, uint32_t now) {
     }
     const int ct = clickTab_, cl = clickLink_;
     clickTab_ = clickLink_ = -1;
+    const int cT = clickTopic_;
+    clickTopic_ = -1;
+    if (view_ == kTopic && cT >= 0) {  // (the PC interface: a click on another topic of the list)
+        const std::vector<int> l = list();
+        if (cT < int(l.size())) sel_ = cT, openTopic(l[size_t(cT)], true), audio::play(audio::Sfx::Toggle);
+        return true;
+    }
     if (view_ == kTopic) {
         const RuleTopic& t = kRuleTopics[topic_];
         const int maxScroll = std::max(0, int(rows_.size()) - textShown_);
@@ -432,9 +444,10 @@ bool Reader::update(App& app, const Input& in, uint32_t now) {
 }
 
 void Reader::draw(Canvas& c, uint32_t now) {
-    if (view_ == kTopic) drawTopic(c, now);
+    if (holo::on()) drawPc(c, now);
+    else if (view_ == kTopic) drawTopic(c, now);
     else drawIndex(c, now);
-    if (keys_.open) keys_.draw(c, now, "Search the rules", "A word or two - a title, a unit, a card. Done: START.");
+    if (keys_.open) keys_.draw(c, now, "Search the rules", keyText("A word or two - a title, a unit, a card. Done: START.").c_str());
 }
 
 void Reader::drawIndex(Canvas& c, uint32_t now) {
@@ -544,35 +557,19 @@ void Reader::drawIndex(Canvas& c, uint32_t now) {
     (void)now;
 }
 
-void Reader::drawTopic(Canvas& c, uint32_t now) {
-    (void)now;
-    const Rect P = kPanel;
-    const RuleTopic& t = kRuleTopics[topic_];
-    drawPanel(c, P, theme::panel, theme::cyan, 12, 248);
-    hits::addBlock(P);
-    // the heading: its number and title, its section
-    int x = P.x + 18;
-    const bool numbered = std::isdigit(static_cast<unsigned char>(t.id[0])) && std::strcmp(t.id, "0") != 0;
-    if (numbered) x += drawText(c, FONT_LG, x, P.y + 10, t.id, theme::cyan) + 12;
-    drawText(c, FONT_LG, x, P.y + 10, fitText(FONT_LG, t.title, P.x + P.w - 150 - x), theme::gold);
-    drawTextAligned(c, FONT_XS, P.x, P.y + 16, P.w - 16, Align::Right, kGroupNames[t.group], theme::dim);
-    c.fillRect(P.x + 14, P.y + 40, P.w - 28, 1, theme::border);
-    // the related topics, at the foot
-    const int relH = t.relCount > 0 ? 54 : 0;
-    const int top = P.y + 48, bottom = P.y + P.h - 10 - relH;
+void Reader::drawPage(Canvas& c, int x0, int w, int top, int bottom, int barX) {
     // the page, from textScroll_
     int y = top, shown = 0;
     for (size_t k = size_t(std::max(0, textScroll_)); k < rows_.size(); ++k) {
         const Row& r = rows_[k];
         if (y + r.h > bottom) break;
-        const int x0 = P.x + kTextX;
         switch (r.kind) {
             case 0: drawText(c, FONT_XS, x0, y + 2, r.text, r.colour); break;
             case 1:
             case 2:
             case 7:
                 c.fillRect(x0, y, 3, r.h, r.kind == 1 ? theme::cyan : r.kind == 2 ? theme::gold : rgb(255, 120, 200), 200);
-                c.fillRect(x0 + 3, y, kTextW - 3, r.h, r.kind == 1 ? rgb(14, 30, 46) : r.kind == 2 ? rgb(36, 28, 14) : rgb(40, 16, 36), 255);
+                c.fillRect(x0 + 3, y, w - 3, r.h, r.kind == 1 ? rgb(14, 30, 46) : r.kind == 2 ? rgb(36, 28, 14) : rgb(40, 16, 36), 255);
                 drawText(c, r.kind == 1 ? FONT_MD : FONT_SM, x0 + 12, y + (r.kind == 1 ? 1 : 0), r.text, r.colour);
                 break;
             case 3: {
@@ -608,16 +605,14 @@ void Reader::drawTopic(Canvas& c, uint32_t now) {
     }
     textShown_ = shown;
     if (shown < int(rows_.size())) {
-        drawScrollBar(c, Rect{P.x + P.w - 14, top, 4, bottom - top}, textScroll_, shown, int(rows_.size()));
-        if (textScroll_ + shown < int(rows_.size()))
-            drawTextAligned(c, FONT_XS, P.x, bottom - 2, P.w - 24, Align::Right, "\xE2\x96\xBC more", theme::faint);
+        drawScrollBar(c, Rect{barX, top, 4, bottom - top}, textScroll_, shown, int(rows_.size()));
+        if (!holo::on() && textScroll_ + shown < int(rows_.size()))
+            drawTextAligned(c, FONT_XS, x0, bottom - 2, barX - 10 - x0, Align::Right, "\xE2\x96\xBC more", theme::faint);
     }
-    // the related topics as chips: as many lines as fit (two), the page with the chosen one
-    if (t.relCount > 0) {
-        const int ry = bottom + 4;
-        c.fillRect(P.x + 14, ry - 2, P.w - 28, 1, theme::border);
-        drawText(c, FONT_XS, P.x + 18, ry + 6, "RELATED", theme::faint);
-        const int cx0 = P.x + 78, cw = P.x + P.w - 18 - cx0;
+}
+void Reader::drawRelated(Canvas& c, const RuleTopic& t, int x, int right, int ry, bool active) {
+        drawText(c, FONT_XS, x, ry + 6, "RELATED", theme::faint);
+        const int cx0 = x + 60, cw = right - cx0;
         // lay them out in lines; pages of two lines
         struct Chip {
             int k, line, x, w;
@@ -638,7 +633,7 @@ void Reader::drawTopic(Canvas& c, uint32_t now) {
         for (const Chip& ch : chips) {
             if (ch.line / 2 != page) continue;
             const Rect r{cx0 + ch.x, ry + 2 + (ch.line % 2) * 24, ch.w, 20};
-            const bool on = ch.k == link_;
+            const bool on = active && ch.k == link_;
             c.fillRoundRect(r.x, r.y, r.w, r.h, 9, on ? theme::panelHi : rgb(13, 18, 32), 255);
             c.frameRoundRect(r.x, r.y, r.w, r.h, 9, on ? theme::gold : theme::border, 1);
             drawTextAligned(c, FONT_XS, r.x, r.y + 3, r.w, Align::Center, fitText(FONT_XS, kRuleTopics[related(t, ch.k)].title, r.w - 8),
@@ -649,8 +644,147 @@ void Reader::drawTopic(Canvas& c, uint32_t now) {
         if (pages > 1) {
             char buf[24];
             std::snprintf(buf, sizeof buf, "%d/%d", page + 1, pages);
-            drawText(c, FONT_XS, P.x + 18, ry + 26, buf, theme::faint);
+            drawText(c, FONT_XS, x, ry + 26, buf, theme::faint);
         }
+    }
+
+// (the PC interface, board Rules codex) the books, the sections and the topics at the left; the chosen topic's page beside them - read
+// as you move through the list, A goes into it (its related topics, the longer pages)
+void Reader::drawPc(Canvas& c, uint32_t now) {
+    menupage::Page pg(c, "Rules Codex", "Close");
+    const Rect r = pg.panel(824);
+    const bool wide = r.w >= 700, reading = view_ == kTopic;
+    const int lw = wide ? 238 : 196;
+    // ---- the search, and the sections
+    rulescodex::draw(c, float(r.x + 15), float(r.y + 12), now, false, 255, true);
+    const Rect q{r.x + 34, r.y, lw - 34, 24};
+    c.fillRect(q.x, q.y, q.w, q.h, rgb(5, 10, 18), 235);
+    c.frameRect(q.x, q.y, q.w, q.h, section() == -2 ? holo::tint() : theme::border, 1);
+    drawText(c, FONT_SM, q.x + 9, q.y + (q.h - FONT_SM.lineHeight) / 2, fitText(FONT_SM, query_.empty() ? "Search the rules" : query_, q.w - 40), query_.empty() ? theme::dim : theme::text);
+    holo::key(c, q.x + q.w - holo::keyWidth("Y") - 6, q.y + 5, "Y");
+    if (!reading && !keys_.open) hits::addButton(q, Btn::Y);
+    const std::vector<int> secs = sections();
+    int x = r.x, y = r.y + 31;
+    for (int k = 0; k < int(secs.size()); ++k) {
+        const std::string nm = secs[size_t(k)] == -1 ? "A\xE2\x80\x93Z" : secs[size_t(k)] == -2 ? "Found" : kGroupTabs[secs[size_t(k)]];
+        const int w = capsWidth(FONT_CAP, nm, 0.8f) + 14;
+        if (x + w > r.x + lw) x = r.x, y += 22;
+        const Rect b{x, y, w, 19};
+        const bool on = k == tab_;
+        holo::button(c, b, "", "", on ? holo::Btn_::On : holo::Btn_::Plain);
+        drawCaps(c, FONT_CAP, b.x + 7, b.y + (b.h - FONT_CAP.lineHeight) / 2, nm, on ? theme::text : secs[size_t(k)] == -2 ? holo::tintText() : theme::dim, 0.8f);
+        if (!reading) hits::addAction(b, [this, k]() { clickTab_ = k; });
+        x += w + 4;
+    }
+    y += 25;
+    // ---- the topics
+    const std::vector<int> l = list();
+    {
+        const int s = section();
+        holo::label(c, r.x, y, s == -2 ? std::to_string(found_.size()) + (found_.size() == 1 ? " topic" : " topics") + " found" : s == -1 ? "Every topic" : kGroupNames[s], true);
+    }
+    y += 15;
+    const int rowH = 19;
+    listShown_ = std::max(3, (r.y + r.h - y) / rowH);
+    int cur = sel_;
+    if (reading) {
+        const int at = int(std::find(l.begin(), l.end(), topic_) - l.begin());
+        cur = at < int(l.size()) ? at : -1;
+        if (cur >= 0 && cur < scroll_) scroll_ = cur;
+        if (cur >= scroll_ + listShown_) scroll_ = cur - listShown_ + 1;
+    }
+    scroll_ = std::max(0, std::min(scroll_, std::max(0, int(l.size()) - listShown_)));
+    for (int k = scroll_; k < int(l.size()) && k < scroll_ + listShown_; ++k) {
+        const RuleTopic& t = kRuleTopics[l[size_t(k)]];
+        const Rect b{r.x, y + (k - scroll_) * rowH, lw - 8, rowH - 1};
+        const bool on = k == cur;
+        if (on) holo::row(c, b, !reading);
+        const bool numbered = std::isdigit(static_cast<unsigned char>(t.id[0])) && std::strcmp(t.id, "0") != 0;
+        drawTextAligned(c, FONT_XS, b.x, b.y + (b.h - FONT_XS.lineHeight) / 2, 24, Align::Right, numbered ? t.id : "\xE2\x80\xA2", holo::tintText());
+        drawText(c, FONT_SM, b.x + 31, b.y + (b.h - FONT_SM.lineHeight) / 2, fitText(FONT_SM, t.title, b.w - 36), on ? theme::text : rgb(200, 212, 226));
+        if (!reading) hits::add(b, [this, k]() { sel_ = k; });
+        else hits::addAction(b, [this, k]() { clickTopic_ = k; });
+    }
+    if (l.empty()) menupage::words(c, FONT_SM, r.x, y + 6, lw - 10, query_.empty() ? "Nothing here." : "Nothing in the rules mentions \"" + query_ + "\".", theme::dim);
+    if (int(l.size()) > listShown_)
+        drawScrollBar(c, Rect{r.x + lw - 5, y, 4, listShown_ * rowH}, scroll_, listShown_, int(l.size()), [this](int dir) {
+            if (view_ == kIndex) sel_ = std::max(0, std::min(int(list().size()) - 1, sel_ + dir * std::max(1, listShown_ - 1)));
+        });
+    // ---- the books
+    const int px = r.x + lw + 16, pw = r.x + r.w - px;
+    c.vline(px - 9, r.y, r.y + r.h, theme::border, 160);
+    {
+        static const char* const kPill[kBooks] = {"Living Rules 2.0", "Thunder\xE2\x80\x99s Edge", "Twilight\xE2\x80\x99s Fall", "Discordant Stars"};
+        int total = 0;
+        for (const char* s : kPill) total += textWidth(FONT_XS, s) + 14 + 5;
+        const int extra = std::max(0, std::min(14, (pw - total) / kBooks));
+        int bx = px;
+        for (int b = 0; b < kBooks; ++b) {
+            const int w = std::min(textWidth(FONT_XS, kPill[b]) + 14 + extra, (pw - 15) / (total > pw ? kBooks : 1));
+            const Rect rr{bx, r.y, w, 22};
+            const bool on = b == book_;
+            holo::button(c, rr, "", "", on ? holo::Btn_::On : holo::Btn_::Plain);
+            drawTextAligned(c, FONT_XS, rr.x, rr.y + (rr.h - FONT_XS.lineHeight) / 2, rr.w, Align::Center, fitText(FONT_XS, kPill[b], rr.w - 4), on ? theme::text : theme::dim);
+            if (!reading) hits::addAction(rr, [this, b]() { clickBook_ = b; });
+            bx += w + 5;
+        }
+    }
+    // ---- the page
+    const int want = reading ? topic_ : l.empty() ? -1 : l[size_t(std::max(0, std::min(int(l.size()) - 1, sel_)))];
+    if (want >= 0) {
+        textW_ = pw - 12;
+        if (rowsTopic_ != want || rowsW_ != textW_) {
+            const int keep = rowsTopic_ == want ? textScroll_ : 0;
+            topic_ = want;
+            buildRows();
+            textScroll_ = std::min(keep, std::max(0, int(rows_.size()) - 1));
+        }
+        if (!reading) textScroll_ = 0;
+        const RuleTopic& t = kRuleTopics[want];
+        const bool numbered = std::isdigit(static_cast<unsigned char>(t.id[0])) && std::strcmp(t.id, "0") != 0;
+        holo::label(c, px, r.y + 31, std::string(kBookShort[bookOf(t.group)]) + " \xC2\xB7 " + kGroupNames[t.group], true);
+        int tx = px;
+        if (numbered) tx += drawText(c, FONT_LG, tx, r.y + 44, t.id, holo::tintText()) + 10;
+        drawText(c, FONT_LG, tx, r.y + 44, fitText(FONT_LG, t.title, r.x + r.w - tx), theme::text);
+        const int relH = t.relCount > 0 ? 52 : 0, bottom = r.y + r.h - relH;
+        drawPage(c, px, pw - 12, r.y + 74, bottom, r.x + r.w - 4);
+        if (relH) {
+            holo::rule(c, px, r.x + r.w, bottom + 2);
+            drawRelated(c, t, px, r.x + r.w, bottom + 4, reading);
+        }
+    }
+    if (keys_.open) return;
+    if (reading) {
+        std::vector<std::pair<std::string, std::string>> h = {{"\xE2\x86\x91\xE2\x86\x93", "Scroll"}};
+        if (kRuleTopics[topic_].relCount > 0) h.push_back({"\xE2\x86\x90\xE2\x86\x92", "Related"}), h.push_back({"A", "Open it"});
+        h.push_back({"L1/R1", "Previous / next"});
+        h.push_back({"Y", "All topics"});
+        h.push_back({"B", history_.empty() && direct_ ? "Close" : "Back"});
+        pg.hints(h);
+    } else
+        pg.hints({{"\xE2\x86\x91\xE2\x86\x93", "Choose"}, {"\xE2\x86\x90\xE2\x86\x92", "Section"}, {"L1/R1", "Book"}, {"A", "Read"}, {"Y", "Search"}, {"B", "Close"}});
+}
+
+void Reader::drawTopic(Canvas& c, uint32_t now) {
+    (void)now;
+    const Rect P = kPanel;
+    const RuleTopic& t = kRuleTopics[topic_];
+    drawPanel(c, P, theme::panel, theme::cyan, 12, 248);
+    hits::addBlock(P);
+    // the heading: its number and title, its section
+    int x = P.x + 18;
+    const bool numbered = std::isdigit(static_cast<unsigned char>(t.id[0])) && std::strcmp(t.id, "0") != 0;
+    if (numbered) x += drawText(c, FONT_LG, x, P.y + 10, t.id, theme::cyan) + 12;
+    drawText(c, FONT_LG, x, P.y + 10, fitText(FONT_LG, t.title, P.x + P.w - 150 - x), theme::gold);
+    drawTextAligned(c, FONT_XS, P.x, P.y + 16, P.w - 16, Align::Right, kGroupNames[t.group], theme::dim);
+    c.fillRect(P.x + 14, P.y + 40, P.w - 28, 1, theme::border);
+    // the related topics, at the foot
+    const int relH = t.relCount > 0 ? 54 : 0;
+    const int top = P.y + 48, bottom = P.y + P.h - 10 - relH;
+    drawPage(c, P.x + kTextX, kTextW, top, bottom, P.x + P.w - 14);
+    if (t.relCount > 0) {
+        c.fillRect(P.x + 14, bottom + 2, P.w - 28, 1, theme::border);
+        drawRelated(c, t, P.x + 18, P.x + P.w - 18, bottom + 4, true);
     }
     std::vector<std::pair<std::string, std::string>> hints;
     hints.push_back({"\xE2\x86\x91\xE2\x86\x93", "Scroll"});
@@ -674,7 +808,8 @@ public:
         if (!reader_.update(app, in, now)) app.pop();
     }
     void draw(App&, Canvas& c, uint32_t now) override {
-        drawSpaceBackground(c, false);
+        if (holo::on()) titleScreenBackdrop(c, now);
+        else drawSpaceBackground(c, false);
         reader_.draw(c, now);
     }
     bool animating() const override { return true; }

@@ -527,10 +527,11 @@ void Rules::endOfTurn4(int p) {
         if (G.planets[x].owner == p && !isDMZ(G, x) && !G.planets[x].destroyed) dest.push_back({x, planetName(x), ""});
     if (dest.empty()) return;
     const int np = int(G.planets.size());
+    const int step = unitPickStep(G);  // (fixes 66: a mech's number ran into the next planet's - GitHub #48 was the Naalu's)
     std::vector<Option> units;
     auto addFrom = [&](const Force& f, int loc, const std::string& where) {
         for (UnitType t : {UnitType::Infantry, UnitType::Mech})
-            for (int i = 0; i < f.count(t) && i < 2; ++i) units.push_back({loc * 64 + int(t) * 8 + i, std::string(unitTypeName(t)) + " " + where, ""});
+            for (int i = 0; i < f.count(t) && i < 2; ++i) units.push_back({loc * step + int(t) * 8 + i, std::string(unitTypeName(t)) + " " + where, ""});
     };
     for (size_t x = 0; x < G.planets.size(); ++x)
         if (G.planets[x].system != sys && G.planets[x].units[p].groundForces()) addFrom(G.planets[x].units[p], int(x), "on " + planetName(int(x)));
@@ -549,8 +550,8 @@ void Rules::endOfTurn4(int p) {
     if (!spendNomadAgent(p, 0)) return;  // (Shatter)
     std::vector<int> touched;
     for (int id : picks) {
-        int loc = id / 64;
-        UnitType t = UnitType((id % 64) / 8);
+        int loc = id / step;
+        UnitType t = UnitType((id % step) / 8);
         Force& src = loc < np ? G.planets[loc].units[p] : G.systems[loc - np].space[p];
         if (!src.count(t)) continue;
         src.remove(t, 1, false);
@@ -573,10 +574,11 @@ void Rules::mercer26(int p, int sys) {
         if (G.planets[x].owner == p && !isDMZ(G, x) && !G.planets[x].destroyed) dest.push_back(x);
     if (dest.empty()) return;
     const int np = int(G.planets.size());
+    const int step = unitPickStep(G);  // (fixes 66: a mech's number ran into the next planet's - GitHub #48 was the Naalu's)
     std::vector<Option> units;
     auto addFrom = [&](const Force& f, int loc, const std::string& where) {
         for (UnitType t : {UnitType::Infantry, UnitType::Mech})
-            for (int i = 0; i < f.count(t) && i < 2; ++i) units.push_back({loc * 64 + int(t) * 8 + i, std::string(unitTypeName(t)) + " " + where, ""});
+            for (int i = 0; i < f.count(t) && i < 2; ++i) units.push_back({loc * step + int(t) * 8 + i, std::string(unitTypeName(t)) + " " + where, ""});
     };
     for (size_t x = 0; x < G.planets.size(); ++x) {
         if (!G.planets[x].units[p].groundForces()) continue;
@@ -622,8 +624,8 @@ void Rules::mercer26(int p, int sys) {
     std::vector<int> touched, landed;
     int moved = 0;
     for (int id : picks) {
-        const int loc = id / 64;
-        const UnitType t = UnitType((id % 64) / 8);
+        const int loc = id / step;
+        const UnitType t = UnitType((id % step) / 8);
         Force& src = loc < np ? G.planets[loc].units[p] : G.systems[loc - np].space[p];
         if (!src.count(t)) continue;
         std::vector<Option> to;

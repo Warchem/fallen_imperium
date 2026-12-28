@@ -830,6 +830,59 @@ float aiVoteWorth(const Game& g, int p, int agenda, int winner, int myVote) {
     return worth(g, w, agenda, winner, myVote);
 }
 
+float aiExtraVotesWorth(const Game& g, int p, int extra, bool allVoted, int* need) {
+    if (need) *need = 0;
+    const int a = g.currentAgenda;
+    if (a < 0 || extra <= 0 || p >= int(g.votedFor.size()) || g.votedFor[size_t(p)] == kNoVote) return 0.f;
+    const int mine = g.votedFor[size_t(p)];
+    const std::vector<int> outs = outcomeIds(g, a);
+    if (std::find(outs.begin(), outs.end(), mine) == outs.end()) return 0.f;
+    std::map<int, float> total;
+    float open = 0.f;  // the votes others may still bring against it
+    if (allVoted) {
+        const bool hidden = eventOn(g, kEvHidden);
+        for (int q = 0; q < g.numPlayers; ++q) {
+            if (q == p || g.votedFor[size_t(q)] == kNoVote) continue;
+            if (!hidden || isFaction(g, q, "argent")) {
+                total[g.votedFor[size_t(q)]] += float(g.voteCount[size_t(q)]);
+            } else {  // Hidden Agenda: only a guess
+                const auto gv = guessVote(g, q, a, outs, true);
+                if (gv.first != kAbstainId) total[gv.first] += gv.second;
+            }
+        }
+    } else {
+        const Table t = readTable(g, p, a, outs);
+        for (const auto& k : t.known) total[k.first] += k.second;
+        for (const auto& k : t.coming) {
+            total[k.first] += k.second;
+            if (k.first != mine) open += k.second;
+        }
+    }
+    total[mine] += float(g.voteCount[size_t(p)]);
+    Who w;
+    w.p = p;
+    w.self = true;
+    w.care = paramsFor(g, p).care;
+    float rival = 0.f;
+    for (int o : outs)
+        if (o != mine) rival = std::max(rival, total.count(o) ? total[o] : 0.f);
+    const float ours = total[mine];
+    const int now = winnerOf(g, w, a, outs, total);
+    if (now != mine) {  // behind: enough to pass the strongest (a tie is the speaker's to break)
+        const int k = std::max(1, int(std::ceil(rival - ours + (g.speaker == p ? 0.f : 1.f) - 1e-3f)));
+        if (k > extra) return 0.f;  // out of reach
+        if (need) *need = k;
+        return std::max(0.f, worth(g, w, a, mine, mine) - worth(g, w, a, now, mine));
+    }
+    // ahead: only when the voters still to come could turn it round
+    if (allVoted || open <= 0.f || ours - rival >= open) return 0.f;
+    if (need) *need = extra;
+    float worst = worth(g, w, a, mine, mine);
+    for (const auto& k : total)
+        if (k.first != mine && k.second >= rival - 1e-3f) worst = std::min(worst, worth(g, w, a, k.first, mine));
+    return 0.5f * std::max(0.f, worth(g, w, a, mine, mine) - worst);
+}
+
 int aiVoteLikelyWinner(const Game& g, int p, int agenda) {
     const std::vector<int> outs = outcomeIds(g, agenda);
     if (outs.empty()) return kAbstainId;

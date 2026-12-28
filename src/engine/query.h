@@ -346,6 +346,7 @@ Reach shipReach(const Game& g, int p, int from, int to, UnitType t, int bonus = 
 // Mendosa (Twilight's Fall: Captain's Genome) this activation - as fast as the fastest ship on the board; not ok when he isn't in
 // play for p or doesn't help this ship. The move screen lists the ships that reach the active system only this way.
 Reach mendosaReach(const Game& g, int p, int from, int to, UnitType t);
+int mendosaGain(const Game& g, int p, int from, UnitType t);  // how much further he brings that ship this activation (0: not in use, or as fast already)
 Reach shipReachNoColish(const Game& g, int p, int from, int to, UnitType t, int bonus);  // without Hil Colish moving first
 Reach shipReachViaNoColish(const Game& g, int p, int from, const std::vector<int>& via, int to, UnitType t, int bonus);
 Reach shipReachNoRift(const Game& g, int p, int from, int to, UnitType t, int bonus = 0);  // without Rift Engines' +2
@@ -355,6 +356,8 @@ Reach shipReachVia(const Game& g, int p, int from, const std::vector<int>& via, 
 bool riftRollsLeaving(const Game& g, int p, int s);  // leaving s is leaving a gravity rift p's ships roll for
 // the systems a route may step to next (Waypoint Mode): next to its last stop - or 'to' itself
 std::vector<int> routeNextSteps(const Game& g, int p, int from, const std::vector<int>& via, int to);
+int unitPickStep(const Game& g);  // (fixes 66) units offered as options: place * step + type * 8 + n
+Reach shipReachNoVogul(const Game& g, int p, int from, int to, UnitType t, int bonus = 0);  // (fixes 66) without the Eye of Vogul
 Reach shipReachNoMyru(const Game& g, int p, int from, int to, UnitType t, int bonus = 0);  // without Myru Vos's way through
 std::vector<int> systemsWithin(const Game& g, int from, int steps);  // plain adjacency distance
 bool passableFor(const Game& g, int p, int sys);

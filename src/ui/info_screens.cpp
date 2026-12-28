@@ -13,6 +13,7 @@
 #include "engine/breakthroughs.h"
 #include "engine/deal.h"
 #include "engine/query.h"
+#include "gfx/look.h"
 #include "gfx/font.h"
 #include "ui/cards.h"
 #include "ui/art_card.h"
@@ -20,7 +21,9 @@
 #include "ui/faction_pieces.h"
 #include "ui/superweapon_ui.h"
 #include "core/log.h"
+#include "ui/holo.h"
 #include "ui/icons.h"
+#include "ui/phase_ui.h"
 #include "ui/theme.h"
 #include "ui/widgets.h"
 #include "ui/pcolors.h"
@@ -84,6 +87,28 @@ int drawWrapped(Canvas& c, const FontData& f, int x, int y, int w, const std::st
 // onClick (0.30.0, owner): clicking a tab's title opens it
 // minLeft (0.61.2, owner: "the 'Your Cards' title clipping the 'action cards' tab"): the tabs never reach left of it - with
 // many tabs (the fifth, Faction) they take the small font, then shorter names
+// (the PC interface) the tabs from the left, as the window's buttons; returns where they end
+int drawTabsPc(Canvas& c, const std::vector<std::string>& tabs, int sel, int x, int y, int room, const std::function<void(int)>& onClick) {
+    float gap = 1.2f;
+    auto total = [&](int pad) {
+        int w = 0;
+        for (const std::string& t : tabs) w += capsWidth(FONT_CAP, t, gap) + pad + 5;
+        return w;
+    };
+    int pad = 22;
+    if (total(pad) > room) pad = 12, gap = 0.6f;
+    if (total(pad) > room) pad = 8, gap = 0.f;
+    for (int i = 0; i < int(tabs.size()); ++i) {
+        const int w = capsWidth(FONT_CAP, tabs[size_t(i)], gap) + pad;
+        const Rect r{x, y, w, 21};
+        holo::button(c, r, "", "", i == sel ? holo::Btn_::On : holo::Btn_::Plain);
+        drawCaps(c, FONT_CAP, x + pad / 2, y + (21 - FONT_CAP.lineHeight) / 2, tabs[size_t(i)], i == sel ? theme::text : theme::dim, gap);
+        if (onClick && i != sel) hits::addAction(r, [onClick, i]() { onClick(i); });
+        x += w + 5;
+    }
+    return x;
+}
+
 void drawTabs(Canvas& c, const std::vector<std::string>& tabs, int sel, int right, int y,
               const std::function<void(int)>& onClick = nullptr, int minLeft = 0) {
     if (tabs.size() < 2) return;
@@ -146,7 +171,9 @@ class GridScreen : public InfoScreen {
 public:
     GridScreen(const Game& g, int human) : g_(g), human_(human) {}
 
+    bool wide() const override { return look::pc(); }
     bool update(const Input& in) override {
+        if (look::pc()) return updatePc(in);
         if (detail_) {
             if (in.pressed(Btn::B) || in.pressed(Btn::A) || in.pressed(Btn::Menu)) detail_ = false;
             if (in.pressed(Btn::Left) && sel_ > 0) --sel_;
@@ -182,7 +209,162 @@ public:
         else if (row >= scroll_ + rowsVisible_) sel_ = std::min(count_ - 1, (scroll_ + rowsVisible_ - 1) * cols_ + col);
     }
 
+    // ---- the PC interface (the approved boards: Research, Your cards, Laws, the card viewer): the cards on the left, the one under
+    // the cursor large on the right with its words; A opens it over the whole window
+    bool updatePc(const Input& in) {
+        if (detail_) {
+            if (in.pressed(Btn::B) || in.pressed(Btn::A) || in.pressed(Btn::Menu)) detail_ = false;
+            if (in.pressed(Btn::Left) && sel_ > 0) --sel_;
+            if (in.pressed(Btn::Right) && sel_ + 1 < count_) ++sel_;
+            return true;
+        }
+        if (in.pressed(Btn::B) || in.pressed(Btn::Menu)) return false;
+        if (tabs_.size() > 1 && (in.pressed(Btn::L1) || in.pressed(Btn::R1))) {
+            const int n = int(tabs_.size());
+            setTab((tab_ + (in.pressed(Btn::R1) ? 1 : n - 1)) % n);
+        }
+        if (count_ > 0) {
+            const float wheel = in.mouse().wheel;
+            if (wheel != 0.f && (in.pressed(Btn::Up) || in.pressed(Btn::Down))) {  // the wheel moves the cards, not the cursor
+                scrollY_ += in.pressed(Btn::Up) ? -48 : 48;
+                follow_ = false;
+            } else {
+                int dx = 0, dy = 0;
+                if (in.pressed(Btn::Right)) dx = 1;
+                if (in.pressed(Btn::Left)) dx = -1;
+                if (in.pressed(Btn::Down)) dy = 1;
+                if (in.pressed(Btn::Up)) dy = -1;
+                if (dx || dy) go(dx, dy);
+            }
+            if (in.pressed(Btn::A)) detail_ = true;
+        }
+        return true;
+    }
+    void setTab(int t) {
+        tab_ = t;
+        sel_ = scroll_ = scrollY_ = 0;
+        rebuild();
+    }
+    // the nearest card in a direction, by where they lie
+    void go(int dx, int dy) {
+        follow_ = true;
+        if (int(at_.size()) != count_ || sel_ >= count_) return;
+        int best = holo::nearest(at_, sel_, dx, dy);
+        if (best < 0 && dx) best = sel_ + dx >= 0 && sel_ + dx < count_ ? sel_ + dx : -1;  // (the end of a row: the next one)
+        if (best >= 0) sel_ = best;
+    }
+    // Where each card goes (at_, in the list's own units) and the headings between them; returns the whole height.
+    struct Head {
+        int x, y, w;
+        std::string text, note;
+        uint32_t col = 0;     // its line and words (0: the trim's)
+        std::string icon;     // before the words
+    };
+    virtual int layoutPc(int w) {
+        const int n = std::max(1, std::min(6, (w + 8) / (cellMin_ + 8))), cw = (w - (n - 1) * 8) / n;
+        for (int i = 0; i < count_; ++i) at_.push_back(Rect{i % n * (cw + 8), i / n * (cardH_ + 8), cw, cardH_});
+        return (count_ + n - 1) / n * (cardH_ + 8) - 8;
+    }
+    virtual void drawCell(Canvas& c, int i, Rect r, bool sel, uint32_t now) { drawCard(c, i, r, sel, now); }
+    // the chosen card, large, in the right column (r ends above the buttons)
+    virtual void drawSide(Canvas& c, int i, Rect r) { drawDetail(c, i, r); }
+    virtual int sideButtons(Canvas&, Rect) { return 0; }  // buttons at the column's foot; returns their height
+    virtual bool clickReads() const { return true; }      // a click on the chosen card opens it large
+    virtual int sideW(int w) const { return w >= 780 ? 290 : w >= 700 ? 262 : 224; }
+
+    void drawPc(Canvas& c, uint32_t now) {
+        now_ = now;
+        const int W = c.width();
+        Rect win;
+        std::string t = title_;
+        const bool pic = titleFaction_ >= 0 || titleIcon();
+        const Rect in = holo::page(c, (pic ? "    " : "") + t, header(), 860, &win);
+        if (holo::embedded()) {
+        } else if (titleFaction_ >= 0) drawFactionIcon(c, titleFaction_, win.x + 7, win.y + 3, 16);
+        else if (titleIcon()) icons::draw(c, titleIcon(), win.x + 8, win.y + 3, 16, 255, holo::tintText());
+        const int sw = sideW(in.w);
+        const Rect side{in.x + in.w - sw - 10, in.y + 8, sw, in.h - 16};
+        int y = in.y + 9;
+        const int lx = in.x + 12, lw = side.x - 14 - lx;
+        if (tabs_.size() > 1) {
+            drawTabsPc(c, tabs_, tab_, lx, y, lw, detail_ ? std::function<void(int)>() : [this](int i) { setTab(i); });
+            y += 29;
+        }
+        const Rect list{lx, y, lw - 10, in.y + in.h - 8 - y};
+        at_.clear();
+        heads_.clear();
+        const int total = layoutPc(list.w);
+        listH_ = list.h;
+        if (sel_ >= count_) sel_ = std::max(0, count_ - 1);
+        if (follow_ && sel_ < int(at_.size())) {
+            const Rect& a = at_[size_t(sel_)];
+            if (a.y - 22 < scrollY_) scrollY_ = a.y - 22;
+            if (a.y + a.h + 16 > scrollY_ + list.h) scrollY_ = a.y + a.h + 16 - list.h;
+        }
+        scrollY_ = std::max(0, std::min(scrollY_, std::max(0, total - list.h)));
+        const Rect old = c.clip();
+        c.setClip(Rect{list.x - 4, list.y - 3, list.w + 8, list.h + 6});
+        for (const Head& h : heads_) {
+            const int hy = list.y + h.y - scrollY_;
+            if (hy + 18 < list.y || hy > list.y + list.h) continue;
+            int x = list.x + h.x;
+            if (!h.icon.empty() && icons::draw(c, h.icon, x, hy + 1, 13)) x += 17;
+            const std::string words = h.w < 130 && capsWidth(FONT_CAP, h.text, 1.4f) > h.w - (x - list.x - h.x) ? fitText(FONT_XS, h.text, h.w - 18) : h.text;
+            x += drawCaps(c, FONT_CAP, x, hy, words, h.col ? h.col : holo::trim(), 1.4f) + 10;
+            if (!h.note.empty()) drawText(c, FONT_XS, x, hy + 1, fitText(FONT_XS, h.note, list.x + h.x + h.w - x), theme::dim);
+            if (h.col) c.fillRect(list.x + h.x, hy + 15, h.w, 1, h.col, 200);
+        }
+        for (int i = 0; i < count_ && i < int(at_.size()); ++i) {
+            Rect r = at_[size_t(i)];
+            r.x += list.x;
+            r.y += list.y - scrollY_;
+            if (r.y + r.h < list.y - 2 || r.y > list.y + list.h) continue;
+            drawCell(c, i, r, i == sel_ && !detail_, now);
+            if (!detail_) {
+                const int y0 = std::max(r.y, list.y), y1 = std::min(r.y + r.h, list.y + list.h);
+                if (y1 > y0)
+                    hits::addAction(Rect{r.x, y0, r.w, y1 - y0}, [this, i]() {
+                        if (sel_ == i && clickReads()) detail_ = true;
+                        sel_ = i;
+                        follow_ = true;
+                    }, hits::Light::None);
+            }
+        }
+        c.setClip(old);
+        if (count_ == 0) {
+            int ey = list.y + 40;
+            for (const std::string& l : wrapText(FONT_SM, emptyText(), list.w - 20)) drawTextAligned(c, FONT_SM, list.x, ey, list.w, Align::Center, l, theme::dim), ey += 16;
+        }
+        if (total > list.h)
+            drawScrollBar(c, Rect{list.x + list.w + 5, list.y, 4, list.h}, scrollY_, list.h, total, [this](int dir) {
+                scrollY_ += dir * std::max(40, listH_ - 40);
+                follow_ = false;
+            });
+        c.vline(side.x - 7, side.y, side.y + side.h, theme::border, 160);
+        const int bh = sideButtons(c, side);
+        if (count_ > 0 && sel_ < count_) {
+            c.setClip(Rect{side.x - 3, side.y - 3, side.w + 6, side.h - bh + 4});
+            drawSide(c, sel_, Rect{side.x, side.y, side.w, side.h - bh});
+            c.setClip(old);
+        }
+        if (detail_ && sel_ < count_) {
+            c.fillRect(0, 24, W, c.height() - 24, rgb(0, 0, 0), 150);
+            hits::addBackdrop(Rect{0, 0, W, 452}, [this] { detail_ = false; });
+            drawDetail(c, sel_, Rect{(W - 540) / 2, 36, 540, 404});
+            if (!noHints_) drawHintBar(c, {{"\xE2\x97\x80\xE2\x96\xB6", "Previous / next"}, {"B", "Close"}});
+        } else if (!noHints_) {
+            std::vector<std::pair<std::string, std::string>> hints = {{"D-PAD", "Choose"}, {"A", "Read it large"}};
+            if (tabs_.size() > 1) hints.push_back({"L1/R1", "Switch list"});
+            hints.push_back({"B", "Back"});
+            drawHintBar(c, hints);
+        }
+    }
+
     void draw(Canvas& c, uint32_t now) override {
+        if (look::pc()) {
+            drawPc(c, now);
+            return;
+        }
         now_ = now;
         c.fillRect(0, 0, 640, 480, rgb(0, 0, 0), 150);
         Rect r{10, 10, 620, 436};
@@ -255,6 +437,11 @@ protected:
     }
 
     void cardFrame(Canvas& c, Rect r, bool sel, uint32_t stripe, uint32_t now) const {
+        if (look::pc()) {
+            holo::glass(c, r, sel ? 2 : 0, sel ? mix(holo::tint(), rgb(255, 255, 255), 90) : 0, 240, false);
+            c.fillRect(r.x, r.y, 4, r.h, stripe);
+            return;
+        }
         c.fillRoundRect(r.x, r.y, r.w, r.h, 8, sel ? rgb(30, 40, 68) : rgb(20, 27, 46));
         c.fillRoundRect(r.x, r.y, 7, r.h, 4, stripe);
         if (sel) {
@@ -265,6 +452,11 @@ protected:
         }
     }
     void detailFrame(Canvas& c, Rect r, uint32_t stripe) const {
+        if (look::pc()) {
+            holo::glass(c, r, 0, stripe, detail_ ? 252 : 200, false);
+            c.fillRect(r.x, r.y, r.w, 3, stripe);
+            return;
+        }
         drawPanel(c, r, rgb(16, 22, 40), stripe, 12);
         c.fillRoundRect(r.x + 2, r.y + 2, r.w - 4, 8, 6, stripe);
     }
@@ -276,6 +468,10 @@ protected:
     int tab_ = 0, count_ = 0, sel_ = 0, scroll_ = 0;
     int rowsVisible_ = 4;  // (0.81.1) from the last draw
     int cols_ = 3, cardH_ = 84;
+    std::vector<Rect> at_;     // (the PC interface) where the cards lie in the list
+    std::vector<Head> heads_;  // ... the headings between them
+    int scrollY_ = 0, listH_ = 300, cellMin_ = 156;
+    bool follow_ = true;  // the list keeps the chosen card in sight (not while the wheel moves it)
     int titleFaction_ = -1;
     bool detail_ = false;
     bool noHints_ = false;  // the research picker: the game screen draws the hints
@@ -427,6 +623,156 @@ protected:
         }
     }
 
+    // ---- the PC interface: a column for each colour, then the unit upgrades and the rest under headings of their own
+    static bool coloured(int t) { return t < kBtItem && !kTechs[t].unitUpgrade && kTechs[t].color != TechColor::None; }
+    int layoutPc(int w) override {
+        static const int kOrder[4] = {0, 1, 3, 2};
+        static const char* const kIcon[4] = {"propulsion", "biotic", "warfare", "cybernetic"};
+        const int gap = 8, cols = w >= 430 ? 4 : 3, cw = (w - (cols - 1) * gap) / cols, ch = cols == 4 ? 50 : 54;
+        at_.assign(size_t(count_), Rect{});
+        int y = 0;
+        if (cols == 4) {
+            int foot = 20;
+            for (int k = 0; k < 4; ++k) {
+                const int col = kOrder[k], x = k * (cw + gap);
+                heads_.push_back(Head{x, 0, cw, colorName(TechColor(col)), "", kColorDot[col], kIcon[col]});
+                int yy = 20;
+                for (int i = 0; i < count_; ++i)
+                    if (coloured(items_[size_t(i)]) && int(kTechs[items_[size_t(i)]].color) == col) at_[size_t(i)] = Rect{x, yy, cw, ch}, yy += ch + 6;
+                foot = std::max(foot, yy);
+            }
+            y = foot == 20 ? 24 : foot + 4;
+        } else {
+            int n = 0;
+            for (int i = 0; i < count_; ++i)
+                if (coloured(items_[size_t(i)])) at_[size_t(i)] = Rect{n % cols * (cw + gap), n / cols * (ch + 6), cw, ch}, ++n;
+            y = (n + cols - 1) / cols * (ch + 6) + (n ? 4 : 0);
+        }
+        for (int kind = 0; kind < 3; ++kind) {  // unit upgrades, faction technologies without a colour, breakthroughs
+            int n = 0;
+            const int per = kind == 2 ? std::max(1, w / 200) : cols, xw = kind == 2 ? (w - (per - 1) * gap) / per : cw, xh = kind == 2 ? 78 : ch;
+            for (int i = 0; i < count_; ++i) {
+                const int t = items_[size_t(i)];
+                if (coloured(t) || (t >= kBtItem ? 2 : kTechs[t].unitUpgrade ? 0 : 1) != kind) continue;
+                if (!n) {
+                    heads_.push_back(Head{0, y, w, kind == 0 ? "Unit upgrades" : kind == 1 ? "Faction technology" : "Breakthroughs", "", kind == 2 ? rgb(236, 196, 90) : rgb(150, 160, 180), ""});
+                    y += 20;
+                }
+                at_[size_t(i)] = Rect{n % per * (xw + gap), y + n / per * (xh + 6), xw, xh};
+                ++n;
+            }
+            if (n) y += (n + per - 1) / per * (xh + 6) + 4;
+        }
+        return y - 6;
+    }
+    void drawCell(Canvas& c, int i, Rect r, bool sel, uint32_t now) override {
+        const int t = items_[size_t(i)];
+        if (t >= kBtItem) {
+            drawCard(c, i, r, sel, now);
+            return;
+        }
+        const TechDef& d = kTechs[t];
+        const uint32_t tc = techColor(t);
+        const bool col = coloured(t);
+        uint32_t sc;
+        const std::string st = status(t, sc);
+        const bool locked = st == "Locked";
+        cards::techTile(c, t, r, locked ? 120 : 255);
+        const int x = r.x + 9, w = r.w - (col ? r.h * 9 / 10 + 12 : 16);
+        const FontData* f = &FONT_SMB;
+        std::vector<std::string> lines = wrapText(*f, d.name, w);
+        bool over = lines.size() > 2;
+        for (const std::string& l : lines) over = over || textWidth(*f, l) > w;
+        const int nw = over && col ? w + 15 : w + 6;  // (a long name in the small letters may touch the symbol's edge)
+        if (over) f = &FONT_XS, lines = wrapText(*f, d.name, nw);
+        int y = r.y + 4;
+        for (size_t k = 0; k < lines.size() && k < 2; ++k)
+            drawText(c, *f, x, y, fitText(*f, k == 1 && lines.size() > 2 ? lines[k] + " " + lines[2] : lines[k], nw), locked ? theme::dim : theme::text), y += f->lineHeight - 1;
+        int px = x;
+        for (int k = 0; k < 4; ++k)
+            for (int n = 0; n < d.req[k]; ++n) drawSkipIcon(c, TechColor(k), px, r.y + r.h - 15, 11), px += 12;
+        const std::string word = st == "Can research" ? (tab_ == 1 ? "" : "Can research") : st == "Can research (ability)" ? "By ability" : st == "Owned (exhausted)" ? "Exhausted" : locked ? "" : st;
+        if (!word.empty() && px + 4 + textWidth(FONT_XS, word) <= x + w + 4) drawTextAligned(c, FONT_XS, px, r.y + r.h - 16, x + w + 2 - px, Align::Right, word, sc);
+        else if (!word.empty()) c.fillCircle(float(r.x + r.w - (col ? r.h * 9 / 10 + 6 : 8)), float(r.y + r.h - 9), 3.f, sc);
+        if (d.faction >= 0) drawFactionIcon(c, d.faction, r.x + r.w - 15, r.y + 2, 13);
+        if (const char v = valefar(t)) valefarMark(c, r.x + r.w - 12, r.y + r.h - 11, v, 16);
+        if (sel) c.frameRect(r.x - 2, r.y - 2, r.w + 4, r.h + 4, mix(holo::tint(), rgb(255, 255, 255), 110), 2);
+        (void)tc;
+    }
+    // the card, what it needs, and what you have
+    void drawSide(Canvas& c, int i, Rect r) override {
+        const int t = items_[size_t(i)];
+        if (t >= kBtItem) {
+            btcard::drawLarge(c, g_, t - kBtItem, human_, r, now_);
+            return;
+        }
+        const TechDef& d = kTechs[t];
+        const int cw = std::min(r.w, 290), ch = cw * 494 / 759;
+        cards::techFull(c, t, Rect{r.x + (r.w - cw) / 2, r.y, cw, ch});
+        int y = r.y + ch + 7;
+        const std::string kind = d.unitUpgrade ? "Unit upgrade" : d.color == TechColor::None ? "Faction technology" : std::string(colorName(d.color)) + " technology";
+        for (const std::string& l : wrapText(FONT_SM, kind + " \xC2\xB7 " + prereqText(d), r.w)) drawText(c, FONT_SM, r.x, y, l, techColor(t)), y += 15;
+        if (d.faction >= 0) {
+            drawFactionIcon(c, d.faction, r.x, y, 14);
+            drawText(c, FONT_XS, r.x + 18, y + 1, fitText(FONT_XS, kFactions[d.faction].name, r.w - 18), theme::dim);
+            y += 16;
+        }
+        uint32_t sc;
+        std::string st = status(t, sc);
+        if (st == "Locked" && human_ >= 0) {
+            int miss[4];
+            missingPrereqs(g_, human_, t, miss);
+            std::string m;
+            for (int k = 0; k < 4; ++k)
+                if (miss[k]) m += (m.empty() ? "" : ", ") + std::to_string(miss[k]) + " more " + kColorWord[k];
+            if (!m.empty()) st = "You need " + m;
+        }
+        y = drawWrapped(c, FONT_SMB, r.x, y, r.w, st, sc) + 2;
+        const std::string note = sideNote(t);
+        if (!note.empty()) y = drawWrapped(c, FONT_XS, r.x, y, r.w, note, rgb(255, 205, 130)) + 2;
+        if (d.unitUpgrade)
+            for (int u = 0; u < kUnitCount; ++u) {
+                if (kUnits[u].tech != t) continue;
+                const UnitDef& ud = kUnits[u];
+                std::string s = "Cost " + costText(ud) + " \xC2\xB7 combat " + rollText(ud.combat, ud.combatDice) + " \xC2\xB7 move " + unitMoveText(ud) + " \xC2\xB7 capacity " + std::to_string(ud.capacity);
+                if (ud.afb) s += " \xC2\xB7 anti-fighter barrage " + rollText(ud.afb, ud.afbDice);
+                if (ud.cannon) s += " \xC2\xB7 space cannon " + rollText(ud.cannon, ud.cannonDice);
+                if (ud.production) s += " \xC2\xB7 production " + std::to_string(ud.production);
+                y = drawWrapped(c, FONT_XS, r.x, y, r.w, s, theme::cyan) + 2;
+                break;
+            }
+        if (!techImplemented(t)) y = drawWrapped(c, FONT_XS, r.x, y, r.w, "Its special effect isn't active in this version yet.", theme::gold);
+        if (const char v = valefar(t)) y = drawWrapped(c, FONT_XS, r.x, y, r.w, std::string("Valefar Assimilator ") + v + " is on this technology (the Nekro use it too).", rgb(255, 170, 160));
+        const bool vx = !std::strcmp(d.key, "vax"), vy = !std::strcmp(d.key, "vay");
+        if ((vx || vy) && human_ >= 0 && g_.players[size_t(human_)].hasTech(t)) {
+            const int on = vx ? g_.players[size_t(human_)].assimX : g_.players[size_t(human_)].assimY;
+            y = drawWrapped(c, FONT_XS, r.x, y, r.w, std::string("Token ") + (vx ? "X" : "Y") + ": " + (on < 0 ? std::string("not placed yet - it goes on the next faction technology you copy.") : std::string("on ") + kTechs[on].name + "."), rgb(255, 170, 160));
+        }
+        if (human_ >= 0 && y + 60 < r.y + r.h) {  // what you have to build on
+            y += 6;
+            holo::label(c, r.x, y, "Your technology");
+            y += 18;
+            const Player& me = g_.players[size_t(human_)];
+            drawText(c, FONT_SM, r.x, y, "Researched", theme::text);
+            int x = r.x + r.w;
+            for (int k = 3; k >= 0; --k) {
+                const std::string n = std::to_string(techCount(g_, human_, TechColor(k)));
+                x -= textWidth(FONT_SMB, n);
+                drawText(c, FONT_SMB, x, y, n, theme::text);
+                x -= 17;
+                drawSkipIcon(c, TechColor(k), x, y, 14);
+                x -= 8;
+            }
+            drawTextAligned(c, FONT_SMB, r.x, y, x - r.x, Align::Right, std::to_string(me.techs.size()) + " \xC2\xB7", theme::dim);
+            y += 18;
+            std::string mine;
+            for (int16_t k : me.techs)
+                if (kTechs[k].faction >= 0) mine += (mine.empty() ? "" : ", ") + std::string(kTechs[k].name);
+            if (!mine.empty()) drawWrapped(c, FONT_XS, r.x, y, r.w, "Faction technology: " + mine, theme::dim, r.y + r.h);
+        }
+    }
+    virtual std::string sideNote(int) const { return ""; }
+
     void drawDetail(Canvas& c, int i, Rect r) override {
         int t = items_[i];
         if (t >= kBtItem) {  // 0.44.3: the breakthrough card, large
@@ -569,11 +915,18 @@ public:
         title_ = "Research a technology";
         tabs_.clear();
         noHints_ = true;
+        if (look::pc()) tabs_ = {"Yours", "Can research", "All"}, tab_ = 1;  // (the approved board: the lists to compare with)
         rebuild();
     }
+    void setSkip(bool s) override { skip_ = s; }
     int pick(const Input& in) override {
+        if (look::pc() && !detail_) {  // (A researches the card on the right)
+            if (in.pressed(Btn::A)) return sel_ < count_ && offered(items_[size_t(sel_)]) ? items_[size_t(sel_)] : -2;
+            if (!in.pressed(Btn::B) && !in.pressed(Btn::Menu)) GridScreen::update(in);
+            return -2;
+        }
         if (detail_) {
-            if (in.pressed(Btn::A) && sel_ < count_) return items_[size_t(sel_)];
+            if (in.pressed(Btn::A) && sel_ < count_ && offered(items_[size_t(sel_)])) return items_[size_t(sel_)];
             if (in.pressed(Btn::B)) detail_ = false;
             if (in.pressed(Btn::Left) && sel_ > 0) --sel_;
             if (in.pressed(Btn::Right) && sel_ + 1 < count_) ++sel_;
@@ -586,12 +939,43 @@ public:
     bool detailOpen() const override { return detail_; }
 
 protected:
+    bool offered(int t) const { return std::find(ids_.begin(), ids_.end(), t) != ids_.end(); }
+    std::string sideNote(int t) const override {
+        for (size_t k = 0; k < ids_.size() && k < notes_.size(); ++k)
+            if (ids_[k] == t && notes_[k].find("(uses") != std::string::npos) {
+                const size_t a = notes_[k].find("(uses"), b = notes_[k].find(')', a);
+                std::string n = notes_[k].substr(a + 1, b == std::string::npos ? std::string::npos : b - a - 1);
+                return "It " + n + ".";
+            }
+        return "";
+    }
+    int sideButtons(Canvas& c, Rect side) override {
+        const bool ok = sel_ < count_ && offered(items_[size_t(sel_)]);
+        int h = 40;
+        const Rect b{side.x, side.y + side.h - 34, side.w, 34};
+        std::string words = ok ? std::string("Research ") + kTechs[items_[size_t(sel_)]].name : count_ ? "Can't be researched now" : "Research";
+        if (holo::buttonWidth(words, "A", true) > b.w) words = "Research it";
+        holo::button(c, b, words, ok ? "A" : "", ok ? holo::Btn_::Primary : holo::Btn_::Off, true);
+        if (ok) hits::addButton(b, Btn::A);
+        if (skip_) {
+            const Rect s{side.x, b.y - 30, side.w, 25};
+            holo::button(c, s, "Don't research", "X");
+            hits::addButton(s, Btn::X);
+            h += 32;
+        }
+        return h;
+    }
     void rebuild() override {
+        if (look::pc() && tab_ != 1 && !ids_.empty()) {
+            TechScreen::rebuild();
+            return;
+        }
         items_ = ids_;
         std::stable_sort(items_.begin(), items_.end(), [](int a, int b) { return order(a) < order(b); });
         count_ = int(items_.size());
     }
     std::string header() const override {
+        if (look::pc()) return prompt_;
         std::string h = prompt_;
         if (sel_ < count_)
             for (size_t k = 0; k < ids_.size() && k < notes_.size(); ++k)
@@ -618,6 +1002,7 @@ private:
     std::vector<int> ids_;
     std::vector<std::string> notes_;
     std::string prompt_;
+    bool skip_ = false;
 };
 
 // ======================================================================== planets
@@ -626,6 +1011,7 @@ public:
     PlanetScreen(const Game& g, int human) : GridScreen(g, human) {
         title_ = "Planets";
         tabs_ = {"Yours", "Everyone's"};
+        cellMin_ = 160;
         cols_ = 3;
         cardH_ = 74;
         rebuild();
@@ -713,13 +1099,15 @@ protected:
         const PlanetDef& d = kPlanets[ps.def];
         uint32_t tc = traitColor(d.trait);
         detailFrame(c, r, tc);
-        int x = r.x + 20, w = r.w - 40, y = r.y + 20;
-        drawText(c, FONT_XL, x, y, d.name, theme::text);
+        const bool slim = r.w < 400;  // (the PC interface's right column)
+        int x = r.x + (slim ? 12 : 20), w = r.w - (slim ? 24 : 40), y = r.y + (slim ? 12 : 20);
+        drawText(c, slim ? FONT_LG : FONT_XL, x, y, fitText(slim ? FONT_LG : FONT_XL, d.name, slim ? w - 108 : w), theme::text);
+        const int is = slim ? 30 : 38, iy = y + (slim ? 12 : 16);
         if (ps.owner >= 0)
-            cards::controlToken(c, g_.players[ps.owner].faction, pcol(g_, ps.owner), r.x + r.w - 130, y + 16, 38);
-        drawResourceIcon(c, r.x + r.w - 84, y + 16, 38, planetResources(g_, pl), FONT_LG, false);
-        drawResourceIcon(c, r.x + r.w - 40, y + 16, 38, planetInfluence(g_, pl), FONT_LG, true);
-        y += 40;
+            cards::controlToken(c, g_.players[ps.owner].faction, pcol(g_, ps.owner), r.x + r.w - (slim ? 90 : 130), iy, is);
+        drawResourceIcon(c, r.x + r.w - (slim ? 56 : 84), iy, is, planetResources(g_, pl), slim ? FONT_MDB : FONT_LG, false);
+        drawResourceIcon(c, r.x + r.w - (slim ? 22 : 40), iy, is, planetInfluence(g_, pl), slim ? FONT_MDB : FONT_LG, true);
+        y += slim ? 32 : 40;
         const SystemState& s = g_.systems[ps.system];
         std::string where = s.home >= 0 ? playerName(g_, s.home) + "'s home system" : std::string("System ") + s.d().name;
         drawText(c, FONT_SM, x, y, where, theme::dim);
@@ -825,6 +1213,7 @@ class UnitScreen : public GridScreen {
 public:
     UnitScreen(const Game& g, int human) : GridScreen(g, human) {
         title_ = "Units";
+        cellMin_ = 112;
         for (int q = 0; q < g.numPlayers; ++q) {
             players_.push_back(q);
             tabs_.push_back(q == human ? std::string("Yours") : std::string(factionShortName(g.players[q].faction)));
@@ -836,7 +1225,7 @@ public:
                     std::swap(tabs_[k], tabs_[0]);
                 }
         }
-        if (tabs_.size() > 4) {  // too many tabs to show: name only the current one
+        if (tabs_.size() > 4 && !look::pc()) {  // too many tabs to show: name only the current one
             fullTabs_ = tabs_;
             tabs_.assign(fullTabs_.size(), "");
         }
@@ -915,14 +1304,20 @@ protected:
         if (idx < 0) return;
         const UnitDef& u = kUnits[idx];
         detailFrame(c, r, pcol(g_, p));
-        cards::unitWireframe(c, t, Rect{r.x + 24, r.y + 120, r.w - 48, r.h - 175}, mix(pcol(g_, p), rgb(225, 235, 255), 150), 58);
-        int x = r.x + 20, w = r.w - 40, y = r.y + 20;
-        drawText(c, FONT_XL, x, y, u.name, theme::text);
-        y += 34;
+        const bool slim = r.w < 400;
+        if (!slim) cards::unitWireframe(c, t, Rect{r.x + 24, r.y + 120, r.w - 48, r.h - 175}, mix(pcol(g_, p), rgb(225, 235, 255), 150), 58);
+        int x = r.x + (slim ? 12 : 20), w = r.w - (slim ? 24 : 40), y = r.y + (slim ? 12 : 20);
+        drawText(c, slim ? FONT_LG : FONT_XL, x, y, fitText(slim ? FONT_LG : FONT_XL, u.name, w), theme::text);
+        y += slim ? 24 : 34;
         std::string kind = std::string(unitTypeName(t)) + (isShip(t) ? " \xC2\xB7 ship" : isGroundForce(t) ? " \xC2\xB7 ground force" : " \xC2\xB7 structure");
         if (u.faction >= 0) kind += " \xC2\xB7 " + std::string(factionShortName(u.faction)) + " special unit";
         drawText(c, FONT_SM, x, y, kind, pcolours::readable(pcol(g_, p)));
-        y += 22;
+        y += slim ? 18 : 22;
+        if (slim) {  // (the approved board: the wireframe in the clear, over the numbers)
+            const int wh = std::min(96, r.h / 4);
+            cards::unitWireframe(c, t, Rect{x + 4, y, w - 8, wh}, mix(pcol(g_, p), rgb(225, 235, 255), 90), 255);
+            y += wh + 8;
+        }
         // stat row
         const char* labels[4] = {"Cost", "Combat", "Move", "Capacity"};
         std::string vals[4] = {costText(u), rollText(u.combat, u.combatDice), unitMoveText(u),
@@ -970,9 +1365,10 @@ protected:
         else if (!implemented && (u.faction >= 0 || t == UnitType::Flagship || t == UnitType::Mech))  // (the Saar review: only
             // for factions not built yet - Son of Ragh, Super Dreadnought I, ... have no text on their cards)
             notes.push_back("Its special faction ability isn't active yet (a later update adds it).");
+        if (slim && !notes.empty() && *unitAbilityText(idx) && implemented) std::rotate(notes.begin(), notes.end() - 1, notes.end());  // (its own words first)
         for (const std::string& n : notes) {
             if (y > r.y + r.h - 70) break;
-            y = drawWrapped(c, FONT_SM, x, y, w, "\xE2\x80\xA2 " + n, theme::text, r.y + r.h - 50);
+            y = drawWrapped(c, slim ? FONT_XS : FONT_SM, x, y, w, "\xE2\x80\xA2 " + n, theme::text, r.y + r.h - 50);
             y += 2;
         }
         // upgrade
@@ -993,7 +1389,10 @@ protected:
         std::string cnt = lim >= 99 ? std::to_string(on) + " on the board (no limit)"
                                     : std::to_string(on) + " of " + std::to_string(lim) + " on the board";
         drawText(c, FONT_SMB, x, r.y + r.h - 44, cnt, theme::dim);
-        if (!up.empty()) drawText(c, FONT_SM, x, r.y + r.h - 24, fitText(FONT_SM, up, w), theme::cyan);
+        if (!up.empty() && slim) {
+            const std::vector<std::string> ls = wrapText(FONT_XS, up, w);
+            for (size_t k = 0; k < ls.size() && k < 2; ++k) drawText(c, FONT_XS, x, r.y + r.h - 29 + int(k) * 13, k == 1 && ls.size() > 2 ? fitText(FONT_XS, ls[k] + " ...", w) : ls[k], theme::cyan);
+        } else if (!up.empty()) drawText(c, FONT_SM, x, r.y + r.h - 24, fitText(FONT_SM, up, w), theme::cyan);
     }
 
 private:
@@ -1012,11 +1411,150 @@ public:
         if (human >= 0 && !factionCards().empty()) tabs_.push_back("Faction");
         cols_ = 2;
         cardH_ = 92;
+        if (look::pc()) tabs_.clear();  // (the approved board: everything you hold on one table)
         rebuild();
     }
 
 protected:
+    std::vector<int> kindOf_;  // (the PC interface) which of the old lists each card belongs to: 0 action cards .. 4 the faction's
     void rebuild() override {
+        if (!look::pc()) {
+            collect();
+            return;
+        }
+        std::vector<int> all;
+        kindOf_.clear();
+        for (int t : {0, 1, 2, 4, 3}) {
+            tab_ = t;
+            collect();
+            all.insert(all.end(), items_.begin(), items_.end());
+            kindOf_.insert(kindOf_.end(), items_.size(), t);
+        }
+        items_ = all;
+        count_ = int(items_.size());
+        tab_ = 0;
+    }
+    // the card as it is printed: false where the game has no face for it (a faction's own pieces)
+    bool faceOf(int i, tfcards::Kind& k, tfcards::Face& f) const {
+        const int id = items_[size_t(i)], t = kindOf_[size_t(i)];
+        if (t == 0 || t == 3)
+            return kActionCards[id].source == Source::TwilightsFall ? tfcards::tfFace(5, id, k, f) : tfcards::baseFace(tfcards::Deck::Action, id, k, f);
+        if (t == 1) {
+            const int n = id >= kSeen ? (id - kSeen) % 100 : id >= 10000 ? id - 10000 : id, owner = noteOwner(n);
+            k = tfcards::Kind::Promissory;
+            f = tfcards::Face();
+            f.title = noteNameOf(g_, n);
+            f.text = noteTextOf(g_, n);
+            if (owner >= 0 && owner < g_.numPlayers) {
+                f.origin = g_.players[size_t(owner)].faction;
+                f.sub = "FROM " + std::string(owner == human_ ? "YOU" : factionShortName(g_.players[size_t(owner)].faction));
+                for (char& ch : f.sub) ch = char(std::toupper(static_cast<unsigned char>(ch)));
+            }
+            return true;
+        }
+        if (t == 2) {
+            if (id >= kEnigmatic) return tfcards::baseFace(tfcards::Deck::Explore, findExploreCard("ed"), k, f);
+            if (id >= kFragmentBase) return tfcards::baseFace(tfcards::Deck::Explore, id - kFragmentBase, k, f);
+            return tfcards::baseFace(tfcards::Deck::Relic, id, k, f);
+        }
+        return false;
+    }
+    std::string under(int i) const {  // the small line under a card
+        const int id = items_[size_t(i)], t = kindOf_[size_t(i)];
+        if (t == 1) {
+            if (id >= kSeen) return "seen: " + playerName(g_, (id - kSeen) / 100);
+            const int owner = noteOwner(id >= 10000 ? id - 10000 : id);
+            return id >= 10000 ? "in play" : owner == human_ ? "yours to give" : "from " + playerName(g_, owner);
+        }
+        if (t == 2 && id < kFragmentBase && g_.players[size_t(human_)].relicExhausted(id)) return "exhausted";
+        return "";
+    }
+    int layoutPc(int w) override {
+        static const char* const kHead[5] = {"Action cards", "Promissory notes", "Relics and fragments", "Discards", "Your faction's cards"};
+        static const char* const kIcon[5] = {"action_card", "promissory", "relic", "action_card", ""};
+        at_.assign(size_t(count_), Rect{});
+        const int cw = 74, ch = 104, gap = 7, headH = 20;
+        int y = 0, x = 0, rowH = 0;
+        for (int t : {0, 1, 2, 4, 3}) {
+            std::vector<int> mine;
+            for (int i = 0; i < count_; ++i)
+                if (kindOf_[size_t(i)] == t) mine.push_back(i);
+            const int n = int(mine.size());
+            if (!n && t != 0) continue;
+            const bool wide = t == 4;  // (tiles with words: plots, orders, the breakthrough)
+            const int iw = wide ? (w - gap) / 2 : cw, ih = wide ? 84 : ch, lab = t == 1 || t == 2 ? 14 : 3;
+            const int per = std::max(1, (w + gap) / (iw + gap)), need = std::max(118, n * (iw + gap) - gap);
+            if (x > 0 && (x + 16 + need > w || wide)) y += rowH + 8, x = 0, rowH = 0;  // (short shelves stand side by side)
+            if (x > 0) x += 16;
+            const bool one = x > 0;
+            std::string note;
+            if (t == 0) note = std::to_string(g_.players[size_t(human_)].actionCards.size()) + " of " + std::to_string(actionCardLimit(g_, human_)) + " \xC2\xB7 played when their moment comes: the game asks you";
+            if (t == 3) note = std::to_string(n) + " played or discarded, the latest first";
+            if (t == 1 && !one) note = "yours are for giving away";
+            if (t == 2 && !one) {
+                const int charts = starChartCount(g_, human_);
+                note = std::to_string(fragmentCount(g_, human_)) + " fragments: 3 of one type buy a relic" + (charts ? " \xC2\xB7 " + std::to_string(charts) + " star charts" : "");
+            }
+            heads_.push_back(Head{x, y, one ? need : w, kHead[t], note, 0, kIcon[t]});
+            for (int k = 0; k < n; ++k)
+                at_[size_t(mine[size_t(k)])] = Rect{x + k % per * (iw + gap), y + headH + k / per * (ih + lab + 6), iw, ih};
+            const int rows = std::max(1, (n + per - 1) / per), h = headH + (n ? rows * (ih + lab + 6) - 6 : 18);
+            rowH = std::max(rowH, h);
+            if (rows > 1 || wide || x + need + 134 > w) y += rowH + 8, x = 0, rowH = 0;
+            else x += need;
+        }
+        return y + rowH;
+    }
+    void drawCell(Canvas& c, int i, Rect r, bool sel, uint32_t now) override {
+        const int t = kindOf_[size_t(i)], id = items_[size_t(i)];
+        tab_ = t;
+        tfcards::Kind k;
+        tfcards::Face f;
+        if (t == 4) drawFactionCard(c, id, r, sel, now);
+        else {
+            Rect at = r;
+            const bool ex = t == 2 && id < kFragmentBase && g_.players[size_t(human_)].relicExhausted(id);
+            if (t == 2 && id < kFragmentBase && artcard::has(artcard::Kind::Relic, id)) {
+                at = artcard::fit(artcard::Kind::Relic, r);
+                artcard::draw(c, artcard::Kind::Relic, id, at, now, 255, 1, ex);
+            } else if (faceOf(i, k, f)) at = cards::small(c, k, f, r, now, t == 3 || ex ? 170 : 255);
+            if (sel) c.frameRect(at.x - 3, at.y - 3, at.w + 6, at.h + 6, mix(holo::tint(), rgb(255, 255, 255), 110), 2);
+            const std::string u = under(i);
+            if (!u.empty()) drawTextAligned(c, FONT_XS, r.x - 3, r.y + r.h + 2, r.w + 6, Align::Center, fitText(FONT_XS, u, r.w + 6), sel ? theme::text : theme::dim);
+        }
+        tab_ = 0;
+    }
+    void drawSide(Canvas& c, int i, Rect r) override {
+        const int t = kindOf_[size_t(i)], id = items_[size_t(i)];
+        tfcards::Kind k;
+        tfcards::Face f;
+        std::string use;
+        int y = r.y;
+        tab_ = t;
+        if (t == 2 && id < kFragmentBase && artcard::has(artcard::Kind::Relic, id)) {
+            const Rect at = artcard::fit(artcard::Kind::Relic, Rect{r.x, r.y, r.w, r.h - 74});
+            const Rect top{at.x, r.y, at.w, at.h};
+            const bool ok = artcard::draw(c, artcard::Kind::Relic, id, top, now_, 255, 2, g_.players[size_t(human_)].relicExhausted(id));
+            y = top.y + top.h + 8;
+            if (!ok) y = drawWrapped(c, FONT_XS, r.x, y, r.w, relicText(id), theme::text) + 3;
+            use = std::string(g_.players[size_t(human_)].relicExhausted(id) ? "Exhausted until the status phase. " : "") + relicUse(id);
+        } else if (faceOf(i, k, f)) {
+            const Rect at = phaseui::drawFace(c, k, f, Rect{r.x, r.y, r.w, r.h - 74}, now_, true);
+            y = at.y + at.h + 8;
+            if (t == 3) use = "In the discard pile.";
+            else if (t == 0) use = actionCardIsComponent(id) ? "Play it as your action: Component action, on your turn." : "When its moment comes, the game asks whether you want to play it.";
+            else if (t == 1) use = keyText("Promissory notes change hands in deals (Negotiations) and through cards like Diplomatic Pressure.");
+            else if (id >= kEnigmatic || kExploreCards[id - kFragmentBase].kind == ExploreKind::Chart) use = "Use it as your action: Component action, on your turn.";
+            else use = "3 fragments of one type buy a relic: Component action, on your turn. Unknown ones count as any type.";
+        } else {
+            drawFactionDetail(c, id, r);
+            tab_ = 0;
+            return;
+        }
+        tab_ = 0;
+        drawWrapped(c, FONT_SM, r.x, y, r.w, use, theme::dim, r.y + r.h);
+    }
+    void collect() {
         items_.clear();
         if (human_ < 0) {
             count_ = 0;
@@ -1046,6 +1584,7 @@ protected:
     }
     std::string header() const override {
         if (human_ < 0) return "";
+        if (look::pc()) return "everything you hold";
         if (tab_ == 0)
             return std::to_string(g_.players[human_].actionCards.size()) + " of " + std::to_string(actionCardLimit(g_, human_)) +
                    " action cards. They are played when their timing comes up - the game asks you.";
@@ -1379,6 +1918,24 @@ protected:
         }
     }
     void drawDetail(Canvas& c, int i, Rect r) override {
+        if (look::pc()) {  // (the card itself, as large as the window)
+            const int t = kindOf_[size_t(i)], card = items_[size_t(i)];
+            tfcards::Kind k;
+            tfcards::Face f;
+            if (t == 2 && card < kFragmentBase && artcard::has(artcard::Kind::Relic, card)) {
+                artcard::draw(c, artcard::Kind::Relic, card, artcard::fit(artcard::Kind::Relic, r), now_, 255, 2, false);
+                return;
+            }
+            if (faceOf(i, k, f)) {
+                phaseui::drawFace(c, k, f, r, now_);
+                return;
+            }
+            tab_ = t;
+        }
+        struct Back {  // (tab_ says which list a card is from while it is drawn)
+            int& t;
+            ~Back() { if (look::pc()) t = 0; }
+        } back{tab_};
         int id = items_[i];
         int x = r.x + 20, w = r.w - 40, y = r.y + 20;
         if (tab_ == 4) {
@@ -1463,6 +2020,64 @@ protected:
     std::string emptyText() const override { return "No laws in play."; }
     const char* titleIcon() const override { return "agenda"; }
     int agendaOf(int i) const { return tab_ == 0 ? g_.laws[items_[i]].agenda : items_[i]; }
+    // ---- the PC interface: the agenda cards themselves
+    int layoutPc(int w) override {
+        const int n = std::max(3, (w + 10) / 128), cw = (w - (n - 1) * 10) / n, ch = cw * 7 / 5, lab = tab_ == 0 ? 34 : 8;
+        for (int i = 0; i < count_; ++i) at_.push_back(Rect{i % n * (cw + 10), i / n * (ch + lab) + 3, cw, ch});
+        return (count_ + n - 1) / n * (ch + lab);
+    }
+    std::string stateOf(int i) const {  // who holds it, what it is on
+        if (tab_ != 0) return tab_ == 2 ? (i == 0 ? "top of the deck (next)" : "bottom of the deck") : "";
+        const Law& l = g_.laws[size_t(items_[size_t(i)])];
+        const AgendaDef& d = kAgendas[l.agenda];
+        std::string s;
+        auto add = [&](const std::string& t) { s += (s.empty() ? "" : " \xC2\xB7 ") + t; };
+        if (l.owner >= 0) add("held by " + playerName(g_, l.owner));
+        else if (d.elect == Elect::Player && d.source == Source::Absol) add("in the common play area");
+        if (l.target >= 0 && d.elect == Elect::ScoredSecret) add(kObjectives[l.target].name);
+        if (l.target >= 0 && d.elect == Elect::UnitUpgrade) add(kTechs[l.target].name);
+        if (l.target >= 0 && l.target < int(g_.planets.size()) && (d.elect == Elect::NonHome || d.elect == Elect::NonHomePlanet || d.elect == Elect::Planet))
+            add(std::string("on ") + kPlanets[g_.planets[size_t(l.target)].def].name);
+        if (d.elect == Elect::ForAgainst) add(l.against ? "Against" : "For");
+        if (l.exhausted) add("exhausted");
+        return s;
+    }
+    void drawCell(Canvas& c, int i, Rect r, bool sel, uint32_t now) override {
+        tfcards::Kind k;
+        tfcards::Face f;
+        Rect at = r;
+        if (tfcards::baseFace(tfcards::Deck::Agenda, agendaOf(i), k, f)) at = cards::small(c, k, f, r, now, 255);
+        if (sel) c.frameRect(at.x - 3, at.y - 3, at.w + 6, at.h + 6, mix(holo::tint(), rgb(255, 255, 255), 110), 2);
+        const std::string st = stateOf(i);
+        if (st.empty()) return;
+        const int owner = tab_ == 0 ? g_.laws[size_t(items_[size_t(i)])].owner : -1;
+        std::vector<std::string> ls = wrapText(FONT_XS, st, r.w - (owner >= 0 ? 17 : 0));
+        if (owner >= 0) drawFactionIcon(c, g_.players[size_t(owner)].faction, r.x, r.y + r.h + 4, 14);
+        for (size_t q = 0; q < ls.size() && q < 2; ++q)
+            drawText(c, FONT_XS, r.x + (owner >= 0 ? 17 : 2), r.y + r.h + 4 + int(q) * 12, q == 1 && ls.size() > 2 ? fitText(FONT_XS, ls[q] + " ...", r.w - 17) : ls[q], sel ? theme::text : theme::dim);
+    }
+    void drawSide(Canvas& c, int i, Rect r) override {
+        const int a = agendaOf(i);
+        tfcards::Kind k;
+        tfcards::Face f;
+        int y = r.y;
+        if (tfcards::baseFace(tfcards::Deck::Agenda, a, k, f)) {
+            const Rect at = phaseui::drawFace(c, k, f, Rect{r.x, r.y, r.w, r.h - 60}, now_, true);
+            y = at.y + at.h + 8;
+        }
+        const std::string st = stateOf(i);
+        if (!st.empty()) y = drawWrapped(c, FONT_SMB, r.x, y, r.w, capitalize(st), theme::text, r.y + r.h) + 2;
+        if (tab_ == 0) {
+            const Law& l = g_.laws[size_t(items_[size_t(i)])];
+            std::string toks;
+            for (int q = 0; q < g_.numPlayers; ++q)
+                if (l.tokens[size_t(q)]) toks += (toks.empty() ? "" : ", ") + playerName(g_, q) + (l.tokens[size_t(q)] > 1 ? " x" + std::to_string(l.tokens[size_t(q)]) : "");
+            if (!toks.empty()) y = drawWrapped(c, FONT_XS, r.x, y, r.w, "Control tokens on it: " + toks + ".", theme::gold, r.y + r.h);
+            if (l.against) y = drawWrapped(c, FONT_XS, r.x, y, r.w, "In play with its Against side: the custodians token is on it.", theme::gold, r.y + r.h);
+        }
+        if (kAgendas[a].source == Source::Absol) drawWrapped(c, FONT_XS, r.x, y, r.w, "Absol's Agendas (fan-made, by Absol197)", theme::faint, r.y + r.h);
+        else if (kAgendas[a].source == Source::Monuments) drawWrapped(c, FONT_XS, r.x, y, r.w, "Monuments+", theme::faint, r.y + r.h);
+    }
     void drawCard(Canvas& c, int i, Rect r, bool sel, uint32_t now) override {
         int a = agendaOf(i);
         cardFrame(c, r, sel, kAgendas[a].law ? rgb(70, 120, 220) : rgb(110, 110, 150), now);
@@ -1498,6 +2113,14 @@ protected:
     }
     void drawDetail(Canvas& c, int i, Rect r) override {
         int a = agendaOf(i);
+        if (look::pc()) {  // (the card itself, as large as the window)
+            tfcards::Kind k;
+            tfcards::Face f;
+            if (tfcards::baseFace(tfcards::Deck::Agenda, a, k, f)) {
+                phaseui::drawFace(c, k, f, r, now_);
+                return;
+            }
+        }
         detailFrame(c, r, kAgendas[a].law ? rgb(70, 120, 220) : rgb(110, 110, 150));
         int x = r.x + 20, w = r.w - 40, y = r.y + 20;
         int iw = icons::draw(c, "agenda", r.x + r.w - 60, r.y + 18, 40, 255, rgb(150, 180, 240)) ? 48 : 0;
@@ -1712,13 +2335,13 @@ void factionSpecialLine(const Game& g_, int p, int human_, std::string& special,
             int n[kUnitTypes] = {};
             for (int16_t x : pl.captured) ++n[x % 16];
             for (int t = 0; t < kUnitTypes; ++t)
-                if (n[t]) value += (value.empty() ? "" : ", ") + std::to_string(n[t]) + " " + unitTypeShort(UnitType(t));
+                if (n[t]) value += (value.empty() ? "" : ", ") + std::to_string(n[t]) + " " + (look::pc() ? unitTypeName(UnitType(t), n[t] > 1) : unitTypeShort(UnitType(t)));
         } else if (isFaction(g_, p, "cabal")) {
             special = "Captured units";
             int n[kUnitTypes] = {};
             for (int16_t x : pl.captured) ++n[x % 16];
             for (int t = 0; t < kUnitTypes; ++t)
-                if (n[t]) value += (value.empty() ? "" : ", ") + std::to_string(n[t]) + " " + unitTypeShort(UnitType(t));
+                if (n[t]) value += (value.empty() ? "" : ", ") + std::to_string(n[t]) + " " + (look::pc() ? unitTypeName(UnitType(t), n[t] > 1) : unitTypeShort(UnitType(t)));
             if (value.empty()) value = "none";
         } else if (isFaction(g_, p, "titans")) {
             int n = 0;

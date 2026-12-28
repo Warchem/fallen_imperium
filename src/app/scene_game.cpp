@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <map>
 #include <chrono>
 #include <memory>
 
@@ -31,8 +32,12 @@
 #include "engine/deal.h"
 #include "engine/personality.h"
 #include "ui/deal_ui.h"
+#include "ui/draft_ui.h"
 #include "engine/tf.h"
 #include "ui/hits.h"
+#include "ui/holo.h"
+#include "ui/phase_ui.h"
+#include "ui/turn_ui.h"
 #include "ui/play_area.h"
 #include "ui/decision_ui.h"
 #include "ui/cards.h"
@@ -87,8 +92,10 @@ int W() { return gameLayoutW() > 0 ? gameLayoutW() : theme::screenW(); }
 int H() { return gameLayoutH(); }
 int mapW() { return W() - 220; }
 constexpr int kSideAlpha = 150;  // 0.20.0 (owner): the side panel is see-through, the map runs on under it
-constexpr int kTopH = 22;
-int hintY() { return H() - 28; }  // the hint bar's top (452 on the 480-unit screen)
+// (the PC interface revamp) the top bar and the bar along the bottom are taller where there is room (the drafts' 52 and 76 of 900)
+bool pcHud() { return look::pc(); }
+int topH() { return look::pc() && H() >= 540 ? 30 : 22; }
+int hintY() { return H() - gameBarH(); }  // the hint bar's top (452 on the 480-unit screen)
 const char* kSpeedNames[4] = {"Slow", "Normal", "Fast", "Instant"};
 // "Music: 6 ||||||...." - a volume as a number and a little bar
 std::string volumeLabel(const char* what, int v) {
@@ -223,12 +230,15 @@ public:
     // the map stops above the event feed so nothing important hides under it
     // (widescreen: again whenever the screen's width changes - a window made wider or narrower)
     int layoutW_ = 0, layoutH_ = 0;
+    bool draftView_ = false;
+    int draftZoom_ = 1;
     void layoutMap() {
         if (layoutW_ == W() && layoutH_ == H()) return;
         layoutW_ = W();
         layoutH_ = H();
-        map_.setViewport(Rect{0, kTopH, mapW(), hintY() - kTopH - 64});
-        map_.setDrawArea(Rect{0, kTopH, W(), hintY() - kTopH});  // under the see-through side panel and feed
+        draftView_ = false;  // (the galaxy fitted again)
+        map_.setViewport(Rect{0, topH(), mapW(), hintY() - topH() - 64});
+        map_.setDrawArea(Rect{0, topH(), W(), (pcHud() ? H() : hintY()) - topH()});  // under the see-through side panel and feed (and beside the console)
     }
     // Keyboard & mouse (0.27.0): WASD moves the camera while the map is on screen.
     // 0.28.2 (owner): the wheel over the decision panel (strategy cards, lists) moves through it
@@ -256,7 +266,7 @@ public:
         // 0.29.0: the decision panel itself (move / land / pay lists ...) and the right side (0.58.4: the wheel menus')
         const Rect d = ui_->area();
         const bool inPanel = x >= float(d.x) && x < float(d.x + d.w) && y >= float(d.y) && y < float(d.y + d.h);
-        return inPanel || (x >= float(mapW()) && y >= float(kTopH) && y < float(hintY()));
+        return inPanel || (x >= float(mapW()) && y >= float(topH()) && y < float(hintY()));
     }
     bool wantsPan() const override {
         return !info_ && overlay_ == Overlay::None && expanded_ < 0 && session_ && session_->passTo() < 0;
@@ -358,7 +368,7 @@ public:
             return;
         }
         if (info_) {
-            if (!info_->update(in)) {
+            if (in.pressed(Btn::Sheet) || !info_->update(in)) {  // (F closes the faction overview it opened)
                 info_.reset();
                 if (fromMenu_) overlay_ = Overlay::Menu;  // 0.29.0 (owner): back to the game menu it came from
                 fromMenu_ = false;
@@ -367,11 +377,36 @@ public:
         }
         if (overlay_ != Overlay::None) {
             const Overlay before = overlay_;
+            if ((overlay_ == Overlay::Rules && in.pressed(Btn::Rules)) || (overlay_ == Overlay::Menu && menuWeb_ && in.pressed(Btn::Nego))) {
+                overlay_ = rulesBack_ != Overlay::None && overlay_ == Overlay::Rules ? rulesBack_ : Overlay::None;  // (the same key closes it)
+                menuWeb_ = false;
+                audio::play(audio::Sfx::Back);
+                return;
+            }
             updateOverlay(app, in);
             if (fromMenu_ && before != Overlay::Menu && overlay_ == Overlay::None) overlay_ = Overlay::Menu;
             if ((overlay_ == Overlay::Menu || overlay_ == Overlay::None) && !info_) fromMenu_ = false;
             return;
         }
+        if (pcHud()) {  // the pinned objectives: their setting, and a click on them (or X on your turn) opens all of them
+            if (!pinLoaded_) pinLoaded_ = true, pinned_ = app.settings().getInt("pin_objectives", W() >= 900 ? 1 : 0) != 0;  // (a small screen: unpinned until asked)
+            if (pinWanted_ >= 0) {
+                pinned_ = pinWanted_ != 0;
+                pinWanted_ = -1;
+                app.settings().setInt("pin_objectives", pinned_ ? 1 : 0);
+                app.settings().save();
+                audio::play(audio::Sfx::Toggle);
+            }
+            const bool xTurn = ui_ && ui_->ownsConsole() && !ui_->backAvailable() && !peek_ && in.pressed(Btn::X) && lesson_ <= 0 && !session_->holding();
+            if ((objWanted_ || xTurn) && session_->passTo() < 0) {
+                objWanted_ = false;
+                overlay_ = Overlay::Objectives;
+                audio::play(audio::Sfx::Confirm);
+                return;
+            }
+            objWanted_ = false;
+        }
+        if (screenKeys(in)) return;  // (the PC interface revamp) N, F, F1 and their buttons
         if (lessonUpdate(app, in, now)) return;  // (0.91.45) a tutorial lesson card: the game waits for A
         if (guardUpdate(app, in, now)) return;   // (0.91.47) the mistake check, the hand-over card
         if (wantsPan()) {
@@ -440,7 +475,26 @@ public:
         // An exploration or relic card waits on screen until A is pressed (the
         // press is used up here so it can't also answer the next question).
         if (session_->holding()) {
-            browseMap(in, now);
+            if (pcHud()) session_->lookAhead(now);  // (what the card does, for "What happened" beside it)
+            if (cardAside()) {  // (the map in full view: as Tab does anywhere else)
+                if (expanded_ >= 0) {
+                    updateExpanded(in, now);
+                    return;
+                }
+                browseMap(in, now);
+                if (in.pressed(Btn::R2) || in.pressed(Btn::B)) aside_ = false;
+                else if (in.pressed(Btn::A) && !clickOnUi(in)) openAtCursor(g);
+                return;
+            }
+            if (cardStaged()) {  // (the card has the screen: nothing to look at behind it)
+                if (in.pressed(Btn::R2)) {
+                    aside_ = true;
+                    asideCard_ = card_.start;
+                    return;
+                }
+            } else {
+                browseMap(in, now);
+            }
             if (in.pressed(Btn::A)) {
                 session_->releaseNow(now);  // (0.91.67, GitHub #32: and no wait for the rest of its time)
                 card_.until = now;
@@ -474,30 +528,36 @@ public:
         // The expanded tile (0.20.0): D-pad = the next tile, B = back to the map.
         if (expanded_ >= 0 && answering && (!ui_ || uiId_ != session_->engine().answerCount())) expanded_ = -1;  // your turn
         if (expanded_ >= 0) {
-            // (0.91.25, GitHub #25: "Not possible to view what a legendary planet's action card does before a player has taken the
-            // planet") X shows the tile's legendary planet ability card (again: the next one, then none); B / A put it away first
-            const std::vector<int> legends = legendsIn(g, expanded_);
-            if (legendCard_ >= int(legends.size())) legendCard_ = -1;
-            if (in.pressed(Btn::X) && !legends.empty()) {
-                legendCard_ = legendCard_ + 1 < int(legends.size()) ? legendCard_ + 1 : -1;
-                return;
-            }
-            if (legendCard_ >= 0) {
-                if (in.pressed(Btn::B) || in.pressed(Btn::A) || in.pressed(Btn::R2)) legendCard_ = -1;
-                return;
-            }
-            const int was = expanded_;
-            browseMap(in, now);
-            if (map_.cursor() < MapView::kInfoBase || map_.cursor() >= MapView::kDecorBase) expanded_ = map_.cursor();
-            else map_.setCursor(g, expanded_);  // the tile view skips the info tiles
-            if (in.pressed(Btn::B) || in.pressed(Btn::A) || in.pressed(Btn::R2)) expanded_ = -1;
-            if (expanded_ != was) legendCard_ = -1;
+            updateExpanded(in, now);
             return;
         }
         if (answering) {
             int id = session_->engine().answerCount();
+            if (app.platform().headless()) {  // (test only: TI4_SKIPTO=<Tag>[,n] the computer answers for you until the n-th such question)
+                static const char* skip = std::getenv("TI4_SKIPTO");
+                static int skipLeft = skip ? (std::strchr(skip, ',') ? std::atoi(std::strchr(skip, ',') + 1) : 1) : 0;
+                static int skipId = -1;
+                const Decision& sd = session_->engine().decision();
+                if (skipLeft > 0 && skipId != id) {
+                    skipId = id;
+                    static const char* text = std::getenv("TI4_SKIPTEXT");
+                    if (int(sd.tag) == std::atoi(skip) && (!text || sd.prompt.find(text) != std::string::npos)) --skipLeft;
+                    if (skipLeft > 0) {
+                        Rng rng(uint32_t(id) + 1u);
+                        std::string err;
+                        if (!session_->submit(aiAnswer(g, sd, rng), &err, now)) LOG("skipto: %s", err.c_str());
+                        ui_.reset();
+                        uiId_ = -1;
+                        return;
+                    }
+                }
+            }
             if (!ui_ || uiId_ != id) {
-                ui_ = makeDecisionUI(g, session_->engine().decision(), map_);
+                ui_ = pcHud() && turnui::fits(session_->engine().decision()) && guidedOff()
+                          ? turnui::make(g, session_->engine().decision(),
+                                         [this](Canvas& cc, Rect box, int option, uint32_t t) { return drawActionCard(cc, box, option, t); })
+                      : pcHud() && phaseui::fits(g, session_->engine().decision()) ? phaseui::make(g, session_->engine().decision())
+                                                                                   : makeDecisionUI(g, session_->engine().decision(), map_);
                 uiId_ = id;
                 peek_ = false;
                 const Decision& d = session_->engine().decision();
@@ -787,7 +847,7 @@ public:
         // answered on the map puts the battle away so the map shows
         const bool mapPick = ui_ && !peek_ && ui_->mapMode();
         const bool tileShown = combat_.open && (combat_.space || ground_.active()) && !combat_.fireOnly && combat_.sys >= 0 && expanded_ < 0 &&
-                               !mapPick;
+                               !mapPick && !cardAside();  // (a card put aside in a battle: the map itself)
         if (tileShown) {  // (0.91.5, Step 3 part 3) the fight drawn by the graphics card too, over the map, when it can be
             const bool onCard = gm && ((combat_.space && battle_.active() && battle_.system() == combat_.sys && battle_.recordable()) ||
                                        (!combat_.space && ground_.active() && ground_.planet() == combat_.planet));
@@ -807,7 +867,7 @@ public:
         tfcards::Kind choiceKind = tfcards::Kind::ActionCard;
         tfcards::Face choiceFace;
         // (in the agenda phase the votes stay on the right: L2 swaps them for the card)
-        const bool choiceHere = !spliceSide && !rippling && !combat_.open && ui_ && !peek_ && !ui_->fullScreen() && !ui_->mapMode() &&
+        const bool choiceHere = !(ui_ && ui_->besideNothing()) && !spliceSide && !rippling && !combat_.open && ui_ && !peek_ && !ui_->fullScreen() && !ui_->mapMode() &&
                                 ui_->decision().tag != Tag::StrategyPick &&
                                 choiceCard(g, ui_->decision(), ui_->highlightedValue(), choiceKind, choiceFace);
         const bool choiceSide = choiceHere && !(agendaPanel && tab_ == 0);
@@ -818,7 +878,7 @@ public:
             const Rect q = decisionPanelRect();
             feedRight_ = std::min(mapW(), q.x + q.w + 2);
         }
-        if (!rippling) {
+        if (!rippling && !cardOnStage()) {
             TextHalo halo;  // the side panel is see-through: keep its text clear of the map under it
             if (combat_.open) drawCombatPanel(c, g, now);
             else if (agendaPanel && tab_ == 0 && !peek_) drawAgendaPanel(c, g);
@@ -835,6 +895,17 @@ public:
             else if (ui_ && !peek_ && ui_->decision().tag == Tag::MonumentAbility && ui_->decision().ability >= 0 &&
                      ui_->decision().ability < kMonumentCount)
                 drawMonumentPreview(c, ui_->decision().ability, now);  // (0.82.0) the monument card whose ability is asked about
+            else if (pcHud() && !g.draft.active) {  // (the PC interface: everyone in order, the system under the cursor below; L2: all of it)
+                if (tab_ == 0) {
+                    const int all = hintY() - underStripRight() - 6;
+                    const int oh = drawOutliner(c, g, all * 58 / 100);
+                    sideTop_ = underStripRight() + oh + 8;
+                } else {
+                    sideTop_ = 0;
+                }
+                drawSystemPanel(c, g);
+                sideTop_ = 0;
+            }
             else if (tab_ == 0) drawSystemPanel(c, g);
             else drawPlayersPanel(c, g);
         }
@@ -846,9 +917,14 @@ public:
         // finish over the map); a fight skipped with START or a question answered on the map puts them away
         if (talk_.active(now) && (session_->skippingCombat() || speed_ == 3 || mapPick || expanded_ >= 0)) talk_.clear();
         const bool talking = talk_.active(now) && (tileShown || !combat_.open);
-        if (!talking) drawFeed(c, now, showUi);
+        if (pcHud() && showUi && ui_->ownsConsole()) feedRight_ = std::max(200, consoleRect().x + (consoleRect().w - std::min(620, consoleRect().w - 60)) / 2 - 10);  // (left of the turn's prompt)
+        const bool stage = cardOnStage();
+        if (pcHud() && !stage) drawPinned(c, g, showUi);
+        if (stage) feedRight_ = 0;
+        else if (!talking && pcHud()) drawFeedPc(c, now, showUi && !ui_->ownsConsole());
+        else if (!talking) drawFeed(c, now, showUi);
         if (talking) {
-            talk_.draw(c, Rect{0, kTopH, mapW(), hintY() - kTopH - 64}, hintY() - 4, now);
+            if (!stage) talk_.draw(c, Rect{0, topH(), mapW(), hintY() - topH() - 64}, hintY() - 4, now);
             const int v = talk_.voiceDue(now);
             if (v >= 0 && !quietSounds()) audio::play(voiceOf(g, v == 0 ? talkPa_ : talkPb_), 0.75f);
             if (v >= 0 && std::getenv("TI4_TALKLOG"))  // (test only: the voices' times, for the preview clips' sound track)
@@ -897,7 +973,8 @@ public:
             CentredView v(c);
             drawBetrayal(c, g, now, holding);
         }
-        else if (holding) drawHeldCard(c, g, now);
+        else if (holding && !cardAside()) drawHeldCard(c, g, now);
+        else if (holding) {}  // (put aside: the map)
         else drawCardBanner(c, g, now);
         drawToast(c, now);
         drawThinking(c, g, now);
@@ -905,9 +982,10 @@ public:
         std::vector<std::pair<std::string, std::string>> hints;
         if (holding || combatHold) {
             hints = {{"A", "Continue"}, {"D-PAD", "Look"}, {"L2", "Panel"}, {"MENU", "Menu"}};
+            if (cardAside()) drawTextShadow(c, FONT_MDB, 10, underStrip(), keyText("Looking at the map - press R2 to go back to the card"), theme::cyan);
         } else if (peek_) {
             hints = {{"D-PAD", "Look"}, {"L1/R1", "Zoom"}, {"L2", "Panel"}, {"R2", "Back to decision"}};
-            drawTextShadow(c, FONT_MDB, 10, kTopH + 6, keyText("Looking at the map - press R2 to return"), theme::cyan);
+            drawTextShadow(c, FONT_MDB, 10, underStrip(), keyText("Looking at the map - press R2 to return"), theme::cyan);  // (under the screen buttons)
         } else if (ui_) {
             hints = ui_->hints();
             if (choiceHere && agendaPanel) hints.push_back({"L2", tab_ == 0 ? "Card" : "Votes"});  // (0.91.0)
@@ -948,11 +1026,17 @@ public:
         }
         const char* openWhat = map_.playPlayer() >= 0 ? "Cards in play" : map_.infoPlayer() >= 0 ? (factable::available() ? "Faction overview" : "Faction sheet")
                                                                                                     : "Open the tile";
-        if (peek_ && !ui_) hints = {{"D-PAD", "Look"}, {"A", openWhat}, {"L1/R1", "Zoom"}, {"R2", "Back"}};
+        if (cardAside()) hints = {{"D-PAD", "Look"}, {"A", openWhat}, {"L1/R1", "Zoom"}, {"L2", "Panel"}, {"R2", "Back to the card"}};
+        else if (peek_ && !ui_) hints = {{"D-PAD", "Look"}, {"A", openWhat}, {"L1/R1", "Zoom"}, {"R2", "Back"}};
         else if (peek_) hints = {{"D-PAD", "Look"}, {"A", openWhat}, {"L1/R1", "Zoom"}, {"R2", "Back to decision"}};
         else if (!ui_ && !holding && !combatHold && map_.infoPlayer() >= 0 && !hints.empty() && hints.back().first == "MENU")
             hints.insert(hints.begin() + 1, {"A", openWhat});  // (watching: A on the info tiles / play area opens them)
-        if (!warSunShown) drawHintBar(c, hints);  // (0.73.0: the War Sun scene has its Continue in its lower bar)
+        if (!warSunShown && pcHud() && !inLegacy_ && overlay_ == Overlay::None && !info_) drawConsole(c, hints, now);
+        else if (!warSunShown) {
+            if (pcHud() && inLegacy_ && ui_ && !peek_ && overlay_ == Overlay::None && !info_ && keyboardKeys() && negotiable() && c.width() >= 740)
+                hints.insert(hints.end() - (hints.empty() ? 0 : 1), {"KEY-NEGO", "Negotiations"});
+            drawHintBar(c, hints);
+        }  // (0.73.0: the War Sun scene has its Continue in its lower bar)
         barShown_ = false;
         stripShown_ = false;
         if (pop_.on && !pop_.min && (info_ || overlay_ != Overlay::None)) {  // (0.47.0: the screen in its window, the buttons still there)
@@ -964,7 +1048,7 @@ public:
         // negotiation codecs, research, the expedition)
         const bool cutscene = (card_.kind == 20 || card_.kind == 10 || card_.kind == 11 || card_.kind == 21 || card_.kind == 22) &&
                               (holding || int32_t(now - card_.until) < 0);
-        const bool fullUi = ui_ && !peek_ && ui_->centred() && session_->humanToAnswer();
+        const bool fullUi = ui_ && !peek_ && (ui_->centred() || ui_->fullScreen()) && session_->humanToAnswer();
         // (0.91.0: not over a screen laid out for 480 units on the interface size's canvas - their places are in the game layer's
         // units: a cut scene, a full-screen question or the game-start reveal covers them)
         if (overlay_ == Overlay::None && !info_ && !inLegacy_) {
@@ -1000,7 +1084,7 @@ public:
     // be (the game is waiting for you, not for them); after 4 s its rim and text glow softly up and down. Only a full-screen
     // info screen covers the top bar - then the tag sits on that screen's top edge.
     bool waitingInAgenda(const Game& g) const {
-        return session_->holding() && (g.phase == Phase::Agenda || g.currentAgenda >= 0) && session_->passTo() < 0;
+        return session_->holding() && !cardAside() && (g.phase == Phase::Agenda || g.currentAgenda >= 0) && session_->passTo() < 0;
     }
     bool waitCovered() const { return info_ || overlay_ != Overlay::None || expanded_ >= 0 || (pop_.on && !pop_.min); }
     std::string waitText() const {
@@ -1012,7 +1096,7 @@ public:
         const bool covered = waitCovered();
         const std::string text = waitText();
         const int bw = std::min(std::max(40, right - left), textWidth(FONT_XS, text) + 16), bh = 15;
-        const int bx = left + (right - left - bw) / 2, by = (kTopH - bh) / 2 - 1;
+        const int bx = left + (right - left - bw) / 2, by = (topH() - bh) / 2 - 1;
         float glow = 0.f;  // 0 .. 1, a 1.6 s rise and fall
         if (age > 4000) {
             const uint32_t t = (age - 4000) % 1600U;
@@ -1038,7 +1122,7 @@ public:
 
     // A space combat played out on the system's tile, over the map (0.20.0, owner).
     void drawCombatTile(Canvas& c, const Game& g, uint32_t now, bool hold) {
-        const Rect area{0, kTopH, mapW(), hintY() - kTopH - 64};
+        const Rect area{0, topH(), mapW(), hintY() - topH() - 64};
         if (combat_.space && battle_.active() && battle_.system() == combat_.sys) {  // 0.22.0: the animated fight
             c.fillRect(area.x, area.y, area.w, area.h, rgb(4, 6, 12), 170);
             battle_.draw(c, g, area, now, hold ? keyText("A: Continue") : std::string());
@@ -1066,12 +1150,12 @@ public:
 
     // The expanded tile (0.20.0): the system under the cursor drawn large.
     void drawExpandedTile(Canvas& c, const Game& g, uint32_t now) {
-        c.fillRect(0, kTopH, 640, hintY() - kTopH, rgb(6, 8, 16), 250);
+        c.fillRect(0, topH(), 640, hintY() - topH(), rgb(6, 8, 16), 250);
         const int s = expanded_;
         if (const decor::Tile* t = map_.decorAt(g, s)) {  // a Thunder's Edge placeholder (0.24.0)
-            drawTextShadow(c, FONT_LG, 12, kTopH + 4, decor::name(*t), t->kind == decor::ThundersEdge ? rgb(230, 200, 120) : rgb(255, 120, 170));
-            drawText(c, FONT_XS, 14, kTopH + 30, decor::subtitle(g, *t), t->kind != decor::ThundersEdge && g.fractureIn ? theme::green : theme::dim);
-            const Rect area{20, kTopH + 46, 600, hintY() - kTopH - 50};
+            drawTextShadow(c, FONT_LG, 12, topH() + 4, decor::name(*t), t->kind == decor::ThundersEdge ? rgb(230, 200, 120) : rgb(255, 120, 170));
+            drawText(c, FONT_XS, 14, topH() + 30, decor::subtitle(g, *t), t->kind != decor::ThundersEdge && g.fractureIn ? theme::green : theme::dim);
+            const Rect area{20, topH() + 46, 600, hintY() - topH() - 50};
             float R = std::min(float(area.w) / 2.f, float(area.h) / 1.7320508f) - 4.f;
             if (t->kind == decor::ThundersEdge) R *= 0.7f;  // (room for the winglets round it)
             decor::paint(c, *t, float(area.x + area.w / 2), float(area.y + area.h / 2), R, now, true);
@@ -1091,7 +1175,7 @@ public:
                 }
                 decor::drawWinglets(c, float(area.x + area.w / 2), float(area.y + area.h / 2), R, claim, now, -1, fac);
                 // who joined, on the right (the tester: "which expeditions are already done, by whom and how many remaining")
-                int y = kTopH + 8;
+                int y = topH() + 8;
                 for (int q = 0; q < g.numPlayers; ++q) {
                     if (!per[q]) continue;
                     drawTextAligned(c, FONT_XS, 400, y, 232, Align::Right,
@@ -1107,7 +1191,7 @@ public:
         if (s < 0 || s >= int(g.systems.size())) return;
         const SystemState& sy = g.systems[size_t(s)];
         const SystemDef& d = sy.d();
-        drawTextShadow(c, FONT_LG, 12, kTopH + 4, systemName(g, s), sy.home >= 0 ? pcolor(g, sy.home) : theme::gold);
+        drawTextShadow(c, FONT_LG, 12, topH() + 4, systemName(g, s), sy.home >= 0 ? pcolor(g, sy.home) : theme::gold);
         std::string kind = std::string("Tile ") + d.key;
         if (d.anomalies & kAsteroid) kind += " \xC2\xB7 asteroid field";
         if (d.anomalies & kNebula) kind += " \xC2\xB7 nebula";
@@ -1115,9 +1199,9 @@ public:
         if (d.anomalies & kRift) kind += " \xC2\xB7 gravity rift";
         if (sy.frontier) kind += " \xC2\xB7 frontier token";
         if (s == g.mecatol() && sy.custodians && !g.custodiansRemoved) kind += " \xC2\xB7 custodians token (6 influence)";
-        drawText(c, FONT_XS, 14, kTopH + 30, kind, theme::dim);
+        drawText(c, FONT_XS, 14, topH() + 30, kind, theme::dim);
         // a short list of who is here, on the right
-        int y = kTopH + 8;
+        int y = topH() + 8;
         for (int q = 0; q < g.numPlayers; ++q) {
             int ships = sy.space[size_t(q)].ships(), ground = 0;
             for (int16_t x : sy.planets) ground += g.planets[size_t(x)].units[size_t(q)].groundForces();
@@ -1128,12 +1212,12 @@ public:
             drawTextAligned(c, FONT_XS, 400, y, 232, Align::Right, fitText(FONT_XS, t, 232), pcolours::readable(pcolor(g, q)));
             y += 13;
         }
-        tileview::draw(c, g, s, Rect{20, kTopH + 46, 600, hintY() - kTopH - 50}, now);
+        tileview::draw(c, g, s, Rect{20, topH() + 46, 600, hintY() - topH() - 50}, now);
         if (const fog::View* fv = session_->fogView(); fv && !fv->sees(s)) {  // (0.89.88) out of sight (over the tile's corner)
             const int seen = fv->lastSeen(s);
             const std::string t = seen < 0 ? "Fog of war: not seen yet" : fv->remembers(s) ? "Fog of war: as seen in round " + std::to_string(seen)
                                                                                               : "Fog of war: seen in round " + std::to_string(seen) + ", empty";
-            drawTextShadow(c, FONT_XS, 14, kTopH + 43, t, rgb(160, 190, 240));
+            drawTextShadow(c, FONT_XS, 14, topH() + 43, t, rgb(160, 190, 240));
         }
         // (0.91.25, GitHub #25) the tile's legendary planet ability cards: a tag in the corner, X reads the card
         const std::vector<int> legends = legendsIn(g, s);
@@ -1178,8 +1262,8 @@ public:
         const int w = 400, px = (640 - w) / 2;
         const std::vector<std::string> lines = wrapText(FONT_SM, legendaryText(ps.def), w - 44);
         const int h = 108 + int(lines.size()) * 17;
-        const int py = kTopH + 46 + std::max(0, (hintY() - kTopH - 50 - h) / 2);
-        c.fillRect(0, kTopH, 640, hintY() - kTopH, rgb(0, 0, 0), 120);
+        const int py = topH() + 46 + std::max(0, (hintY() - topH() - 50 - h) / 2);
+        c.fillRect(0, topH(), 640, hintY() - topH(), rgb(0, 0, 0), 120);
         c.fillRoundRect(px, py, w, h, 12, rgb(18, 14, 30), 248);
         c.frameRoundRect(px, py, w, h, 12, frame, 2);
         c.frameRoundRect(px + 5, py + 5, w - 10, h - 10, 9, rgb(90, 66, 130), 1);
@@ -1232,6 +1316,29 @@ private:
         if (int z = in.zoom()) map_.setZoom(map_.zoom() + z, true);  // L1 / R1, mouse wheel (0.91.8: gliding)
     }
 
+    // the expanded tile's keys
+    void updateExpanded(const Input& in, uint32_t now) {
+        const Game& g = session_->game();
+        // (0.91.25, GitHub #25: "Not possible to view what a legendary planet's action card does before a player has taken the
+        // planet") X shows the tile's legendary planet ability card (again: the next one, then none); B / A put it away first
+        const std::vector<int> legends = legendsIn(g, expanded_);
+        if (legendCard_ >= int(legends.size())) legendCard_ = -1;
+        if (in.pressed(Btn::X) && !legends.empty()) {
+            legendCard_ = legendCard_ + 1 < int(legends.size()) ? legendCard_ + 1 : -1;
+            return;
+        }
+        if (legendCard_ >= 0) {
+            if (in.pressed(Btn::B) || in.pressed(Btn::A) || in.pressed(Btn::R2)) legendCard_ = -1;
+            return;
+        }
+        const int was = expanded_;
+        browseMap(in, now);
+        if (map_.cursor() < MapView::kInfoBase || map_.cursor() >= MapView::kDecorBase) expanded_ = map_.cursor();
+        else map_.setCursor(g, expanded_);  // the tile view skips the info tiles
+        if (in.pressed(Btn::B) || in.pressed(Btn::A) || in.pressed(Btn::R2)) expanded_ = -1;
+        if (expanded_ != was) legendCard_ = -1;
+    }
+
     // The camera and the mouse on the map (0.27.0, owner: Hearts of Iron / Total War style):
     // WASD and a right-button drag move the camera, the wheel zooms smoothly around the
     // mouse, pointing at a tile puts the cursor there without moving the camera.
@@ -1242,10 +1349,11 @@ private:
         const Mouse& m = in.mouse();
         const float dt = lastMouseTick_ ? float(std::min<uint32_t>(60u, now - lastMouseTick_)) / 1000.f : 0.016f;
         lastMouseTick_ = now;
-        if (in.panX() != 0.f || in.panY() != 0.f) map_.pan(g, -in.panX() * 560.f * dt, -in.panY() * 560.f * dt);
-        if (mouseOk && m.dragging && (m.dragX != 0.f || m.dragY != 0.f)) map_.pan(g, m.dragX, m.dragY);
+        const bool look = !cardOnStage();  // (a card has the screen: the mouse and the camera keys leave the map alone)
+        if (look && (in.panX() != 0.f || in.panY() != 0.f)) map_.pan(g, -in.panX() * 560.f * dt, -in.panY() * 560.f * dt);
+        if (look && mouseOk && m.dragging && (m.dragX != 0.f || m.dragY != 0.f)) map_.pan(g, m.dragX, m.dragY);
         // (0.61.2) not through a panel, row or button drawn over the map
-        const bool overMap = mouseOk && m.active && m.x >= 0.f && m.x < float(mapW()) && m.y >= float(kTopH) && m.y < float(hintY()) && !hits::overUi(m.x, m.y);
+        const bool overMap = look && mouseOk && m.active && m.x >= 0.f && m.x < float(mapW()) && m.y >= float(topH()) && m.y < float(hintY()) && !hits::overUi(m.x, m.y);
         if (m.wheel != 0.f && overMap && !wheelScrolls(m.x, m.y)) map_.zoomBy(g, m.wheel, m.x, m.y);
         // pointing only inside the viewport: tiles under the see-through panel / feed would move the camera (0.28.0)
         const Rect vp = map_.viewport();
@@ -1257,6 +1365,15 @@ private:
             if (what >= 0 && what != map_.cursor()) {
                 map_.pointAt(g, what);
                 lastCursorMove_ = now;
+            }
+        }
+        if (pcHud() && g.draft.active != draftView_) {  // (the galaxy setup: the whole galaxy, as big as it goes)
+            draftView_ = g.draft.active;
+            if (draftView_) {
+                map_.fitDraft(g, galaxyDraftArea());
+            } else {
+                map_.endDraftView(draftZoom_);
+                if (session_->seat() >= 0 && g.players[size_t(session_->seat())].homeSystem >= 0) map_.setCursor(g, g.players[size_t(session_->seat())].homeSystem);
             }
         }
         map_.tick(g, now);
@@ -1965,7 +2082,7 @@ private:
         std::vector<std::string> subLines = wrapText(FONT_SM, centre_.sub, mapW() - 40);
         if (subLines.size() > 3) subLines.resize(3);
         int h = int(titleLines.size()) * (tf->lineHeight + 4) + (titleLines.empty() ? 0 : 2) + int(subLines.size()) * 16 + 18;
-        int y = kTopH + (hintY() - kTopH - 64) / 2 - h / 2;
+        int y = topH() + (hintY() - topH() - 64) / 2 - h / 2;
         c.fillRect(0, y, mapW(), h, rgb(4, 6, 14), a * 215 / 255);
         c.hline(0, mapW() - 1, y, centre_.color, a);
         c.hline(0, mapW() - 1, y + h - 1, centre_.color, a);
@@ -1994,7 +2111,7 @@ private:
             int w, h;
         } lab{300, 50}, *label = &lab;
         const int h = label->h + 38;
-        const int y = kTopH + (hintY() - kTopH - 64) / 2 - h / 2;
+        const int y = topH() + (hintY() - topH() - 64) / 2 - h / 2;
         c.fillRect(0, y, mapW(), h, rgb(4, 6, 14), a * 215 / 255);
         c.hline(0, mapW() - 1, y, centre_.color, a);
         c.hline(0, mapW() - 1, y + h - 1, centre_.color, a);
@@ -2046,11 +2163,23 @@ private:
         // drawn card, a revealed objective) have no small banner - once A let them go, the leftover time showed a ruling as a
         // "TECHNOLOGY" card with the agenda's name
         if ((card_.kind >= 12 && card_.kind <= 19) || card_.kind == 30) return;  // (19: a secret objective drawn, 0.89.x)
+        // an offer to you: the negotiation screen shows all of it, so the small card isn't laid over its Counter button
+        if (card_.kind == 9 && (card_.card == 0 || card_.card == 5) && ui_ && !peek_ && session_->humanToAnswer() &&
+            session_->engine().decision().tag == Tag::DealResponse)
+            return;
         int a = fadeAlpha(now, card_.start, card_.until, 120, 300);
         if (a <= 0) return;
         int age = int(now - card_.start);
         int slide = age < 200 ? (200 - age) * 220 / 200 : 0;
-        const int dy = H() - 480;  // (0.91.0: in the lower right however tall the screen is)
+        const int dy = H() - 480 - (gameBarH() - 28);  // (0.91.0: in the lower right however tall the screen is)
+        // (the PC interface, board HUDWatch) who does what: a banner across the top of the map; a strategy card or a technology
+        // still shows its card over the side as well. The deals keep their own box (someone is talking).
+        if (pcHud() && card_.kind <= 8) {
+            const int x0 = pinRect_.w > 0 ? pinRect_.x + pinRect_.w + 8 : 0;
+            const bool asked = ui_ && !peek_ && !ui_->ownsConsole() && !ui_->mapMode();  // (a question's window: its title stays clear)
+            if (!asked) drawCardBand(c, g, Rect{x0, underStrip() + 2, mapW() - x0, kBandH}, a);
+            if (card_.kind != 0 && !(card_.kind == 2 && card_.card >= 0)) return;
+        }
         Rect r{mapW() + 10 + slide, 300 + dy, 204, 142};
         const bool talk = card_.kind == 9 && card_.speaker >= 0 && card_.speaker < g.numPlayers && !card_.line.empty();
         if (talk) r = Rect{mapW() + 10 + slide, 262 + dy, 204, 180};  // (0.57.0: the comms strip - portrait and words)
@@ -2251,8 +2380,8 @@ private:
         if (bot < 0 || bot >= g.numPlayers || t < 0 || t >= g.numPlayers) return;
         const bool broken = card_.kind == 21;
         const bool kingslay = !broken && card_.card == int(Betrayal::Kingslay);  // 0.19.0: Mecatol Rex held too long
-        codec::backdrop(c, now, true, kTopH, hintY());
-        if (age < 600) c.fillRect(0, kTopH, 640, hintY() - kTopH, rgb(255, 60, 40), (600 - age) * 70 / 600);  // a flash as it lands
+        codec::backdrop(c, now, true, topH(), hintY());
+        if (age < 600) c.fillRect(0, topH(), 640, hintY() - topH(), rgb(255, 60, 40), (600 - age) * 70 / 600);  // a flash as it lands
         // the title, glitching in the red channel
         const std::string title = kingslay ? "KINGSLAY!" : broken ? "PROMISE BROKEN" : "BETRAYAL!";
         const int jit = (now / 110U) % 7U == 0 ? 3 : 1;
@@ -2591,8 +2720,8 @@ private:
             if (isBot(g, q)) bots.push_back(q);
         const int rowH = bots.size() > 6 ? 40 : 46;
         const int h = 62 + int(bots.size()) * rowH + (holding ? 40 : 14);
-        Rect r{12, kTopH + std::max(4, (hintY() - kTopH - h) / 2), 616, h};
-        c.fillRect(0, kTopH, 640, hintY() - kTopH, rgb(0, 0, 0), a * 150 / 255);
+        Rect r{12, topH() + std::max(4, (hintY() - topH() - h) / 2), 616, h};
+        c.fillRect(0, topH(), 640, hintY() - topH(), rgb(0, 0, 0), a * 150 / 255);
         c.fillRoundRect(r.x - 4, r.y - 4, r.w + 8, r.h + 8, 14, rgb(0, 0, 0), a * 170 / 255);
         c.fillRoundRect(r.x, r.y, r.w, r.h, 12, rgb(28, 10, 14), a);
         c.frameRoundRect(r.x, r.y, r.w, r.h, 12, rgb(220, 70, 60), 3, a);
@@ -2651,8 +2780,8 @@ private:
         if (!revealed(card_.kind) || card_.card < 0 || age >= kExploreReveal) return false;
         const bool action = card_.kind == 3;
         const int w = 150, h = action ? 238 : 225;
-        const Rect r{(mapW() - w) / 2, kTopH + (H() - 120 - h) / 2 + 10, w, h};
-        c.fillRect(0, kTopH, mapW(), H() - kTopH - 28, rgb(0, 0, 0), std::min(110, age * 110 / 200));
+        const Rect r{(mapW() - w) / 2, topH() + (H() - 120 - h) / 2 + 10, w, h};
+        c.fillRect(0, topH(), mapW(), H() - topH() - gameBarH(), rgb(0, 0, 0), std::min(110, age * 110 / 200));
         const int deck = action ? 0 : int(kExploreCards[card_.card].type) & 3;
         const int a = std::min(255, 60 + age * 195 / 180);
         // after a moment the back narrows to a line from both sides (a flip)
@@ -2719,11 +2848,210 @@ private:
             tfcards::back(c, tfcards::Kind::Relic, r, b->now, alpha);
         }
     }
+    // ---- (the PC interface, boards CardPlayed / Explore) a card shown large: whose it is across the top, the card itself with its
+    // words, and beside it what happened - in the log's words - with Continue. Never "what it does": the card says that.
+    struct CardSide {
+        Rect band, box;
+        int cardX = 0;  // where the card's middle goes
+        std::vector<FeedLine> lines;
+        int underH = 0;  // the room that what happened takes under the card
+    };
+    // (owner 2026-12-24: "centralize the card and find a better placement for the continue bar" - his choice, draft A) a card that waits
+    // for you has the whole screen: its middle on the screen's middle, what happened under it, nothing of the map's texts behind it,
+    // and Continue is the gold button in the middle of the console. Tab puts it aside to look at the map ("As long as the player can
+    // still tab to see the map") and brings it back; the game waits meanwhile.
+    bool cardStaged() const {
+        const int k = card_.kind;
+        return pcHud() && session_->holding() && session_->heldKind() != EventKind::CombatEnd &&
+               (k == 3 || k == 4 || k == 5 || k == 8 || (k >= 12 && k != 20 && k != 21 && k != 22 && k != 30));
+    }
+    bool cardAside() const { return aside_ && asideCard_ == card_.start && cardStaged(); }  // (this card only: the next one shows)
+    bool cardOnStage() const { return cardStaged() && !cardAside(); }
+    bool aside_ = false;
+    uint32_t asideCard_ = 0;
+    void drawStage(Canvas& c, const CardSide& s, const Rect& card, uint32_t base, int a) {
+        c.fillRect(0, topH(), W(), H() - topH(), rgb(3, 7, 14), 242 * a / 255);  // (beside the console too)
+        for (int k = 0; k < 10; ++k)  // (the card's own colour, a soft light behind it)
+            c.fillCircle(float(s.cardX), float(card.y + card.h / 2), float(card.h) * (0.95f - 0.06f * float(k)), base, 5 * a / 255);
+    }
+    static constexpr int kBandH = 46;
+    const char* cardVerb() const {
+        switch (card_.kind) {
+            case 0: return "strategic action";
+            case 1: return "tactical action";
+            case 2: return "new technology";
+            case 6: case 32: return card_.kind == 6 && card_.card >= 0 ? (kLeaders[card_.card].type == 0 ? "agent" : kLeaders[card_.card].type == 1 ? "commander" : "hero") : "uses a card";
+            case 7: return "faction ability";
+            case 3: return "plays an action card";
+            case 4: return "explores";
+            case 5: return "gains a relic";
+            case 13: return "uses a relic";
+            case 15: return "component action";
+            case 16: return "uses a leader";
+            case 17: return "a new action card";
+            case 8: return "The next agenda";
+            case 14: return "The ruling";
+            case 12: return "scores an objective";
+            case 18: return "A new public objective";
+            case 19: return "a new secret objective";
+            case 31: return "gains a card";
+            case 33: return "uses a card";
+            default: return "";
+        }
+    }
+    const char* cardVerbIcon() const {
+        switch (card_.kind) {
+            case 3: case 17: return "action_card";
+            case 4: case 5: return cardIcon(card_.kind, card_.card);
+            case 13: return "relic";
+            case 8: case 14: return "agenda";
+            case 12: case 19: return "secret";
+            case 18: return kObjectives[card_.card].kind == 2 ? "public2" : "public1";
+            default: return nullptr;
+        }
+    }
+    CardSide cardSide(int cardW) const {
+        CardSide s;
+        s.band = Rect{0, underStrip() + 2, W(), kBandH};
+        s.cardX = W() / 2;
+        const bool outcome = card_.kind == 3 || card_.kind == 13 || card_.kind == 15 || card_.kind == 16 || card_.kind == 33;
+        if (outcome) s.lines = session_->outcome();
+        if (s.lines.empty()) return s;
+        int need = cardW + 6;  // (as wide as the card, or as its longest line)
+        for (const FeedLine& l : s.lines) need = std::max(need, richWidth(FONT_SM, l.text) + 32);
+        const int bw = std::min({need, 520, W() - 40});
+        s.box = Rect{(W() - bw) / 2, 0, bw, 0};
+        int n = 0;
+        for (const FeedLine& l : s.lines) n += richWidth(FONT_SM, l.text) > bw - 28 ? 2 : 1;
+        s.underH = 26 + n * (FONT_SM.lineHeight + 1) + int(s.lines.size()) * 3 + 8 + 8;
+        return s;
+    }
+    void drawCardBand(Canvas& c, const Game& g, const Rect& b, int a) {
+        const int p = card_.player;
+        const bool someone = p >= 0 && p < g.numPlayers;
+        const uint32_t col = someone ? pcolor(g, p) : holo::tint();
+        for (int k = 0; k < 10; ++k) {  // (dark in the middle, fading out at both ends)
+            const int x0 = b.x + b.w * k / 10, x1 = b.x + b.w * (k + 1) / 10;
+            c.fillRect(x0, b.y, x1 - x0, b.h, rgb(6, 12, 22), (k == 0 || k == 9 ? 120 : 236) * a / 255);
+        }
+        c.fillRect(b.x, b.y, b.w, 2, col, a);
+        c.fillRect(b.x, b.y + b.h - 2, b.w, 2, col, a);
+        int x = b.x + 34;
+        if (someone) {
+            std::string name = playerName(g, p);
+            const int nw = capsWidth(FONT_CAPB, name, 1.2f), pw = nw + 58;
+            const float fx = float(x), fy = float(b.y + 6), fw = float(pw), fh = float(b.h - 12);
+            const float xs[4] = {fx + 10, fx + fw, fx + fw - 10, fx}, ys[4] = {fy, fy, fy + fh, fy + fh};
+            c.fillPolygon(xs, ys, 4, shade(col, 0.62f), a);
+            drawFactionIcon(c, g.players[size_t(p)].faction, x + 14, b.y + b.h / 2 - 13, 26, a);
+            drawCaps(c, FONT_CAPB, x + 46, b.y + (b.h - FONT_CAPB.lineHeight) / 2, name, rgb(255, 255, 255), 1.2f, a);
+            x += pw + 14;
+        }
+        if (const char* ic = cardVerbIcon()) {
+            icons::draw(c, ic, x, b.y + b.h / 2 - 10, 20, a);
+            x += 28;
+        }
+        if (someone && card_.kind == 1) {  // (the command token being placed)
+            cards::commandToken(c, g.players[size_t(p)].faction, col, x + 13, b.y + b.h / 2, 26, a);
+            x += 34;
+        }
+        drawCaps(c, FONT_MDB, x, b.y + 5, cardVerb(), theme::text, 1.4f, a);
+        if (card_.kind == 1 || card_.kind == 7) {  // (the sentence alone: "activates Lisis / Velnor")
+            const std::string t = card_.kind == 1 ? card_.sub : card_.title + (card_.text.empty() ? "" : " \xC2\xB7 " + card_.text);
+            drawText(c, FONT_SM, x, b.y + 24, fitText(FONT_SM, t, b.x + b.w - x - 12), someone ? pcolours::readable(col) : theme::dim, a);
+            return;
+        }
+        const std::string sub = card_.title + (someone && card_.sub.find(" plays it") == std::string::npos && card_.sub.find("You play it") == std::string::npos && !card_.sub.empty()
+                                                   ? " \xC2\xB7 " + card_.sub : !someone && !card_.sub.empty() ? " \xC2\xB7 " + card_.sub : "");
+        drawText(c, FONT_SM, x, b.y + 24, fitText(FONT_SM, sub, b.x + b.w - x - 12), someone ? pcolours::readable(col) : theme::dim, a);
+    }
+    // a line of the log with the game's pictures in it: "4 trade goods" -> 4 and the trade good
+    static int richWidth(const FontData& f, const std::string& s) {  // (on one line, as drawRich sets it: word by word, pictures and all)
+        int w = 0;
+        Canvas none(1, 1, 1.f);
+        drawRich(none, f, 0, 0, 1 << 20, s, 0, 0, &w);
+        return w;
+    }
+    static int drawRich(Canvas& c, const FontData& f, int x, int y, int w, const std::string& s, uint32_t col, int a, int* wide = nullptr) {
+        static const std::pair<const char*, const char*> kPics[] = {{"trade goods", "trade_good"}, {"trade good", "trade_good"},
+                                                                    {"commodities", "commodity"}, {"commodity", "commodity"},
+                                                                    {"action cards", "action_card"}, {"action card", "action_card"}};
+        int cx = x, lines = 1;
+        const int sp = std::max(3, textWidth(f, " "));
+        size_t i = 0;
+        while (i < s.size()) {
+            while (i < s.size() && s[i] == ' ') ++i;
+            if (i >= s.size()) break;
+            const char* pic = nullptr;
+            size_t len = 0;
+            for (const auto& p : kPics)  // (after a number only: "4 trade goods")
+                if (s.compare(i, std::strlen(p.first), p.first) == 0 && i >= 2 && std::isdigit(static_cast<unsigned char>(s[i - 2]))) {
+                    pic = p.second, len = std::strlen(p.first);
+                    break;
+                }
+            std::string word;
+            if (!pic) {
+                len = s.find(' ', i);
+                len = (len == std::string::npos ? s.size() : len) - i;
+                word = s.substr(i, len);
+            }
+            const int ww = pic ? 14 : textWidth(f, word);
+            if (cx + ww > x + w && cx > x) cx = x, y += f.lineHeight + 1, ++lines;
+            if (pic) icons::draw(c, pic, cx, y + (f.lineHeight - 13) / 2, 13, a);
+            else if (a > 0) drawText(c, f, cx, y, word, col, a);
+            if (wide) *wide = std::max(*wide, cx + ww - x);
+            cx += ww + sp;
+            i += len;
+        }
+        return lines;
+    }
+    // what kind of card it is, at the right of the band; what happened, under the card (foot = its lower edge)
+    void drawCardBox(Canvas& c, const CardSide& s, int foot, const std::string& kindLine, uint32_t base, int a) {
+        const std::vector<std::string> kl = wrapText(FONT_XS, kindLine, 250);
+        int ky = s.band.y + (s.band.h - int(kl.size()) * 13) / 2;
+        for (const std::string& l : kl) {
+            drawTextAligned(c, FONT_XS, s.band.x, ky, s.band.w - 34, Align::Right, l, mix(base, rgb(255, 255, 255), 150), a);
+            ky += 13;
+        }
+        if (s.lines.empty()) return;
+        const Rect b = s.box;
+        int n = 0;
+        for (const FeedLine& l : s.lines) n += drawRich(c, FONT_SM, 0, 0, b.w - 28, l.text, 0, 0);
+        const int lh = FONT_SM.lineHeight + 1, h = 26 + n * lh + int(s.lines.size()) * 3 + 8, y = foot + 8;
+        holo::glass(c, Rect{b.x, y, b.w, h}, 1, holo::trim(), 250);
+        const char* what = "What happened";
+        drawCaps(c, FONT_CAP, b.x + (b.w - capsWidth(FONT_CAP, what, 1.5f)) / 2, y + 7, what, rgb(255, 211, 107), 1.5f, a);
+        int ly = y + 25;
+        for (const FeedLine& l : s.lines) {
+            const int tw = richWidth(FONT_SM, l.text);
+            const int x = tw < b.w - 28 ? b.x + (b.w - tw) / 2 : b.x + 14;
+            ly += drawRich(c, FONT_SM, x, ly, b.x + b.w - 14 - x + 4, l.text, rgb(255, 224, 138), a) * lh + 3;
+        }
+    }
+
     void drawArtDeckCard(Canvas& c, const Game& g, uint32_t now, artcard::Kind k, const std::string& kindLine, bool turn) {
+        if (pcHud()) {
+            const int age = int(now - card_.start), a = std::min(255, 40 + age * 215 / 220);
+            const int top = underStrip() + 2 + kBandH + 10;
+            Rect r = artcard::fit(k, Rect{12, top, W() - 24, hintY() - top - 12 - cardSide(200).underH});
+            const CardSide side = cardSide(r.w);
+            r.x = side.cardX - r.w / 2;
+            drawStage(c, side, r, k == artcard::Kind::Relic ? rgb(220, 190, 60) : rgb(90, 160, 240), a);
+            drawCardBand(c, g, side.band, a);
+            c.fillRoundRect(r.x - 3, r.y - 3, r.w + 6, r.h + 6, 6, rgb(0, 0, 0), std::min(200, a));
+            ArtBack b{k == artcard::Kind::Objective ? kObjectives[card_.card].kind : 0, now};
+            if (turn) artcard::reveal(c, k, card_.card, r, age, now, &artBackFn, &b);
+            else artcard::draw(c, k, card_.card, r, now, a, 2);
+            const int la = std::max(0, std::min(255, (age - (turn ? artcard::kRevealMs - 150 : 120)) * 255 / 300));
+            const uint32_t base = k == artcard::Kind::Relic ? rgb(220, 190, 60) : kObjectives[card_.card].kind == 2 ? rgb(90, 160, 240) : rgb(240, 150, 50);
+            if (la > 0) drawCardBox(c, side, r.y + r.h, kindLine, base, la);
+            hits::addButton(r, Btn::A);
+            return;
+        }
         const int age = int(now - card_.start);
         const int a = std::min(255, 40 + age * 215 / 220);
-        c.fillRect(0, kTopH, mapW(), H() - kTopH - 28, rgb(0, 0, 0), std::min(150, age * 150 / 220));
-        int top = kTopH + 6;
+        c.fillRect(0, topH(), mapW(), H() - topH() - gameBarH(), rgb(0, 0, 0), std::min(150, age * 150 / 220));
+        int top = topH() + 6;
         const int room = H() - 28 - top - 22 - 46;
         Rect r = artcard::fit(k, Rect{12, top + 22, mapW() - 24, room});
         {  // (0.91.0: on a taller layout the whole block in the middle of the room)
@@ -2773,7 +3101,7 @@ private:
             case 3:
             case 17:
                 if (!tfcards::baseFace(tfcards::Deck::Action, card_.card, k, f)) return false;
-                kindLine = kind == 17 ? "Action card - new in your hand (MENU > Your cards)." : "Action card - discarded once it is played.";
+                kindLine = kind == 17 ? keyText("Action card - new in your hand (MENU > Your cards).") : std::string("Action card - discarded once it is played.");
                 break;
             case 4:
                 if (!tfcards::baseFace(tfcards::Deck::Explore, card_.card, k, f)) return false;
@@ -2834,9 +3162,24 @@ private:
         }
         const int age = int(now - card_.start);
         const int a = std::min(255, 40 + age * 215 / 220);
-        c.fillRect(0, kTopH, mapW(), H() - kTopH - 28, rgb(0, 0, 0), std::min(150, age * 150 / 220));
+        if (!pcHud()) c.fillRect(0, topH(), mapW(), H() - topH() - gameBarH(), rgb(0, 0, 0), std::min(150, age * 150 / 220));
+        if (pcHud()) {  // (whose card it is above, what happened beside it)
+            const int top = underStrip() + 2 + kBandH + 10, room = hintY() - top - 12 - cardSide(200).underH;
+            int w = std::min(tfcards::landscape(k) ? 400 : 290, mapW() - 24), h = tfcards::faceHeight(k, f, w);
+            while (h > room && w > 140) h = tfcards::faceHeight(k, f, w -= 6);
+            const CardSide side = cardSide(w);
+            const Rect r{side.cardX - w / 2, top + (room - h) / 2, w, h};
+            drawStage(c, side, r, tfcards::kindColour(k), a);
+            drawCardBand(c, g, side.band, a);
+            if (turn) tfcards::reveal(c, k, f, r, age, now);
+            else tfcards::face(c, k, f, Rect{r.x, r.y + (age < 220 ? (220 - age) * 24 / 220 : 0), r.w, r.h}, now, a);
+            const int la = std::max(0, std::min(255, (age - (turn ? tfcards::kRevealMs - 150 : 120)) * 255 / 300));
+            if (la > 0) drawCardBox(c, side, r.y + r.h, kindLine, tfcards::kindColour(k), la);
+            hits::addButton(r, Btn::A);
+            return true;
+        }
         // the card: as large as fits between the line above it and the two under it (a long agenda makes a taller card)
-        int top = kTopH + 6;
+        int top = topH() + 6;
         const int room = H() - 28 - top - 22 - 46;
         int lw = 250, lh = 350;
         tfcards::faceLayout(k, f, lw, lh);
@@ -2930,7 +3273,7 @@ private:
         };
         wrapAll();
         if (agenda || ruling) {  // the text's room: the screen minus the card's frame, title, notes and button
-            const int budget = H() - kTopH - 28 - 16 - 175 - (card_.title.size() > 28 ? 26 : 0);
+            const int budget = H() - topH() - gameBarH() - 16 - 175 - (card_.title.size() > 28 ? 26 : 0);
             auto fits = [&]() { return int(textLines.size()) * (tf->lineHeight + 2) <= budget; };
             if (!fits()) {
                 w = std::max(w, std::min(470, mapW() - 16));
@@ -2954,7 +3297,7 @@ private:
                        : rejected                ? "The law does not pass."
                                                  : keyText("Law - it stays in play (MENU > Laws).");
         } else if (action) {
-            kindLine = kind == 17 ? "Action card - new in your hand (MENU > Your cards)." : "Action card - discarded once it is played.";
+            kindLine = kind == 17 ? keyText("Action card - new in your hand (MENU > Your cards).") : std::string("Action card - discarded once it is played.");
         } else if (secret) {
             const int pts = kObjectives[card_.card].points;
             const int ok = kObjectives[card_.card].kind;
@@ -2983,8 +3326,40 @@ private:
         auto kindLines = wrapText(FONT_XS, kindLine, w - 32);
         int h = 12 + 30 + 10 + int(titleLines.size()) * 26 + 8 + int(textLines.size()) * (tf->lineHeight + 2) + 10 +
                 int(kindLines.size()) * 14 + 8 + int(subLines.size()) * 17 + 34;
-        Rect r{(mapW() - w) / 2, kTopH + std::max(8, (H() - 120 - h) / 2), w, h};
-        c.fillRect(0, kTopH, mapW(), H() - kTopH - 28, rgb(0, 0, 0), a * 110 / 255);
+        if (pcHud()) {  // (the PC interface: the same as the cards - whose it is above, the words on a plate, what happened beside it)
+            const CardSide side = cardSide(w);
+            const int lh = tf->lineHeight + 2, ph = 48 + (leader ? 52 : 0) + int(titleLines.size()) * 24 + int(textLines.size()) * lh + 22;
+            const int top = side.band.y + side.band.h + 10, room = hintY() - top - 12 - side.underH;
+            const Rect p{side.cardX - w / 2, top + std::max(0, (room - ph) / 2), w, std::min(ph, room)};
+            drawStage(c, side, p, base, a);
+            drawCardBand(c, g, side.band, a);
+            holo::glass(c, p, 1, base, 250);
+            c.fillRect(p.x + 1, p.y + 1, p.w - 2, 24, shade(base, 0.6f), a);
+            std::string what = agenda ? std::string("Agenda \xC2\xB7 ") + (kAgendas[card_.card].law ? "law" : "directive")
+                               : ruling ? "Agenda ruling" : relic ? "Relic" : action ? "Action card" : secret ? "Objective" : comp ? "Component action"
+                               : leader ? (kLeaders[card_.card].type == 0 ? "Agent" : kLeaders[card_.card].type == 1 ? "Commander" : "Hero") : "Exploration";
+            drawCaps(c, FONT_CAPB, p.x + (p.w - capsWidth(FONT_CAPB, what, 1.6f)) / 2, p.y + 5, what, theme::text, 1.6f, a);
+            int y = p.y + 38;
+            if (leader && kLeaders[card_.card].faction >= 0) {
+                drawFactionIcon(c, kLeaders[card_.card].faction, p.x + p.w / 2 - 22, y - 4, 44, a);
+                y += 50;
+            }
+            for (const std::string& l : titleLines) {
+                drawTextAligned(c, FONT_LG, p.x, y, p.w, Align::Center, l, theme::text, a);
+                y += 24;
+            }
+            y += 6;
+            for (const std::string& l : textLines) {
+                if (y + tf->lineHeight > p.y + p.h - 4) break;
+                drawTextAligned(c, *tf, p.x, y, p.w, Align::Center, l, rgb(214, 224, 236), a);
+                y += lh;
+            }
+            drawCardBox(c, side, p.y + p.h, kindLine, base, a);
+            hits::addButton(p, Btn::A);
+            return;
+        }
+        Rect r{(mapW() - w) / 2, topH() + std::max(8, (H() - 120 - h) / 2), w, h};
+        c.fillRect(0, topH(), mapW(), H() - topH() - gameBarH(), rgb(0, 0, 0), a * 110 / 255);
         c.fillRoundRect(r.x - 4, r.y - 4, r.w + 8, r.h + 8, 14, rgb(0, 0, 0), a * 160 / 255);
         c.fillRoundRect(r.x, r.y, r.w, r.h, 12, shade(base, 0.25f), a);
         c.frameRoundRect(r.x, r.y, r.w, r.h, 12, shade(base, 1.3f), 3, a);
@@ -3046,7 +3421,7 @@ private:
         if (age < 250) return;  // (a quick choice shows nothing)
         const int a = std::min(255, (age - 250) * 255 / 200);
         const std::string text = playerName(g, q) + " (A.I.) is thinking";
-        const int tw = textWidth(FONT_SM, text) + 40, x = (mapW() - tw) / 2, y = kTopH + 6;
+        const int tw = textWidth(FONT_SM, text) + 47, x = (mapW() - tw) / 2, y = underStrip();
         c.fillRoundRect(x, y, tw, 20, 10, rgb(10, 14, 26), a * 225 / 255);
         c.frameRoundRect(x, y, tw, 20, 10, pcolor(g, q), 1, a);
         c.fillCircle(float(x + 12), float(y + 10), 4.f, pcolor(g, q), a);
@@ -3064,7 +3439,7 @@ private:
         if (!session_->online()) return;
         const std::string lost = session_->onlineLost();
         if (!lost.empty() && !session_->over()) {
-            const int w = std::min(460, c.width() - 20), x = (c.width() - w) / 2, y = kTopH + 8;
+            const int w = std::min(460, c.width() - 20), x = (c.width() - w) / 2, y = underStrip() + 2;
             const std::vector<std::string> lines = wrapText(FONT_SM, lost, w - 28);
             const std::vector<std::string> how =
                 wrapText(FONT_XS, keyText("MENU > Leave the game. While the host keeps the game open, join again with the same code - a computer "
@@ -3118,7 +3493,7 @@ private:
                 if (session_->onlineHeld(s)) held += std::string(held.empty() ? "" : ", ") + nameOf(s) + " (" + playerName(g, s) + ")";
             if (held.empty()) return;
             held = "Computer playing for " + held;
-            const int tw = std::min(mapW() - 20, textWidth(FONT_XS, held) + 24), x = (mapW() - tw) / 2, y = kTopH + 6;
+            const int tw = std::min(mapW() - 20, textWidth(FONT_XS, held) + 24), x = (mapW() - tw) / 2, y = underStrip();
             c.fillRoundRect(x, y, tw, 16, 8, rgb(10, 14, 26), 200);
             c.frameRoundRect(x, y, tw, 16, 8, rgb(240, 180, 80), 1, 200);
             drawTextAligned(c, FONT_XS, x, y + 2, tw, Align::Center, fitText(FONT_XS, held, tw - 12), rgb(240, 180, 80));
@@ -3128,7 +3503,7 @@ private:
         const int age = int(now - remoteSince_);
         if (age < 600) return;  // (a quick answer shows nothing)
         const int a = std::min(255, (age - 600) * 255 / 200);
-        const int tw = textWidth(FONT_SM, text) + 40, x = (mapW() - tw) / 2, y = kTopH + 6;
+        const int tw = textWidth(FONT_SM, text) + 47, x = (mapW() - tw) / 2, y = underStrip();
         c.fillRoundRect(x, y, tw, 20, 10, rgb(10, 14, 26), a * 225 / 255);
         c.frameRoundRect(x, y, tw, 20, 10, col, 1, a);
         c.fillCircle(float(x + 12), float(y + 10), 4.f, col, a);
@@ -3165,9 +3540,458 @@ private:
     }
 
     // ------------------------------------------------------------- panels
+    // ---- the PC interface's bars and lists (the revamp of 2026-12, boards HUDWatch / HUDTurn)
+    // how far down something shown in the middle of the map's top starts: under the row of screen buttons while it is there
+    int underStrip() const { return pcHud() && strip_.on ? strip_.y + strip_.h + 5 : topH() + 6; }
+    void drawTopBarPc(Canvas& c, const Game& g, uint32_t now) {
+        const int th = topH();
+        holo::metal(c, Rect{0, 0, W(), th});
+        hits::addPanel(Rect{0, 0, W(), th});
+        const bool tall = th >= 30;
+        const int ty = (th - FONT_SM.lineHeight) / 2, cy = th / 2;
+        // the right end: the menu, the points, then what you have
+        int x = W() - 8;
+        {
+            const int kw = holo::keyWidth("MENU"), mw = textWidth(FONT_SM, "Menu");
+            const int x0 = x - mw - 6 - kw;
+            holo::key(c, x0, cy - 7, "MENU");
+            drawText(c, FONT_SM, x0 + kw + 6, ty, "Menu", theme::dim);
+            hits::addButton(Rect{x0 - 4, 2, mw + kw + 14, th - 5}, Btn::Menu);
+            x = x0 - 14;
+        }
+        const int rightEnd = x;
+        int rightStart = x;
+        const int h = session_->seat();
+        // the left end: where the game is, whose turn, who is next
+        const std::string where = g.draft.active ? "Galaxy setup \xC2\xB7 tile " + std::to_string(std::min<int>(g.draft.placed + 1, g.draft.total)) + " of " +
+                                                       std::to_string(g.draft.total)
+                                                 : "Round " + std::to_string(g.round) + " \xC2\xB7 " + phaseName(g.phase);
+        const int lw = capsWidth(FONT_CAPB, where, 1.2f);
+        drawCaps(c, FONT_CAPB, 10, (th - FONT_CAPB.lineHeight) / 2, where, holo::trim(), 1.2f);
+        std::string mid;
+        uint32_t midCol = holo::tintText();
+        if (session_->humanToAnswer()) {
+            mid = g.activePlayer == session_->human() ? "Your turn" : "Your decision";
+        } else if (g.activePlayer >= 0) {
+            mid = playerName(g, g.activePlayer) + "'s turn";
+            midCol = pcolours::readable(pcolor(g, g.activePlayer));
+        } else if (session_->engine().waiting()) {
+            mid = playerName(g, session_->engine().decision().player) + " is deciding";
+            midCol = pcolours::readable(pcolor(g, session_->engine().decision().player));
+        }
+        const bool waiting = waitingInAgenda(g);
+        if (!waiting) waitSince_ = 0;
+        const std::string next = nextPlayerName();
+        const int leftNeed = 10 + lw + 14 + (waiting ? textWidth(FONT_XS, waitText()) + 26 : textWidth(FONT_SM, mid));
+        const int nextW = next.empty() ? 0 : textWidth(FONT_SM, " \xC2\xB7 next: " + next);
+        if (h >= 0 && h < g.numPlayers) {
+            const Player& p = g.players[h];
+            // the points
+            const std::string vp = std::to_string(p.vp) + " / " + std::to_string(g.vpGoal) + " VP";
+            const int vw = textWidth(FONT_MDB, vp);
+            x -= vw;
+            drawText(c, FONT_MDB, x, (th - FONT_MDB.lineHeight) / 2, vp, holo::trim());
+            pointsRect_ = Rect{x - 4, 2, vw + 8, th - 4};
+            x -= tall ? 14 : 10;
+            // each thing: its picture, its number, a word where there is room
+            struct Stat {
+                int kind;  // 0-2 command tokens (tactic, fleet, strategy), 3 trade goods, 4 commodities, 5 action cards
+                std::string n;
+                const char* word;
+            };
+            const Stat stats[6] = {{0, std::to_string(p.tactic), "tactic"},
+                                   {1, std::to_string(p.fleet), "fleet"},
+                                   {2, std::to_string(p.strategy), "strategy"},
+                                   {3, std::to_string(p.tradeGoods), ""},
+                                   {4, std::to_string(p.commodities) + "/" + std::to_string(commodityValue(g, p)), ""},
+                                   {5, std::to_string(p.actionCards.size()), ""}};
+            const int pic = tall ? 18 : 15, gap = tall ? 11 : 8;
+            auto width = [&](bool words) {
+                int w = 0;
+                for (const Stat& s : stats) w += pic + 4 + textWidth(FONT_SMB, s.n) + (words && *s.word ? textWidth(FONT_XS, s.word) + 4 : 0) + gap;
+                return w;
+            };
+            const std::string name = playerName(g, h);
+            const int em = tall ? 22 : 17, nameW = em + 6 + textWidth(FONT_SMB, name) + 16;
+            const int room = x - leftNeed - 16;
+            const bool words = width(true) + nameW + nextW <= room, showName = width(words) + nameW <= room;
+            const int tokenEnd = x;
+            int tokenStart = x;
+            for (int k = 5; k >= 0; --k) {
+                const Stat& s = stats[k];
+                if (words && *s.word) {
+                    x -= textWidth(FONT_XS, s.word);
+                    drawText(c, FONT_XS, x, (th - FONT_XS.lineHeight) / 2 + 1, s.word, theme::dim);
+                    x -= 4;
+                }
+                x -= textWidth(FONT_SMB, s.n);
+                drawText(c, FONT_SMB, x, (th - FONT_SMB.lineHeight) / 2, s.n, theme::text);
+                x -= 4 + pic;
+                if (s.kind <= 2) cards::commandToken(c, p.faction, pcolor(g, h), x + pic / 2, cy, pic, 255, s.kind == 1);
+                else if (s.kind == 3) icons::draw(c, "trade_good", x + 1, cy - (pic - 2) / 2, pic - 2);
+                else if (s.kind == 4) icons::draw(c, "commodity", x + 1, cy - (pic - 2) / 2, pic - 2);
+                else icons::draw(c, "action_card", x + 1, cy - (pic - 2) / 2, pic - 2);
+                x -= gap;
+                if (k == 3) tokenStart = x;
+            }
+            (void)tokenEnd;
+            tokensRect_ = Rect{x + gap - 3, 2, tokenStart - x - gap + 6, th - 4};
+            if (showName) {
+                c.vline(x + gap / 2 - 1, 6, th - 8, theme::border);
+                x -= textWidth(FONT_SMB, name) + 6;
+                drawText(c, FONT_SMB, x, (th - FONT_SMB.lineHeight) / 2, name, theme::text);
+                x -= em + 5;
+                drawFactionIcon(c, p.faction, x, cy - em / 2, em);
+                x -= 8;
+            }
+            rightStart = x;
+        } else {
+            pointsRect_ = tokensRect_ = Rect{};
+            rightStart = rightEnd;
+        }
+        const int mx = 10 + lw + 14;
+        int leftEnd = mx;
+        if (!waiting) {
+            const std::string shown = fitText(FONT_SM, mid, std::max(40, rightStart - mx - 10));
+            leftEnd = mx + drawText(c, FONT_SM, mx, ty, shown, midCol);
+            if (!next.empty() && leftEnd + nextW < rightStart - 8)
+                leftEnd += drawText(c, FONT_SM, leftEnd, ty, " \xC2\xB7 next: " + next, theme::dim);
+        } else if (!info_) {
+            drawWaitTag(c, mx - 6, rightStart - 6, now);
+        }
+        // the row of screen buttons under the bar (once a mouse is used)
+        strip_ = Strip{};
+        if (mouseSeen_ || pop_.on) layoutStrip(0, W(), kBarBtns + 1 + (monBtn() ? 1 : 0) + (g.events ? 1 : 0));
+        eventsBtn_ = Rect{};
+        if (strip_.on && g.events) eventsBtn_ = strip_.btn(strip_.n - 1);
+        else if (g.events && !waiting) {  // (a controller: the events' button in the bar)
+            const std::string label = "Galactic Events";
+            const int bw = textWidth(FONT_SM, label) + 18;
+            if (rightStart - leftEnd >= bw + 20) {
+                eventsBtn_ = Rect{leftEnd + (rightStart - leftEnd - bw) / 2, 3, bw, th - 8};
+                holo::button(c, eventsBtn_, label, "", eventsOpen_ ? holo::Btn_::On : holo::Btn_::Plain);
+            }
+        }
+        decisionPanelTop() = underStrip();
+    }
+
+    // Everyone in turn order: colour, emblem, strategy card, name, what they are doing, what they have, points. Returns its height.
+    int drawOutliner(Canvas& c, const Game& g, int maxH) {
+        const std::vector<int> order = initiativeOrder(g);
+        const int n = int(order.size());
+        const Rect r0{mapW() + 4, underStripRight(), W() - mapW() - 8, 0};
+        const int capH = H() >= 540 ? holo::kCapH : 18;
+        const int rowH = std::max(22, std::min(39, (maxH - capH) / std::max(1, n)));
+        const bool three = rowH >= 36, two = rowH >= 25;
+        const Rect r{r0.x, r0.y, r0.w, capH + rowH * n + 2};
+        holo::caption(c, Rect{r.x, r.y, r.w, capH}, g.phase == Phase::Strategy ? "Turn order" : "Initiative", "VP");
+        holo::glass(c, Rect{r.x, r.y + capH, r.w, r.h - capH}, 0, 0, 205);
+        const fog::View* fv = session_->fogView();
+        (void)fv;
+        int y = r.y + capH + 1;
+        for (int q : order) {
+            const Player& pl = g.players[size_t(q)];
+            const uint32_t col = pcolor(g, q);
+            const Rect row{r.x + 1, y, r.w - 2, rowH - 1};
+            const bool active = q == g.activePlayer;
+            if (active) holo::row(c, row);
+            else c.hline(row.x + 6, row.x + row.w - 6, y + rowH - 1, holo::tint(), 34);
+            c.fillRect(row.x, y, 4, rowH - 1, col);
+            const int a = pl.passed || pl.eliminated ? 130 : 255;
+            const int em = std::min(three ? 22 : 18, rowH - 6);
+            drawFactionIcon(c, pl.faction, row.x + 8, y + (rowH - em) / 2, em, a);
+            int x = row.x + 8 + em + 5;
+            // the strategy cards: small, side by side (two in a small game)
+            const int cw = three ? 26 : 22;
+            int shown = 0;
+            for (int8_t cd : pl.cards) {
+                if (shown == 2) break;
+                const bool used = (pl.cardsUsed >> cd) & 1;
+                const int w = pl.cards.size() > 1 ? cw - 5 : cw, ch = cards::strategyHeight(w);
+                cards::strategy(c, cd, x, y + (rowH - ch) / 2, w, used || pl.passed ? 120 : 255);
+                x += w + 3;
+                ++shown;
+            }
+            if (!shown) x += cw + 3;
+            x += 2;
+            const int right = row.x + row.w - 8;
+            const std::string vp = std::to_string(pl.vp);
+            drawTextAligned(c, FONT_MDB, right - 40, y + (rowH - FONT_MDB.lineHeight) / 2, 40, Align::Right, vp, theme::text, a);
+            const int room = right - textWidth(FONT_MDB, vp) - 6 - x;
+            const std::string name = playerName(g, q) + (q == session_->seat() ? " \xC2\xB7 you" : "");
+            const bool tyrant = tfOn(g) && q == g.tf.tyrant;
+            const std::string shownName = fitText(FONT_SMB, name, room - (tyrant ? 26 : q == g.speaker ? 12 : 0));
+            const int ny = three ? y + 1 : two ? y : y + (rowH - FONT_SMB.lineHeight) / 2;
+            int nx = x + drawText(c, FONT_SMB, x, ny, shownName, pl.passed ? theme::dim : active ? rgb(255, 255, 255) : pcolours::readable(col));
+            if (q == g.speaker) nx += 4 + drawText(c, FONT_XS, nx + 4, ny + 1, "\xE2\x98\x85", holo::trim());
+            if (tyrant) drawTyrantToken(c, float(nx + 14), float(ny + 1), 22.f, a, 0);
+            if (q < int(leagueNames_.size()) && !leagueNames_[size_t(q)].empty() && right - 40 - nx > 40)  // (a rival commander)
+                drawText(c, FONT_XS, nx + 6, ny + 2, fitText(FONT_XS, leagueNames_[size_t(q)], x + room - nx - 6), theme::dim);
+            if (!two) {
+                y += rowH;
+                continue;
+            }
+            // what they are doing
+            std::string doing;
+            for (int8_t cd : pl.cards)
+                if (int(doing.size()) < 24) doing += (doing.empty() ? "" : ", ") + std::to_string(cd + 1) + " " + strategyName(cd);
+            const char* state = pl.eliminated ? "eliminated" : pl.passed ? "passed" : active ? (q == session_->seat() ? "your turn" : "taking a turn")
+                                : playerName(g, q) == nextPlayerName() ? "next" : q == g.speaker ? "speaker" : "";
+            if (*state) doing += (doing.empty() ? "" : " \xC2\xB7 ") + std::string(state);
+            if (three) drawText(c, FONT_XS, x, y + 14, fitText(FONT_XS, doing.empty() ? "-" : doing, room), theme::dim, a);
+            // what they have
+            const int sy = three ? y + 25 : y + 13;
+            int sx = x;
+            auto stat = [&](const char* icon, const std::string& v) {
+                icons::draw(c, icon, sx, sy + 1, 10, a);
+                sx += 13;
+                sx += drawText(c, FONT_XS, sx, sy - 1, v, theme::dim, a) + 8;
+            };
+            stat("trade_good", std::to_string(pl.tradeGoods));
+            stat("commodity", std::to_string(pl.commodities) + "/" + std::to_string(commodityValue(g, pl)));
+            stat("action_card", std::to_string(pl.actionCards.size()));
+            y += rowH;
+        }
+        return r.h;
+    }
+    int underStripRight() const { return topH() + 6; }  // (the right column starts under the bar: the screen buttons are in the middle)
+
+    // The public objectives pinned at the map's left (board HUDTurn: "Go ahead and add the text"): each one's card, name, words,
+    // points and who has scored it. The Objectives button pins and unpins them, X opens all of them.
+    // the card itself, small: drawn at the size its words fit (60 x 90), shrunk as a picture, kept
+    static constexpr int kMiniW = 30, kMiniH = 45;
+    std::map<int, std::unique_ptr<Canvas>> mini_;
+    int miniGen_ = -1;
+    void miniObjective(Canvas& c, int o, int x, int y) {
+        const int gen = Canvas::scaleGeneration() * 64 + int(c.scale() * 8.f);
+        if (gen != miniGen_) mini_.clear(), miniGen_ = gen;
+        std::unique_ptr<Canvas>& m = mini_[o];
+        if (!m) {
+            const int pw = c.S(kMiniW), ph = c.S(kMiniH), k = 3;
+            Canvas big(60, 90, float(pw * k) / 60.f, pw * k, ph * k);
+            big.clear(mix(rgb(6, 12, 22), holo::tint(), 16));
+            cards::objective(big, o, Rect{0, 0, 60, 90});
+            m = std::make_unique<Canvas>(kMiniW, kMiniH, float(pw) / float(kMiniW), pw, ph);
+            for (int j = 0; j < ph; ++j)
+                for (int i = 0; i < pw; ++i) {
+                    int r = 0, g = 0, b = 0;
+                    for (int v = 0; v < k; ++v)
+                        for (int u = 0; u < k; ++u) {
+                            const uint32_t q = big.pixels()[size_t(j * k + v) * size_t(pw * k) + size_t(i * k + u)];
+                            r += int((q >> 16) & 255), g += int((q >> 8) & 255), b += int(q & 255);
+                        }
+                    m->pixels()[size_t(j) * size_t(pw) + size_t(i)] = rgb(r / (k * k), g / (k * k), b / (k * k));
+                }
+        }
+        c.pxCopy(*m, c.X(x), c.Y(y));
+    }
+    Rect pinRect_{};
+    void drawPinned(Canvas& c, const Game& g, bool showUi) {
+        pinRect_ = Rect{};
+        if (!pinned_ || g.draft.active || g.phase == Phase::Setup || peek_ || pop_.on || session_->holding() || combat_.open || expanded_ >= 0) return;
+        if (showUi && !(ui_->ownsConsole() && !ui_->backAvailable())) return;  // (a question's own panel is there)
+        std::vector<ObjSlot> v;
+        for (int row = 0; row < 2; ++row)
+            for (const ObjSlot& s : objectiveRow(g, row))
+                if (s.objective >= 0) v.push_back(s);
+        if (v.empty()) return;
+        const int w = 264, x = 6, y0 = topH() + 8, room = hintY() - 92 - y0 - holo::kCapH - 20;
+        const bool big = int(v.size()) * 50 <= room;
+        const int rowH = big ? 50 : 34, n = std::min<int>(int(v.size()), std::max(1, room / rowH));
+        const Rect r{x, y0, w, holo::kCapH + n * rowH + 20};
+        pinRect_ = r;
+        holo::caption(c, Rect{r.x, r.y, r.w, holo::kCapH}, "Public objectives", "", 0, 18);
+        holo::glass(c, Rect{r.x, r.y + holo::kCapH, r.w, r.h - holo::kCapH}, 0, 0, 226);
+        hits::addBlock(r);
+        const Rect cross{r.x + r.w - 20, r.y + 3, 16, 16};
+        c.line(float(cross.x + 4), float(cross.y + 4), float(cross.x + 12), float(cross.y + 12), theme::dim, 1.6f);
+        c.line(float(cross.x + 12), float(cross.y + 4), float(cross.x + 4), float(cross.y + 12), theme::dim, 1.6f);
+        hits::addAction(cross, [this] { pinWanted_ = 0; });
+        const int me = session_->seat();
+        int y = r.y + holo::kCapH + 3;
+        for (int i = 0; i < n; ++i) {
+            const ObjSlot& s = v[size_t(i)];
+            const ObjectiveDef& o = kObjectives[s.objective];
+            int tx = r.x + 10;
+            if (big) {
+                miniObjective(c, s.objective, tx, y + 1);
+                tx += kMiniW + 7;
+            }
+            const int tw = r.x + r.w - 10 - tx;
+            const bool mine = me >= 0 && hasScored(g, me, s.objective);
+            const std::string vp = std::to_string(o.points) + " VP";
+            const int vw = textWidth(FONT_SMB, vp);
+            drawText(c, FONT_SMB, r.x + r.w - 10 - vw, y, vp, holo::trim());
+            const bool ready = big && me >= 0 && !mine && meetsObjective(g, me, s.objective);  // READY when you could now, before the points
+            const int rw = ready ? capsWidth(FONT_CAP, "ready", 1.f) + 8 : 0;
+            if (ready) drawCaps(c, FONT_CAP, r.x + r.w - 10 - vw - rw, y + 1, "ready", rgb(123, 224, 143), 1.f);
+            drawText(c, FONT_SMB, tx, y, fitText(FONT_SMB, o.name, tw - vw - rw - 6), mine ? theme::dim : theme::text);
+            const std::vector<std::string> lines = wrapText(FONT_XS, objectiveSummary(s.objective), tw);
+            const int maxLines = big ? 2 : 1;
+            for (int k = 0; k < std::min<int>(maxLines, int(lines.size())); ++k)
+                drawText(c, FONT_XS, tx, y + 14 + k * 12, k == maxLines - 1 && int(lines.size()) > maxLines ? fitText(FONT_XS, lines[size_t(k)] + " ...", tw) : lines[size_t(k)],
+                         rgb(201, 213, 226));
+            // who has scored it
+            const int dy = big ? y + 42 : y + 7;
+            int dx = big ? tx + 4 : r.x + r.w - 16 - vw;
+            for (int q = 0; q < g.numPlayers; ++q)
+                if (hasScored(g, q, s.objective)) {
+                    c.fillCircle(float(dx), float(dy), 3.2f, pcolor(g, q));
+                    dx += big ? 9 : -9;
+                }
+            if (i + 1 < n) holo::rule(c, r.x + 8, r.x + r.w - 8, y + rowH - 3, 40);
+            hits::addAction(Rect{r.x + 4, y - 1, r.w - 8, rowH - 2}, [this] { objWanted_ = true; });
+            y += rowH;
+        }
+        const int kw = holo::key(c, r.x + 10, r.y + r.h - 17, "X");
+        const int left = int(v.size()) - n;
+        drawText(c, FONT_XS, r.x + 16 + kw, r.y + r.h - 17, left > 0 ? "all the objectives (" + std::to_string(left) + " more)" : "the full objectives, secrets too", theme::dim);
+        hits::addAction(Rect{r.x + 6, r.y + r.h - 19, 200, 18}, [this] { objWanted_ = true; });
+    }
+    bool pinned_ = true, objWanted_ = false;
+    bool pinLoaded_ = false;
+    int pinWanted_ = -1;  // 0 unpin, 1 pin (the next update keeps the setting)
+
+    // The game's last lines, bottom left.
+    void drawFeedPc(Canvas& c, uint32_t now, bool withDecision) {
+        const auto& feed = session_->feed();
+        if (feed.empty()) return;
+        const Game& g = session_->game();
+        const int n = std::min<int>(withDecision ? 3 : 4, int(feed.size()));
+        const int fw = std::min(feedRight_ > 0 ? std::max(200, feedRight_) : mapW(), 420);
+        feedRight_ = 0;
+        const int h = n * 14 + (withDecision ? 6 : 20), y0 = hintY() - h - 4;
+        // a dark plate that fades out to the right, a lit line down its left side
+        for (int k = 0; k < 8; ++k) c.fillRect(6 + fw * k / 8, y0, fw * (k + 1) / 8 - fw * k / 8, h, rgb(4, 8, 14), k < 5 ? 190 : 190 - (k - 4) * 45);
+        c.fillRect(6, y0, 2, h, holo::tint(), 170);
+        int y = y0 + 3;
+        if (!withDecision) {
+            const int lw = holo::label(c, 14, y - 1, "Game log", true);
+            const int kw = holo::key(c, 14 + lw + 10, y, "Y");
+            const int tw = drawText(c, FONT_XS, 14 + lw + 15 + kw, y, "full log", theme::dim);
+            hits::addButton(Rect{12, y0, lw + kw + tw + 24, 17}, Btn::Y);
+            y += 16;
+        }
+        for (int i = int(feed.size()) - n; i < int(feed.size()); ++i) {
+            const FeedLine& f = feed[size_t(i)];
+            uint32_t col = f.player >= 0 ? pcolours::readable(pcolor(g, f.player)) : holo::trim();
+            if (f.kind == EventKind::Dice) col = rgb(200, 205, 220);
+            if (f.kind == EventKind::Warning) col = rgb(255, 200, 120);
+            const bool fresh = i == int(feed.size()) - 1 && int(now - f.time) < 400;
+            drawText(c, FONT_XS, 14, y, fitText(FONT_XS, f.text, fw - 18), col, fresh ? 255 : 225);
+            y += 14;
+        }
+    }
+
+    // The console along the bottom: what you can press now, as buttons (the turn's actions draw it themselves).
+    void drawConsole(Canvas& c, const std::vector<std::pair<std::string, std::string>>& hints, uint32_t now) {
+        if (ui_ && !peek_ && ui_->ownsConsole() && session_->humanToAnswer() && !session_->holding() && lesson_ <= 0 && !mistakeOpen_ && !handoverOpen_) {
+            ui_->drawConsole(c, consoleRect(), session_->canUndo(), now);
+            return;
+        }
+        static const std::pair<const char*, Btn> kBtns[] = {{"A", Btn::A},   {"B", Btn::B},   {"X", Btn::X},         {"Y", Btn::Y},
+                                                            {"L1", Btn::L1}, {"R1", Btn::R1}, {"L2", Btn::L2},       {"R2", Btn::R2},
+                                                            {"START", Btn::Start}, {"SELECT", Btn::Select}, {"MENU", Btn::Menu}};
+        if (cardOnStage() && lesson_ <= 0 && !mistakeOpen_ && !handoverOpen_ && !(pop_.on && !pop_.min)) {  // (a card is up: Continue, and the map)
+            const char* map = "View the map";
+            const int bh = std::min(28, gameBarH() - 6), bw = 210, mh = std::min(24, gameBarH() - 8);
+            const int mw = holo::keyWidth("R2") + 6 + textWidth(FONT_SM, map) + 14;
+            const int need = std::min(W() - 8, std::max(W() * 60 / 100, bw + 2 * (mw + 40)));
+            const Rect r{(W() - need) / 2, hintY(), need, gameBarH()};
+            holo::console(c, r);
+            const Rect b{(W() - bw) / 2, r.y + (r.h - bh) / 2 + 1, bw, bh}, m{b.x + b.w + 10, r.y + (r.h - mh) / 2 + 1, mw, mh};
+            holo::button(c, b, "Continue", "A", holo::Btn_::Primary, true);
+            hits::addButton(b, Btn::A);
+            holo::button(c, m, "", "", holo::Btn_::Plain);
+            const int kw = holo::key(c, m.x + 7, m.y + (mh - 14) / 2, "R2");
+            drawText(c, FONT_SM, m.x + 13 + kw, m.y + (mh - FONT_SM.lineHeight) / 2, map, rgb(226, 236, 246));
+            hits::addButton(m, Btn::R2);
+            return;
+        }
+        // (the menu is in the top bar; watching, the log's key is beside the log)
+        std::vector<std::pair<std::string, std::string>> h = hints;
+        h.erase(std::remove_if(h.begin(), h.end(), [](const std::pair<std::string, std::string>& p) { return p.first == "MENU"; }), h.end());
+        const bool nego = keyboardKeys() && !session_->holding() && !(ui_ && ui_->centred()) && negotiable();
+        const int bh = std::min(24, gameBarH() - 8), pad = 7;
+        const FontData* f = &FONT_SM;
+        auto widthOf = [&](const std::pair<std::string, std::string>& p) { return holo::keyWidth(p.first) + 6 + textWidth(*f, p.second) + 2 * pad; };
+        int gap = 6;
+        auto total = [&]() {
+            int w = 0;
+            for (const auto& p : h) w += widthOf(p) + gap;
+            if (nego) w += holo::keyWidth("KEY-NEGO") + 6 + textWidth(*f, "Negotiations") + 2 * pad + gap;
+            return w - gap;
+        };
+        if (total() > W() - 60) f = &FONT_XS, gap = 4;
+        const int need = std::min(W() - 8, std::max(W() * 60 / 100, total() + 56));
+        const Rect r{(W() - need) / 2, hintY(), need, gameBarH()};
+        holo::console(c, r);
+        int x = r.x + (r.w - total()) / 2;
+        const int y = r.y + (r.h - bh) / 2 + 1;
+        auto one = [&](const std::string& key, const std::string& text, bool on) {
+            const int w = holo::keyWidth(key) + 6 + textWidth(*f, text) + 2 * pad;
+            holo::button(c, Rect{x, y, w, bh}, "", "", on ? holo::Btn_::On : holo::Btn_::Plain);
+            const int kw = holo::key(c, x + pad, y + (bh - 14) / 2, key);
+            drawText(c, *f, x + pad + kw + 6, y + (bh - f->lineHeight) / 2, text, rgb(226, 236, 246));
+            x += w + gap;
+            return Rect{x - w - gap, y, w, bh};
+        };
+        for (const auto& p : h) {
+            const Rect b = one(p.first, p.second, false);
+            for (const auto& kb : kBtns)
+                if (p.first == kb.first) hits::addButton(b, kb.second);
+        }
+        if (nego) hits::addAction(one("KEY-NEGO", "Negotiations", true), [this] { openNegotiations(); });
+    }
+    // N: Negotiations, F: the faction overview, F1: the Rules Reference (or their buttons)
+    bool screenKeys(const Input& in) {
+        const bool nego = in.pressed(Btn::Nego) || negoWanted_, sheet = in.pressed(Btn::Sheet), rules = in.pressed(Btn::Rules) || rulesWanted_;
+        const bool clicked = negoWanted_ || rulesWanted_;
+        negoWanted_ = rulesWanted_ = false;
+        if ((!nego && !sheet && !rules) || session_->passTo() >= 0 || lesson_ > 0) return false;
+        const Game& g = session_->game();
+        if (!clicked) audio::play(audio::Sfx::Confirm);
+        if (rules) {
+            openRules(session_->humanToAnswer() ? rulesref::contextTopic(g, session_->engine().decision()) : -1, Overlay::None);
+            fromMenu_ = false;
+            return true;
+        }
+        if (sheet) {
+            info_ = factable::available() ? factable::make(g, session_->seat(), -1, factable::kZUnits, false) : makeFactionSheet(g, session_->seat());
+            fromMenu_ = false;
+            return true;
+        }
+        if (!negotiable()) return false;
+        if (!factionsChosen(g)) {  // (Twilight's Fall before the kings: nobody to negotiate with yet)
+            info_ = makeNotYetScreen(g);
+            return true;
+        }
+        if (webSel_ < 0 || webSel_ >= g.numPlayers || webSel_ == session_->seat()) webSel_ = firstWebPick();
+        overlay_ = Overlay::Menu;  // (the web, everyone's promises and deals; an offer where the game lets you make one now)
+        menuSel_ = 1;
+        menuWeb_ = webDirect_ = true;
+        webMsg_.clear();
+        fromMenu_ = false;
+        return true;
+    }
+    // Negotiations [N]: straight to the faction web when the game lets you deal now, else the web in the menu (who, what was agreed)
+    bool negotiable() const {
+        return session_ && !session_->over() && session_->seat() >= 0 && !session_->game().draft.active && session_->game().phase != Phase::Setup;
+    }
+    void openNegotiations() {
+        audio::play(audio::Sfx::Confirm);
+        negoWanted_ = true;  // (opened by the next update)
+    }
+    bool negoWanted_ = false, rulesWanted_ = false;
+
     void drawTopBar(Canvas& c, const Game& g, uint32_t now) {
-        c.fillRect(0, 0, W(), kTopH, rgb(5, 8, 16), 235);
-        c.hline(0, W() - 1, kTopH - 1, theme::border);
+        if (pcHud()) {
+            drawTopBarPc(c, g, now);
+            return;
+        }
+        decisionPanelTop() = 26;
+        c.fillRect(0, 0, W(), topH(), rgb(5, 8, 16), 235);
+        c.hline(0, W() - 1, topH() - 1, theme::border);
         std::string left = g.draft.active ? "Galaxy setup \xC2\xB7 tile " + std::to_string(std::min<int>(g.draft.placed + 1, g.draft.total)) + " of " +
                                                 std::to_string(g.draft.total)
                                           : "Round " + std::to_string(g.round) + " \xC2\xB7 " + phaseName(g.phase);
@@ -3207,12 +4031,12 @@ private:
                 icons::draw(c, "trade_good", x - 16, 3, 14);
                 drawTextAligned(c, FONT_SM, 0, 4, x - 18, Align::Right, buf, pcolours::readable(pcolor(g, h)));
                 rightStart = x - 18 - textWidth(FONT_SM, buf);
-                pointsRect_ = Rect{x - 20, 2, W() - 4 - (x - 20), kTopH - 4};  // (0.91.45: for the lessons' gold ring)
-                tokensRect_ = Rect{rightStart - 4, 2, x - 18 - rightStart - 4, kTopH - 4};
+                pointsRect_ = Rect{x - 20, 2, W() - 4 - (x - 20), topH() - 4};  // (0.91.45: for the lessons' gold ring)
+                tokensRect_ = Rect{rightStart - 4, 2, x - 18 - rightStart - 4, topH() - 4};
             } else {
                 drawTextAligned(c, FONT_SM, 0, 4, W() - 8, Align::Right, std::string(buf) + "TG " + tail, pcolours::readable(pcolor(g, h)));
                 rightStart = W() - 8 - textWidth(FONT_SM, std::string(buf) + "TG " + tail);
-                pointsRect_ = tokensRect_ = Rect{rightStart - 4, 2, W() - 4 - (rightStart - 4), kTopH - 4};
+                pointsRect_ = tokensRect_ = Rect{rightStart - 4, 2, W() - 4 - (rightStart - 4), topH() - 4};
             }
         }
         // the screen buttons (0.67.0): in the free middle, right of the agenda's "Waiting for you" tag; Galactic Events the last
@@ -3230,8 +4054,8 @@ private:
             const int bw = textWidth(FONT_SM, label) + 18, gap = rightStart - leftEnd;
             if (gap >= bw + 24) {
                 const int bx = leftEnd + (gap - bw) / 2;
-                eventsBtn_ = Rect{bx, 2, bw, kTopH - 5};
-                const bool hot = eventsOpen_ || (hoverX_ >= float(bx) && hoverX_ < float(bx + bw) && hoverY_ >= 0.f && hoverY_ < float(kTopH));
+                eventsBtn_ = Rect{bx, 2, bw, topH() - 5};
+                const bool hot = eventsOpen_ || (hoverX_ >= float(bx) && hoverX_ < float(bx + bw) && hoverY_ >= 0.f && hoverY_ < float(topH()));
                 drawPanel(c, eventsBtn_, hot ? rgb(40, 34, 70) : rgb(20, 18, 40), hot ? theme::gold : rgb(150, 110, 210), 5, 235);
                 drawTextAligned(c, FONT_SM, bx, 4, bw, Align::Center, label, hot ? theme::gold : rgb(215, 190, 255));
             }
@@ -3294,7 +4118,8 @@ private:
     struct Strip {
         bool on = false;
         int x = 0, bw = 0, gap = 0, n = 0;
-        Rect btn(int i) const { return Rect{x + i * (bw + gap), 2, bw, kTopH - 5}; }
+        int y = 2, h = 0;  // (h 0: the top bar's own height)
+        Rect btn(int i) const { return Rect{x + i * (bw + gap), y, bw, h ? h : topH() - 5}; }
     } strip_;
     bool stripShown_ = false;
     int stripHover_ = -1;
@@ -3303,16 +4128,28 @@ private:
     static constexpr int kMonBtn = 9;  // (0.82.0) the Monuments button / pop-up (Monuments+ games), right after the nine
     bool monBtn() const { return session_ && (session_->game().modules & kModMonuments) != 0; }
     bool eventsSlot(int i) const { return session_ && session_->game().events && i == strip_.n - 1; }
-    const char* stripName(int i) const { return eventsSlot(i) ? "Galactic Events" : i < kBarBtns ? barName(i) : "Monuments"; }
+    // (the PC interface: the Rules Reference after the nine and the Monuments)
+    bool rulesSlot(int i) const { return pcHud() && i == kBarBtns + (monBtn() ? 1 : 0); }
+    const char* stripName(int i) const { return eventsSlot(i) ? "Galactic Events" : rulesSlot(i) ? "Rules Reference" : i < kBarBtns ? barName(i) : "Monuments"; }
     bool hotRect(const Rect& b) const {
         return hoverX_ >= float(b.x) && hoverX_ < float(b.x + b.w) && hoverY_ >= float(b.y) && hoverY_ < float(b.y + b.h);
     }
     // where the buttons go this frame: n buttons in [l, r], 21 units wide, else 19 or 17 - or none
     void layoutStrip(int l, int r, int n) {
         strip_ = Strip{};
+        if (pcHud()) {  // (the PC interface: a row of its own under the top bar, in the middle of the screen)
+            const int bw = H() >= 540 ? 25 : 21, h = H() >= 540 ? 23 : 19, gap = 3, w = n * bw + (n - 1) * gap;
+            strip_.on = true, strip_.x = std::max((W() - w) / 2, std::min(276, mapW() - w - 4)), strip_.bw = bw, strip_.gap = gap, strip_.n = n;
+            strip_.y = topH() + 5;
+            strip_.h = h;
+            return;
+        }
         for (int k = 0; k < 3 && !strip_.on; ++k) {
-            const int bw = kTopH - 1 - 2 * k, gap = k == 0 ? 3 : 2, w = n * bw + (n - 1) * gap;
-            if (w <= r - l) strip_ = Strip{true, l + (r - l - w) / 2, bw, gap, n};
+            const int bw = topH() - 1 - 2 * k, gap = k == 0 ? 3 : 2, w = n * bw + (n - 1) * gap;
+            if (w <= r - l) {
+                strip_ = Strip();
+                strip_.on = true, strip_.x = l + (r - l - w) / 2, strip_.bw = bw, strip_.gap = gap, strip_.n = n;
+            }
         }
     }
     // a small picture for each screen, centred on (cx, cy), about s units across
@@ -3366,12 +4203,28 @@ private:
         for (int i = 0; i < strip_.n; ++i) {
             const Rect b = strip_.btn(i);
             const bool events = eventsSlot(i);
-            const bool hot = hotRect(b), open = events ? eventsOpen_ : pop_.on && pop_.which == i;
+            const bool hot = hotRect(b), open = events ? eventsOpen_ : pcHud() && i == 0 && !pop_.on ? pinned_ : pop_.on && pop_.which == i;
             if (hot) hover = i;
+            if (pcHud())
+                holo::button(c, b, "", "", open ? holo::Btn_::On : holo::Btn_::Plain);
+            else
             drawPanel(c, b, open ? rgb(60, 48, 20) : hot ? rgb(34, 46, 80) : rgb(20, 26, 46),
                       open || hot ? theme::gold : events ? rgb(150, 110, 210) : theme::border, 4, 240);
-            drawScreenIcon(c, events ? -1 : i, b.x + b.w / 2, b.y + b.h / 2, b.h - 5, open || hot ? theme::gold : theme::text);
-            if (!events) hits::addAction(b, [this, i] { togglePop(i); });  // (Galactic Events: drawEvents, eventsBtn_)
+            const uint32_t ink = open || hot ? theme::gold : theme::text;
+            const int cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+            if (rulesSlot(i)) {  // (an open book)
+                c.line(float(cx), float(cy - 4), float(cx), float(cy + 5), ink, 1.f);
+                for (int s = -1; s <= 1; s += 2) {
+                    c.line(float(cx), float(cy - 4), float(cx + 7 * s), float(cy - 5), ink, 1.f);
+                    c.line(float(cx), float(cy + 5), float(cx + 7 * s), float(cy + 4), ink, 1.f);
+                    c.line(float(cx + 7 * s), float(cy - 5), float(cx + 7 * s), float(cy + 4), ink, 1.f);
+                }
+                hits::addAction(b, [this] { rulesWanted_ = true; });
+                continue;
+            }
+            drawScreenIcon(c, events ? -1 : i, cx, cy, b.h - 5, ink);
+            if (pcHud() && i == 0) hits::addAction(b, [this] { pinWanted_ = pinned_ ? 0 : 1; });  // (Objectives: pinned on the map)
+            else if (!events) hits::addAction(b, [this, i] { togglePop(i); });  // (Galactic Events: drawEvents, eventsBtn_)
         }
         if (hover != stripHover_) {
             stripHover_ = hover;
@@ -3381,7 +4234,7 @@ private:
         // the name, under the button
         const Rect b = strip_.btn(hover);
         const int nw = textWidth(FONT_XS, stripName(hover)) + 12;
-        const Rect tag{std::max(2, std::min(W() - nw - 2, b.x + b.w / 2 - nw / 2)), kTopH + 2, nw, 15};
+        const Rect tag{std::max(2, std::min(W() - nw - 2, b.x + b.w / 2 - nw / 2)), pcHud() ? b.y + b.h + 2 : topH() + 2, nw, 15};
         drawPanel(c, tag, rgb(12, 16, 30), theme::gold, 4, 240);
         drawTextAligned(c, FONT_XS, tag.x, tag.y + 1, tag.w, Align::Center, stripName(hover), theme::gold);
     }
@@ -3404,7 +4257,7 @@ private:
             pop_.y = float(b.y + b.h + 6);
         } else if (stripShown_) {  // (0.67.0: the buttons are in the banner - out of the way at the map's top right)
             pop_.x = float(mapW() - kPopMinW - 6);
-            pop_.y = float(kTopH + 6);
+            pop_.y = float(topH() + 6);
         }
         clampPop();
         audio::play(audio::Sfx::Toggle);
@@ -3435,12 +4288,12 @@ private:
     void clampPop() {
         const Rect r = popRect();  // (0.61.2: the folded strip's own size)
         pop_.x = std::max(0.f, std::min(float(W() - r.w), pop_.x));
-        pop_.y = std::max(float(kTopH), std::min(float(hintY() - r.h), pop_.y));
+        pop_.y = std::max(float(topH()), std::min(float(hintY() - r.h), pop_.y));
     }
     void clampBar() {
         const Rect r = barRect();
         barX_ = std::max(0.f, std::min(float(W() - r.w), barX_));
-        barY_ = std::max(float(kTopH), std::min(float(hintY() - r.h), barY_));
+        barY_ = std::max(float(topH()), std::min(float(hintY() - r.h), barY_));
     }
     void saveBar(App& app) {
         app.settings().setInt("bar_x", int(barX_));
@@ -3495,7 +4348,7 @@ private:
             int x = (mapW() - popW()) / 2;
             if (barShown_) x = std::min(x, int(barX_) - popW() - 6);
             pop_.x = float(std::max(0, x));
-            pop_.y = float(kTopH + 6);
+            pop_.y = float(topH() + 6);
         }
         clampPop();
         audio::play(audio::Sfx::Confirm);
@@ -3585,7 +4438,7 @@ private:
             barMin_ = app.settings().getInt("bar_min", W() <= 640 ? 1 : 0) != 0;  // (folded on a 4:3 screen at first)
             if (barX_ < 0.f || barY_ < 0.f) {
                 barX_ = float(mapW() - kBarW - 6);
-                barY_ = float(kTopH + 6);
+                barY_ = float(topH() + 6);
             }
         }
         clampBar();
@@ -3645,8 +4498,9 @@ private:
         clampPop();
         const Rect r = popRect();
         c.fillRect(r.x + 3, r.y + 4, r.w, r.h, rgb(0, 0, 0), 110);
-        drawPanel(c, Rect{r.x - 2, r.y - 2, r.w + 4, r.h + 4}, rgb(14, 18, 32), rgb(150, 120, 60), 5, 255);
-        c.fillRect(r.x, r.y, r.w, kPopBar, pop_.drag ? rgb(50, 60, 100) : rgb(32, 40, 72), 255);
+        drawPanel(c, Rect{r.x - 2, r.y - 2, r.w + 4, r.h + 4}, rgb(14, 18, 32), pcHud() ? holo::tint() : rgb(150, 120, 60), 5, 255);
+        if (pcHud()) holo::metal(c, Rect{r.x, r.y, r.w, kPopBar}, pop_.drag ? holo::trim() : 0);
+        else c.fillRect(r.x, r.y, r.w, kPopBar, pop_.drag ? rgb(50, 60, 100) : rgb(32, 40, 72), 255);
         for (int k = 0; k < 3; ++k) c.fillRect(r.x + 6 + k * 4, r.y + 5, 2, 6, theme::dim);
         drawText(c, FONT_SMB, r.x + 22, r.y + 1, fitText(FONT_SMB, pop_.which >= 0 ? (pop_.which < kBarBtns ? barName(pop_.which) : "Monuments") : "", r.w - 64), theme::gold);
         hits::addBlock(r);
@@ -3658,8 +4512,9 @@ private:
         clampPop();
         const Rect r = popRect();
         c.fillRect(r.x + 5, r.y + 6, r.w, r.h, rgb(0, 0, 0), 120);  // a shadow
-        drawPanel(c, Rect{r.x - 2, r.y - 2, r.w + 4, r.h + 4}, rgb(14, 18, 32), rgb(150, 120, 60), 6, 255);
-        c.fillRect(r.x, r.y, r.w, kPopBar, pop_.drag ? rgb(50, 60, 100) : rgb(32, 40, 72), 255);
+        drawPanel(c, Rect{r.x - 2, r.y - 2, r.w + 4, r.h + 4}, rgb(14, 18, 32), pcHud() ? holo::tint() : rgb(150, 120, 60), 6, 255);
+        if (pcHud()) holo::metal(c, Rect{r.x, r.y, r.w, kPopBar}, pop_.drag ? holo::trim() : 0);
+        else c.fillRect(r.x, r.y, r.w, kPopBar, pop_.drag ? rgb(50, 60, 100) : rgb(32, 40, 72), 255);
         for (int k = 0; k < 3; ++k) c.fillRect(r.x + 6 + k * 4, r.y + 5, 2, 6, theme::dim);
         drawText(c, FONT_SMB, r.x + 22, r.y + 1, pop_.which >= 0 ? (pop_.which < kBarBtns ? barName(pop_.which) : "Monuments") : "", theme::gold);
         drawTextAligned(c, FONT_XS, r.x, r.y + 3, r.w - 44, Align::Right, "drag to move", theme::faint);
@@ -3676,8 +4531,10 @@ private:
         hits::origin() = r.x;
         hits::originY() = r.y + kPopBar;
         hits::scale() = popK_;
+        holo::embedded() = true;
         if (info_) info_->draw(pc, now);
         else drawOverlay(app, pc, g);
+        holo::embedded() = false;
         hits::origin() = ox;
         hits::originY() = oy;
         hits::scale() = ok;
@@ -3748,7 +4605,7 @@ private:
         for (int e = 0; e < kEventCount; ++e)
             if (eventOn(g, e)) evs.push_back(e);
         const int rowH = 20, pw = 250, ph = 26 + rowH * int(evs.size()) + 6;
-        const int px = std::max(4, std::min(W() - pw - 4, eventsBtn_.x + eventsBtn_.w / 2 - pw / 2)), py = kTopH + 2;
+        const int px = std::max(4, std::min(W() - pw - 4, eventsBtn_.x + eventsBtn_.w / 2 - pw / 2)), py = pcHud() ? eventsBtn_.y + eventsBtn_.h + 2 : topH() + 2;
         hits::addBackdrop(Rect{0, 0, W(), H()}, [this] { eventsOpen_ = false; });  // (a click elsewhere closes it)
         hits::addAction(eventsBtn_, [this] { eventsOpen_ = false; });
         const Rect panel{px, py, pw, ph};
@@ -3808,7 +4665,7 @@ private:
         if (fs.empty()) return;
         if (king && highlighted >= 0 && highlighted < kTfKingCount) highlighted = kTfKings[highlighted].faction;
         // in the side panel, beside the question's list: one card per faction - its home system's tile next to its name
-        const Rect P{mapW() + 6, kTopH + 4, W() - mapW() - 10, hintY() - kTopH - 8};
+        const Rect P{mapW() + 6, topH() + 4, W() - mapW() - 10, hintY() - topH() - 8};
         drawPanel(c, P, theme::panel, theme::border, 8, kSideAlpha + 40);
         const char* head = king ? "MAHACT KINGS" : d.ability == int(Ab::TfHome) ? "HOME SYSTEMS" : d.ability == int(Ab::TfPriority) ? "PRIORITY" : "FACTION CARDS";
         drawTextAligned(c, FONT_SMB, P.x, P.y + 5, P.w, Align::Center, head, theme::gold);
@@ -4121,13 +4978,37 @@ private:
         const int x0 = q.x + q.w + 10, x1 = W() - 8;
         const int w = std::min(400 + std::max(0, H() - 480), x1 - x0);  // (0.91.0: larger where the screen has room)
         int h = tfcards::faceHeight(k, f, w);
-        const int room = hintY() - kTopH - 16;
+        const int room = hintY() - topH() - 16;
         int ww = w;
         while (h > room && ww > 200) h = tfcards::faceHeight(k, f, ww -= 10);  // (a tall card: narrower, so all of it shows)
-        const Rect r{x0 + (x1 - x0 - ww) / 2, std::max(kTopH + 8, (hintY() + kTopH - h) / 2), ww, h};
+        const Rect r{x0 + (x1 - x0 - ww) / 2, std::max(topH() + 8, (hintY() + topH() - h) / 2), ww, h};
         c.fillRoundRect(r.x - 6, r.y - 6, r.w + 12, r.h + 12, 12, rgb(0, 0, 0), 150);
         tfcards::face(c, k, f, r, now);
     }
+    // (the PC interface: the component-action window) the card behind an option of the turn's question, as large as the box lets it
+    bool drawActionCard(Canvas& c, Rect box, int option, uint32_t now) {
+        const Game& g = session_->game();
+        Decision d;
+        d.tag = Tag::ActionChoice;
+        d.player = int8_t(session_->seat());
+        tfcards::Kind k = tfcards::Kind::ActionCard;
+        tfcards::Face f;
+        if (option >= 2000 && option < 3000 && option - 2000 < kTechCount) {
+            const int h = std::min(box.h, box.w * 5 / 8);
+            cards::tech(c, option - 2000, Rect{box.x, box.y + (box.h - h) / 2, box.w, h});
+            return true;
+        }
+        if (option >= 4000 && option < 5000 && artcard::has(artcard::Kind::Relic, option - 4000)) {  // (Mobius's relic, its words on it)
+            artcard::draw(c, artcard::Kind::Relic, option - 4000, artcard::fit(artcard::Kind::Relic, box), now);
+            return true;
+        }
+        if (!choiceCard(g, d, option, k, f)) return false;
+        int w = box.w, h = tfcards::faceHeight(k, f, w);
+        while (h > box.h && w > 90) h = tfcards::faceHeight(k, f, w -= 6);
+        tfcards::face(c, k, f, Rect{box.x + (box.w - w) / 2, box.y + (box.h - h) / 2, w, h}, now);
+        return true;
+    }
+    bool guidedOff() const { return true; }
     int leaderInPrompt(const Decision& d) const {
         if (d.prompt == leaderPromptKey_) return leaderPromptHit_;
         leaderPromptKey_ = d.prompt;
@@ -4147,7 +5028,7 @@ private:
     mutable int leaderPromptHit_ = -1;
     void drawLeaderPreview(Canvas& c, const Game& g, int leader) {
         (void)g;
-        const Rect r{mapW() + 6, kTopH + 4, W() - mapW() - 10, hintY() - kTopH - 8};
+        const Rect r{mapW() + 6, topH() + 4, W() - mapW() - 10, hintY() - topH() - 8};
         drawPanel(c, r, theme::panel, theme::border, 8, kSideAlpha + 40);
         const LeaderDef& L = kLeaders[leader];
         static const char* kType[3] = {"AGENT", "COMMANDER", "HERO"};
@@ -4157,11 +5038,14 @@ private:
         int y = r.y + 36;
         if (L.faction >= 0) {
             drawFactionIcon(c, L.faction, r.x + 8, y, 28);
-            drawText(c, FONT_XS, r.x + 42, y + 16, factionShortName(L.faction), theme::dim);
         }
         for (const std::string& l : wrapText(FONT_LG, L.name, r.w - 50)) {
             drawText(c, FONT_LG, r.x + 42, y - 2, l, theme::gold);
             y += 18;
+        }
+        if (L.faction >= 0) {  // (under the name, however many lines it takes)
+            drawText(c, FONT_XS, r.x + 42, y - 1, factionShortName(L.faction), theme::dim);
+            y += 14;
         }
         y = std::max(y, r.y + 72) + 6;
         for (const std::string& l : wrapText(FONT_MD, leaderText(leader), r.w - 16)) {
@@ -4173,7 +5057,7 @@ private:
     }
     // (0.82.0 Monuments+) a monument ability's question: its card in the side panel - the moving picture, the name, the text
     void drawMonumentPreview(Canvas& c, int card, uint32_t now) {
-        const Rect r{mapW() + 6, kTopH + 4, W() - mapW() - 10, hintY() - kTopH - 8};
+        const Rect r{mapW() + 6, topH() + 4, W() - mapW() - 10, hintY() - topH() - 8};
         drawPanel(c, r, theme::panel, theme::border, 8, kSideAlpha + 40);
         const MonumentDef& m = kMonuments[card];
         const int aw = r.w - 8, ah = std::min(150, aw * 3 / 4);
@@ -4210,7 +5094,7 @@ private:
         drawTextAligned(c, FONT_XS, r.x, r.y + r.h - 16, r.w, Align::Center, "Read it, then answer on the left.", theme::faint);
     }
     void drawStrategyPreview(Canvas& c, const Game& g, int card) {
-        const Rect r{mapW() + 6, kTopH + 4, W() - mapW() - 10, hintY() - kTopH - 8};
+        const Rect r{mapW() + 6, topH() + 4, W() - mapW() - 10, hintY() - topH() - 8};
         drawPanel(c, r, theme::panel, theme::border, 8, kSideAlpha);
         if (card < 0 || card >= kStrategyCards) return;
         const int cw = r.w - 8;
@@ -4237,9 +5121,13 @@ private:
         }
     }
 
+    int sideTop_ = 0;  // (the PC interface: the system card starts here, under the players; 0 the whole side)
     void drawSystemPanel(Canvas& c, const Game& g) {
-        const Rect p{mapW() + 4, kTopH + 4, W() - mapW() - 8, hintY() - kTopH - 8};
-        drawPanel(c, p, theme::panel, theme::border, 8, kSideAlpha);
+        const int top = sideTop_ > 0 ? sideTop_ : topH() + 4;
+        const Rect p{mapW() + 4, top, W() - mapW() - 8, hintY() - top - 4};
+        if (p.h < 60) return;
+        if (pcHud()) holo::glass(c, p, 0, 0, 205);
+        else drawPanel(c, p, theme::panel, theme::border, 8, kSideAlpha);
         if (const int q = map_.infoPlayer(); q >= 0 && q < g.numPlayers) {  // on a faction's info tiles
             const Player& pl = g.players[size_t(q)];
             int x = p.x + 8, w = p.w - 16, y = p.y + 6;
@@ -4468,7 +5356,7 @@ private:
     }
 
     void drawPlayersPanel(Canvas& c, const Game& g) {
-        const Rect p{mapW() + 4, kTopH + 4, W() - mapW() - 8, hintY() - kTopH - 8};
+        const Rect p{mapW() + 4, topH() + 4, W() - mapW() - 8, hintY() - topH() - 8};
         drawPanel(c, p, theme::panel, theme::border, 8, kSideAlpha);
         int x = p.x + 8, w = p.w - 16, y = p.y + 6;
         drawText(c, FONT_MDB, x, y, "Players", theme::gold);
@@ -4513,8 +5401,101 @@ private:
     }
 
     // Side panel showing a fight as it happens: both sides, dice, result.
+    // (the PC interface, boards Combat and Ground combat) the fight at the side: who, what is left, each roll with its dice, the button
+    void drawCombatPc(Canvas& c, const Game& g, uint32_t now) {
+        const Rect p{mapW() + 4, topH() + 12, W() - mapW() - 10, hintY() - topH() - 20};
+        const uint32_t red = rgb(232, 90, 78);
+        const Rect in = holo::window(c, p, combat_.title, combat_.where, red);
+        hits::addBlock(p);
+        const int x = in.x + 11, w = in.w - 22;
+        int y = in.y + 9;
+        if (!combat_.fireOnly) {
+            auto side = [&](int pl, const Force& f, const char* role) {
+                if (pl >= 0 && pl < g.numPlayers) drawFactionIcon(c, g.players[size_t(pl)].faction, x, y, 18);
+                drawTextAligned(c, FONT_XS, x, y + 3, w, Align::Right, role, theme::dim);
+                drawText(c, FONT_MDB, x + 23, y, fitText(FONT_MDB, playerName(g, pl), w - 78), pcolours::readable(pcolor(g, pl)));
+                y += 20;
+                std::string t = forceText(f);
+                if (t.empty()) t = combat_.space ? "no ships left" : "no ground forces left";
+                int n = 0;
+                for (const std::string& l : wrapText(FONT_SM, t, w)) {
+                    if (n++ >= 3) break;
+                    drawText(c, FONT_SM, x, y, l, f.empty() ? theme::faint : theme::text);
+                    y += 15;
+                }
+            };
+            side(combat_.pa, combat_.a, "attacker");
+            drawTextAligned(c, FONT_SMB, x, y + 1, w, Align::Center, "VS", holo::tintText());
+            y += 19;
+            side(combat_.pb, combat_.b, "defender");
+            y += 5;
+            holo::rule(c, x, x + w, y);
+            y += 8;
+        }
+        const bool held = session_->holding() && session_->heldKind() == EventKind::CombatEnd;
+        std::vector<std::string> result = combat_.ended ? wrapText(FONT_XS, combat_.result, w - 8) : std::vector<std::string>();
+        if (result.size() > 2) result.resize(2);
+        const int resultH = combat_.ended && !combat_.fireOnly ? 33 + 13 * std::max(1, int(result.size())) : 0, btnH = combat_.fireOnly ? 0 : 40;
+        const int foot = p.y + p.h - 8 - btnH - resultH;
+        // the rolls, newest last: who rolled for what, the dice, the hits
+        const int size = 26, per = std::max(1, (w - 42) / (size + 2));
+        auto heightOf = [&](const Roll& r) { return 18 + std::max(1, (std::min<int>(int(r.dice.size()), per * 2) + per - 1) / per) * (size + 3) + 6; };
+        int first = int(combat_.rolls.size()), room = foot - y;
+        while (first > 0 && room - heightOf(combat_.rolls[size_t(first - 1)]) >= 0) room -= heightOf(combat_.rolls[size_t(--first)]);
+        if (first == int(combat_.rolls.size()) && first > 0) --first;
+        for (size_t i = size_t(first); i < combat_.rolls.size(); ++i) {
+            const Roll& r = combat_.rolls[i];
+            const std::string head = playerName(g, r.player) + " \xC2\xB7 " + r.label;
+            if (capsWidth(FONT_CAP, head, 1.2f) <= w) drawCaps(c, FONT_CAP, x, y, head, pcolours::readable(pcolor(g, r.player)), 1.2f);
+            else drawText(c, FONT_XS, x, y, fitText(FONT_XS, head, w), pcolours::readable(pcolor(g, r.player)));
+            y += 17;
+            dice::Timing tm;
+            tm.start = r.time;
+            tm.roll = 450;
+            const int shown = std::min<int>(int(r.dice.size()), per * 2);
+            for (int k = 0; k < shown; ++k) {
+                const int nd = r.need[size_t(k)];  // (negative = a 1-3 roll)
+                const bool hit = nd < 0 ? r.dice[size_t(k)] <= -nd : r.dice[size_t(k)] >= nd;
+                dice::drawD10(c, float(x + k % per * (size + 2) + size / 2), float(y + k / per * (size + 3) + size / 2), float(size), r.dice[size_t(k)], hit,
+                              tm.spin(now, k, int(r.dice.size())), -1);
+            }
+            if (r.dice.empty()) drawText(c, FONT_XS, x, y + 6, "no dice", theme::faint);
+            if (int(r.dice.size()) > shown) drawText(c, FONT_XS, x + w - 42, y + size + 8, "+" + std::to_string(int(r.dice.size()) - shown), theme::dim);
+            drawTextAligned(c, FONT_MDB, x, y + 4, w, Align::Right, std::to_string(r.hits) + (r.hits == 1 ? " hit" : " hits"), r.hits ? rgb(92, 220, 116) : theme::dim);
+            y += std::max(1, (shown + per - 1) / per) * (size + 3) + 7;
+        }
+        if (!combat_.lastLoss.empty() && y < foot - 15)
+            for (const std::string& l : wrapText(FONT_XS, combat_.lastLoss, w)) {
+                if (y > foot - 13) break;
+                drawText(c, FONT_XS, x, y, l, theme::dim);
+                y += 13;
+            }
+        if (resultH) {
+            const Rect r{x - 3, foot + 2, w + 6, resultH - 6};
+            const uint32_t wc = combat_.winner >= 0 ? pcolor(g, combat_.winner) : theme::dim;
+            holo::glass(c, r, 1, wc, 250, false);
+            c.fillRect(r.x, r.y, 4, r.h, wc);
+            const std::string t = combat_.winner >= 0 ? (combat_.winner == session_->human() ? "You win!" : playerName(g, combat_.winner) + " wins") : "No winner";
+            drawTextAligned(c, FONT_MDB, r.x, r.y + 3, r.w, Align::Center, fitText(FONT_MDB, t, w), theme::text);
+            for (size_t k = 0; k < result.size(); ++k) drawTextAligned(c, FONT_XS, r.x, r.y + 23 + int(k) * 13, r.w, Align::Center, result[k], theme::dim);
+        }
+        if (btnH) {
+            const Rect b{x - 1, p.y + p.h - 40, w + 2, 32};
+            if (held) {
+                holo::button(c, b, "Continue", "A", holo::Btn_::Primary, true);
+                hits::addButton(b, Btn::A);
+            } else if (!combat_.ended && !(ui_ && !peek_)) {
+                holo::button(c, b, "Skip the combat", "START");
+                hits::addButton(b, Btn::Start);
+            }
+        }
+    }
     void drawCombatPanel(Canvas& c, const Game& g, uint32_t now) {
-        const Rect p{mapW() + 4, kTopH + 4, W() - mapW() - 8, hintY() - kTopH - 8};
+        if (pcHud()) {
+            drawCombatPc(c, g, now);
+            return;
+        }
+        const Rect p{mapW() + 4, topH() + 4, W() - mapW() - 8, hintY() - topH() - 8};
         drawPanel(c, p, rgb(26, 14, 18), rgb(150, 50, 50), 8, kSideAlpha + 30);
         int x = p.x + 8, w = p.w - 16, y = p.y + 6;
         std::string title = combat_.title;
@@ -4591,7 +5572,7 @@ private:
 
     // Side panel during the agenda phase: the agenda, its outcomes and the votes so far.
     void drawAgendaPanel(Canvas& c, const Game& g) {
-        const Rect p{mapW() + 4, kTopH + 4, W() - mapW() - 8, hintY() - kTopH - 8};
+        const Rect p{mapW() + 4, topH() + 4, W() - mapW() - 8, hintY() - topH() - 8};
         drawPanel(c, p, rgb(14, 20, 40), rgb(80, 120, 210), 8, kSideAlpha + 30);
         int x = p.x + 8, w = p.w - 16, y = p.y + 6;
         int a = g.currentAgenda;
@@ -4740,6 +5721,12 @@ private:
     // ------------------------------------------------------------- overlays
     void updateOverlay(App& app, const Input& in) {
         const Game& g = session_->game();
+        if (sheetWanted_ >= 0) {  // (the players' table: a faction clicked)
+            info_ = factionScreen(g, session_->seat(), sheetWanted_);
+            sheetWanted_ = -1;
+            overlay_ = Overlay::None;
+            return;
+        }
         switch (overlay_) {
             case Overlay::Menu: {
                 if (menuWeb_) {
@@ -4806,7 +5793,7 @@ private:
                                 fromMenu_ = true;
                                 break;
                             }
-                            menuWeb_ = true;
+                            menuWeb_ = true, webDirect_ = false;
                             if (webSel_ < 0 || webSel_ >= g.numPlayers || webSel_ == h) webSel_ = firstWebPick();
                             break;
                         case 2: overlay_ = Overlay::Objectives; break;
@@ -4896,7 +5883,12 @@ private:
                 if (in.pressed(Btn::Down)) lessonsSel_ = (lessonsSel_ + 1) % n;
                 if (in.pressed(Btn::Left) || in.pressed(Btn::Right) || in.pressed(Btn::L1) || in.pressed(Btn::R1))
                     lessonsSel_ = (lessonsSel_ + half) % n;  // (the other column)
-                if (in.pressed(Btn::A)) {
+                if (pcHud() && !restartAsk_ && in.pressed(Btn::A)) {  // (the words are beside the list: A opens the rule behind them)
+                    if (lessonSeen(lessonsSel_ + 1) && tutorial::lessonRule(lessonsSel_ + 1))
+                        openRules(rulesref::find(tutorial::lessonRule(lessonsSel_ + 1)), Overlay::Lessons);
+                    break;
+                }
+                if (in.pressed(Btn::A) && !pcHud()) {
                     if (lessonSeen(lessonsSel_ + 1)) {
                         lessonRead_ = lessonsSel_ + 1;
                         lessonAt_ = lastNow_;
@@ -4941,10 +5933,12 @@ private:
             }
             case Overlay::Log: {
                 int total = session_->fogOn() ? int(session_->fogLog().size()) : int(session_->game().log.size());  // (0.89.88)
+                if (pcHud()) total = std::max(total, logTotal_);
                 if (in.pressed(Btn::Up)) logScroll_ = std::min(total, logScroll_ + 1);
                 if (in.pressed(Btn::Down)) logScroll_ = std::max(0, logScroll_ - 1);
                 if (in.pressed(Btn::L1) || in.pressed(Btn::Left)) logScroll_ = std::min(total, logScroll_ + 20);
                 if (in.pressed(Btn::R1) || in.pressed(Btn::Right)) logScroll_ = std::max(0, logScroll_ - 20);
+                if (pcHud() && in.pressed(Btn::X)) logTab_ = (logTab_ + 1) % 6, logScroll_ = 0;  // (the next list)
                 if (in.pressed(Btn::B) || in.pressed(Btn::A) || in.pressed(Btn::Y) || in.pressed(Btn::Menu)) overlay_ = Overlay::None;
                 break;
             }
@@ -5028,7 +6022,411 @@ private:
         }
     }
 
+    int sheetWanted_ = -1;  // (a click on a faction in the players' table: its sheet)
+    // everyone at the table, a row each (board Players)
+    void drawPlayersPc(Canvas& c, const Game& g) {
+        const Rect in = holo::page(c, "Players", tfOn(g) ? "in turn order \xC2\xB7 \xE2\x98\x85 speaker \xC2\xB7 gold crown: the tyrant" : "in turn order \xC2\xB7 \xE2\x98\x85 speaker", 850);
+        const int x0 = in.x + 14, w = in.w - 28;
+        const bool wide = w >= 700;
+        // the columns' middles, as shares of the width right of the names
+        const int nameW = wide ? 210 : 168, rx = x0 + nameW, rw = w - nameW;
+        static const float at[9] = {0.04f, 0.15f, 0.34f, 0.49f, 0.565f, 0.645f, 0.745f, 0.87f, 0.965f};
+        auto cx = [&](int k) { return rx + int(float(rw) * at[k]); };
+        int y = in.y + 10;
+        drawCaps(c, FONT_CAP, x0 + 4, y, "Faction", holo::tintText(), 1.2f);
+        auto head = [&](int k, const std::string& t) { drawCaps(c, FONT_CAP, cx(k) - capsWidth(FONT_CAP, t, wide ? 1.2f : 0.3f) / 2, y, t, holo::tintText(), wide ? 1.2f : 0.3f); };
+        head(0, "VP");
+        head(1, wide ? "Strategy" : "Card");
+        head(2, wide ? "Tactic / fleet / strat" : "T / F / S");
+        icons::draw(c, "trade_good", cx(3) - 7, y - 1, 14);
+        icons::draw(c, "commodity", cx(4) - 7, y - 1, 14);
+        icons::draw(c, "action_card", cx(5) - 7, y - 1, 14);
+        head(6, "Planets");
+        drawResourceIcon(c, cx(7) - 10, y + 6, 15, -1, FONT_XS, false);
+        drawResourceIcon(c, cx(7) + 10, y + 6, 15, -1, FONT_XS, true);
+        icons::draw(c, "propulsion", cx(8) - 7, y - 1, 14);
+        y += 19;
+        const std::vector<int> order = initiativeOrder(g);
+        const int rh = std::min(50, (in.y + in.h - 8 - y) / std::max(1, int(order.size())));
+        const bool arch = archetypesRevealed(g);
+        for (int q : order) {
+            const Player& pl = g.players[size_t(q)];
+            const Rect r{x0 - 4, y, w + 8, rh - 3};
+            const bool me = q == session_->human();
+            if (me) holo::glass(c, r, 1, 0, 230, false);
+            holo::rule(c, x0, x0 + w, y + rh - 2, 40);
+            c.fillRect(r.x, r.y + 1, 4, r.h - 2, pcolor(g, q));
+            hits::addAction(r, [this, q]() { sheetWanted_ = q; });
+            const int mid = r.y + r.h / 2, ty = mid - 8;
+            drawFactionIcon(c, pl.faction, x0 + 5, mid - 13, 26);
+            const bool tyrant = tfOn(g) && q == g.tf.tyrant;
+            const std::string name = fitText(FONT_SMB, playerName(g, q) + (me ? " (you)" : "") + (q == g.speaker ? " \xE2\x98\x85" : ""), nameW - 44 - (tyrant ? 26 : 0));
+            const bool cmd = q < int(leagueNames_.size()) && !leagueNames_[size_t(q)].empty();
+            std::string sub = pl.faction >= 0 && pl.faction < kFactionCount ? kFactions[pl.faction].name : "no faction yet";
+            if (arch && isBot(g, q)) sub = archName(g, q) + (wide ? " \xC2\xB7 " + sub : std::string());
+            if (cmd) sub = leagueNames_[size_t(q)] + (arch && isBot(g, q) ? " \xC2\xB7 " + archName(g, q) : std::string());
+            drawText(c, FONT_SMB, x0 + 38, mid - 15, name, pcolours::readable(pcolor(g, q)));
+            if (tyrant) drawTyrantToken(c, float(x0 + 38 + textWidth(FONT_SMB, name) + 14), float(mid - 14), 22.f, 255, 0);
+            drawText(c, FONT_XS, x0 + 38, mid + 1, fitText(FONT_XS, sub, nameW - 42), cmd ? holo::trim() : theme::dim);
+            auto num = [&](int k, const std::string& t, const FontData& f, uint32_t col) { drawTextAligned(c, f, cx(k) - 40, ty, 80, Align::Center, t, col); };
+            num(0, std::to_string(pl.vp), FONT_MDB, holo::trim());
+            // the strategy cards themselves (faded once played)
+            const int n = int(pl.cards.size()), cw = n > 1 ? 30 : 36;
+            if (!n) num(1, "-", FONT_SM, theme::faint);
+            for (int k = 0; k < n; ++k)
+                cards::strategy(c, pl.cards[size_t(k)], cx(1) - n * (cw + 3) / 2 + k * (cw + 3), mid - cards::strategyHeight(cw) / 2 - (pl.passed ? 5 : 0), cw, 255);
+            if (pl.passed) drawTextAligned(c, FONT_XS, cx(1) - 40, mid + 8, 80, Align::Center, "passed", theme::faint);
+            {  // command tokens in the player's colour, the fleet's ship side up
+                const int vals[3] = {pl.tactic, pl.fleet, pl.strategy};
+                const int sp = wide ? 42 : 34;
+                for (int k = 0; k < 3; ++k) {
+                    const int px = cx(2) + (k - 1) * sp - 9;
+                    cards::commandToken(c, pl.faction, pcolor(g, q), px, mid, wide ? 22 : 17, 255, k == 1);
+                    drawText(c, FONT_SMB, px + (wide ? 14 : 11), ty + 1, std::to_string(vals[k]), theme::text);
+                }
+            }
+            num(3, std::to_string(pl.tradeGoods), FONT_SMB, theme::text);
+            num(4, std::to_string(pl.commodities), FONT_SMB, theme::text);
+            num(5, std::to_string(pl.actionCards.size()), FONT_SMB, theme::text);
+            {  // planets, and how many of each kind
+                int tr[3] = {0, 0, 0};
+                const std::vector<int> mine = controlledPlanets(g, q);
+                for (int p : mine)
+                    for (Trait t : traitsOf(g, p)) tr[t == Trait::Cultural ? 0 : t == Trait::Industrial ? 1 : 2] += t == Trait::Cultural || t == Trait::Industrial || t == Trait::Hazardous ? 1 : 0;
+                if (!wide) num(6, std::to_string(mine.size()), FONT_SMB, theme::text);
+                else {
+                    int px = cx(6) - 38;
+                    px += drawText(c, FONT_SMB, px, ty, std::to_string(mine.size()), theme::text) + 6;
+                    static const Trait kT[3] = {Trait::Cultural, Trait::Industrial, Trait::Hazardous};
+                    for (int k = 0; k < 3; ++k) {
+                        drawTraitIcon(c, kT[k], px, mid - 6, 12);
+                        px += 12 + drawText(c, FONT_XS, px + 13, mid - 6, std::to_string(tr[k]), theme::dim) + 4;
+                    }
+                }
+            }
+            {
+                const std::string a = std::to_string(spendable(g, q, false, false)), b = std::to_string(spendable(g, q, true, false));
+                const int aw = textWidth(FONT_SMB, a), sw = textWidth(FONT_SMB, " / ");
+                drawText(c, FONT_SMB, cx(7) - aw - sw / 2, ty, a, rgb(238, 206, 90));
+                drawText(c, FONT_SMB, cx(7) - sw / 2, ty, " / ", theme::faint);
+                drawText(c, FONT_SMB, cx(7) + sw / 2, ty, b, rgb(120, 200, 250));
+            }
+            num(8, std::to_string(pl.techs.size()), FONT_SMB, theme::text);
+            y += rh;
+        }
+    }
+
+    // the whole game's log with its lists (board Game log)
+    int logTab_ = 0, logShown_ = 0, logTotal_ = 0;
+    std::vector<int> logLines(const Game& g) const {
+        std::vector<int> v;
+        const int me = session_->seat();
+        const std::string mine = me >= 0 ? playerName(g, me) : std::string("?");
+        auto has = [](const std::string& s, std::initializer_list<const char*> words) {
+            for (const char* w : words)
+                if (s.find(w) != std::string::npos) return true;
+            return false;
+        };
+        int head = -1;
+        for (int i = 0; i < int(g.log.size()); ++i) {
+            const std::string& l = g.log[size_t(i)];
+            if (l.rfind("---", 0) == 0 || phaseLine(l)) {  // (a heading only when something of the list follows)
+                if (logTab_ == 0) v.push_back(i);
+                else if (l.rfind("---", 0) == 0) head = i;
+                continue;
+            }
+            bool ok = logTab_ == 0;
+            if (logTab_ == 1) ok = l.find(mine) != std::string::npos;
+            if (logTab_ == 2) ok = has(l, {" hit", "ombat", "destroy", "loses ", "etreat", "ombard", "nvade", "nvasion", "lands ", "anti-fighter", "annon"});
+            if (logTab_ == 3) ok = has(l, {" deal", "offer", "romise", "commodit", "trade agreement", "Trade Agreement", "ceasefire", "Ceasefire"});
+            if (logTab_ == 4) ok = has(l, {" vote", "bstain", "genda", " law", "speaker", "elected", "predict"});
+            if (logTab_ == 5) ok = has(l, {"victory point", "scores", "objective"});
+            if (!ok) continue;
+            if (head >= 0) v.push_back(head), head = -1;
+            v.push_back(i);
+        }
+        return v;
+    }
+    // the rows of the open list: a round's heading, a line in its player's colour, the rest of a long line
+    struct LogRow {
+        std::string text;
+        uint32_t colour;
+        int kind;  // 0 heading, 1 line, 2 the same line going on
+    };
+    std::vector<LogRow> logRows_;
+    std::string logKey_;
+    const std::vector<LogRow>& logRows(const Game& g, int width) {
+        const std::string key = std::to_string(g.log.size()) + "/" + std::to_string(logTab_) + "/" + std::to_string(width) + "/" + (g.log.empty() ? "" : g.log.back());
+        if (key == logKey_) return logRows_;
+        logKey_ = key;
+        logRows_.clear();
+        for (int i : logLines(g)) {
+            const std::string& l = g.log[size_t(i)];
+            if (l.rfind("---", 0) == 0) {
+                const size_t a = l.find_first_not_of("- "), b = l.find_last_not_of("- ");
+                logRows_.push_back(LogRow{a == std::string::npos ? l : l.substr(a, b - a + 1), 0, 0});
+                continue;
+            }
+            uint32_t col = theme::text;
+            if (phaseLine(l)) col = theme::dim;
+            else
+                for (int q = 0; q < g.numPlayers; ++q) {  // (whose name it starts with)
+                    const std::string nm = playerName(g, q);
+                    if (l.compare(0, nm.size(), nm) == 0) {
+                        col = pcolours::readable(pcolor(g, q));
+                        break;
+                    }
+                }
+            int kind = 1;
+            for (const std::string& t : wrapText(FONT_SM, l, width - 12)) logRows_.push_back(LogRow{t, col, kind}), kind = 2;
+        }
+        return logRows_;
+    }
+    static bool phaseLine(const std::string& l) { return l.size() > 6 && l.compare(l.size() - 6, 6, " phase") == 0; }
+    void drawLogPc(Canvas& c, const Game& g) {
+        const Rect in = holo::page(c, "Game log", "the whole game, newest at the bottom", 780);
+        static const char* const kTabs[6] = {"Everything", "Yours", "Combat", "Deals and promises", "Votes", "Scoring"};
+        const int n = 6;
+        float gap = in.w >= 700 ? 1.2f : 0.f;
+        int x = in.x + 12;
+        for (int i = 0; i < n; ++i) {
+            const int w = capsWidth(FONT_CAP, kTabs[i], gap) + (in.w >= 700 ? 20 : 12);
+            const Rect r{x, in.y + 9, w, 21};
+            holo::button(c, r, "", "", i == logTab_ ? holo::Btn_::On : holo::Btn_::Plain);
+            drawCaps(c, FONT_CAP, x + (w - capsWidth(FONT_CAP, kTabs[i], gap)) / 2, r.y + (21 - FONT_CAP.lineHeight) / 2, kTabs[i], i == logTab_ ? theme::text : theme::dim, gap);
+            hits::addAction(r, [this, i]() { logTab_ = i, logScroll_ = 0; });
+            x += w + 5;
+        }
+        const int lh = 16, top = in.y + 38, shown = std::max(1, (in.y + in.h - 6 - top) / lh);
+        const std::vector<LogRow>& rows = logRows(g, in.w - 44);
+        const int total = int(rows.size());
+        logShown_ = shown;
+        logTotal_ = total;
+        logScroll_ = std::max(0, std::min(logScroll_, std::max(0, total - shown)));
+        const int end = total - logScroll_, start = std::max(0, end - shown);
+        int y = top;
+        for (int k = start; k < end; ++k, y += lh) {
+            const LogRow& r = rows[size_t(k)];
+            if (r.kind == 0) holo::label(c, in.x + 14, y + 2, r.text);
+            else drawText(c, FONT_SM, in.x + (r.kind == 2 ? 26 : 14), y, r.text, r.colour);
+        }
+        if (!total) drawTextAligned(c, FONT_SM, in.x, top + 40, in.w, Align::Center, "Nothing of this kind yet.", theme::dim);
+        if (total > shown)
+            drawScrollBar(c, Rect{in.x + in.w - 10, top, 4, shown * lh}, start, shown, total, [this](int dir) { logScroll_ = std::max(0, logScroll_ - dir * std::max(1, logShown_ - 2)); });
+    }
+
+    // what the others did since your last turn (board Since your last turn): what was aimed at you on the left, the rest on the right
+    void drawRecapPc(Canvas& c, const Game& g) {
+        const Rect in = holo::page(c, "Since your last turn", recap_.round > 0 ? "round " + std::to_string(recap_.round) : std::string("the game has just begun"), 830);
+        const int foot = 24, gap = 24, colW = (in.w - 28 - gap) / 2;
+        std::vector<recap::Row> all = recap::rows(g, recap_, colW - 12), left, right;
+        size_t k = 0;
+        if (!all.empty() && all[0].kind == 0 && !recap_.aimed.empty()) {
+            left.push_back(all[k++]);
+            while (k < all.size() && all[k].kind == 2) left.push_back(all[k++]);
+        }
+        right.assign(all.begin() + long(k), all.end());
+        recapRows_ = right;
+        const int top = in.y + 10, bottom = in.y + in.h - foot;
+        auto rowH = [](const recap::Row& w) { return w.kind == 0 ? 20 : w.kind == 1 ? 23 : 16; };
+        auto column = [&](const std::vector<recap::Row>& rows, int from, int x) {
+            int y = top, shown = 0;
+            for (size_t i = size_t(from); i < rows.size(); ++i) {
+                const recap::Row& r = rows[i];
+                if (y + rowH(r) > bottom) break;
+                if (r.kind == 0) {
+                    drawCaps(c, FONT_CAP, x, y + 2, r.text, r.colour, 1.5f);
+                } else if (r.kind == 1) {
+                    if (r.player >= 0 && r.player < g.numPlayers) drawFactionIcon(c, g.players[size_t(r.player)].faction, x, y + 3, 17);
+                    drawText(c, FONT_SMB, x + 23, y + 4, r.text, r.colour);
+                } else {
+                    const uint32_t mark = r.player >= 0 ? pcolor(g, r.player) : holo::tint();
+                    const bool more = i + 1 < rows.size() && rows[i + 1].cont && y + 32 <= bottom;
+                    c.fillRect(x, r.cont ? y : y + 1, 3, more ? 16 : 13, mark, r.player >= 0 ? 255 : 110);
+                    drawText(c, FONT_SM, x + 10, y, r.text, theme::text);
+                }
+                y += rowH(r);
+                ++shown;
+            }
+            return shown;
+        };
+        const int lx = in.x + 14, rx = lx + colW + gap;
+        if (left.empty()) {
+            holo::label(c, lx, top + 2, "Aimed at you");
+            drawText(c, FONT_SM, lx, top + 22, "Nothing was aimed at you.", theme::dim);
+        } else {
+            column(left, 0, lx);
+        }
+        c.vline(lx + colW + gap / 2, top, bottom, theme::border, 160);
+        recapScroll_ = std::max(0, std::min(recapScroll_, int(right.size()) - 1));
+        recapShown_ = column(right, recapScroll_, rx);
+        if (right.empty()) drawText(c, FONT_SM, rx, top + 4, "Nothing else happened that you missed.", theme::dim);
+        if (recapShown_ < int(right.size())) drawScrollBar(c, Rect{in.x + in.w - 9, top, 4, bottom - top}, recapScroll_, std::max(1, recapShown_), int(right.size()));
+        static const char* const kModes[4] = {"never", "when you continue a game", "when it concerns you", "every turn"};
+        drawText(c, FONT_XS, lx, in.y + in.h - 18, std::string("Opens by itself: ") + kModes[std::max(0, std::min(3, recapMode_))] + " (Options > Game)", theme::faint);
+    }
+
+    // the end (board Game over): the winner's emblem, the name in the title's colours, the standings
+    void drawGameOverPc(Canvas& c, const Game& g) {
+        const int W = c.width(), w = g.winner;
+        c.fillRect(0, 24, W, 456, rgb(0, 0, 0), 165);
+        hits::addBlock(Rect{0, 0, W, 452});
+        const float cx = float(W) / 2.f;
+        const uint32_t wc = w >= 0 ? pcolor(g, w) : holo::trim();
+        const float pulse = 0.5f + 0.5f * std::sin(float(lastNow_ % 3000U) / 3000.f * 6.2831853f);
+        for (int k = 6; k >= 1; --k) c.fillCircle(cx, 76.f, 32.f + float(k) * (3.f + pulse), k > 3 ? wc : holo::trim(), 16);
+        c.fillCircle(cx, 76.f, 33.f, rgb(6, 9, 16));
+        c.ring(cx, 76.f, 33.f, 2.f, holo::trim());
+        if (w >= 0) drawFactionIcon(c, g.players[size_t(w)].faction, int(cx) - 25, 51, 50);
+        const std::string title = w >= 0 ? (w == session_->human() ? "Victory" : playerName(g, w) + " wins") : "Game over";
+        const int tw = capsWidth(FONT_XL, title, 3.f);
+        holo::gradient(c, FONT_XL, int(cx) - tw / 2, 114, title, 3.f, 5, 22);
+        drawTextAligned(c, FONT_SM, 0, 150, W, Align::Center, "Round " + std::to_string(g.round) + (w >= 0 ? " \xC2\xB7 " + std::to_string(g.players[size_t(w)].vp) + " victory points" : ""), theme::dim);
+        std::vector<int> order;
+        for (int q = 0; q < g.numPlayers; ++q) order.push_back(q);
+        std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return g.players[size_t(a)].vp > g.players[size_t(b)].vp; });
+        const int n = int(order.size()), rh = std::min(32, 222 / std::max(1, n)), h = holo::kCapH + n * rh + 10, bw = 460;
+        const Rect in = holo::window(c, Rect{(W - bw) / 2, 176, bw, h}, "Final standings", "victory points");
+        int y = in.y + 5, place = 0;
+        for (int q : order) {
+            const Rect r{in.x + 8, y, in.w - 16, rh - 2};
+            const bool won = q == w;
+            if (won) c.fillRect(r.x, r.y, r.w, r.h, holo::trim(), 46);
+            c.fillRect(r.x, r.y, 4, r.h, pcolor(g, q));
+            const int ty = r.y + (r.h - FONT_MDB.lineHeight) / 2;
+            drawTextAligned(c, FONT_SMB, r.x + 8, ty + 2, 22, Align::Center, std::to_string(++place), theme::dim);
+            drawFactionIcon(c, g.players[size_t(q)].faction, r.x + 38, r.y + r.h / 2 - 11, 22);
+            int x = r.x + 68;
+            x += drawText(c, FONT_MDB, x, ty, playerName(g, q) + (q == session_->human() ? " (you)" : ""), won ? theme::text : pcolours::readable(pcolor(g, q))) + 8;
+            std::string note = q < int(leagueNames_.size()) ? leagueNames_[size_t(q)] : std::string();
+            if (won) note += std::string(note.empty() ? "" : " \xC2\xB7 ") + "winner";
+            if (!note.empty()) drawText(c, FONT_XS, x, ty + 5, fitText(FONT_XS, note, r.x + r.w - 50 - x), theme::dim);
+            drawTextAligned(c, FONT_MDB, r.x, ty, r.w - 14, Align::Right, std::to_string(g.players[size_t(q)].vp), won ? holo::trim() : theme::text);
+            y += rh;
+        }
+    }
+
+    // the game menu (board Game menu): the screens on the left, the quick settings on the right, Save and quit
+    void drawMenuPc(Canvas& c, const std::vector<MenuItem>& items, const std::vector<int>& ids) {
+        const int n = int(items.size());
+        int nl = 0, nr = 0;
+        auto setting = [](int id) { return id >= 11 && id <= 16; };
+        for (int id : ids)
+            if (setting(id)) ++nr;
+            else if (id != 17) ++nl;
+        const int rh = nl > 13 ? 21 : 24, w = 564, h = holo::kCapH + 34 + std::max(nl * rh, nr * 24 + 96) + 34;
+        const Rect in = holo::window(c, Rect{(640 - w) / 2, std::max(32, 236 - h / 2), w, h}, "Game menu", session_->online() ? "" : "the computer players wait while this is open");
+        hits::addBlock(Rect{-200, 0, 1200, 452});
+        const int lw = 262, lx = in.x + 14, rx = lx + lw + 24, rw = in.x + in.w - 14 - rx;
+        holo::label(c, lx, in.y + 9, "The game", true);
+        holo::label(c, rx, in.y + 9, "Quick settings", true);
+        int ly = in.y + 28, ry = in.y + 28;
+        for (int i = 0; i < n; ++i) {
+            const int id = ids[size_t(i)];
+            const bool sel = i == menuSel_;
+            if (id == 17) {
+                const Rect b{rx, in.y + in.h - 68, rw, 34};
+                holo::button(c, b, items[size_t(i)].label, sel ? "A" : "", sel ? holo::Btn_::Primary : holo::Btn_::On, true);
+                hits::add(b, [this, i]() { menuSel_ = i; });
+                continue;
+            }
+            if (setting(id)) {
+                const Rect r{rx, ry, rw, 23};
+                if (sel) holo::row(c, r);
+                hits::add(r, [this, i]() { menuSel_ = i; });
+                const std::string& l = items[size_t(i)].label;
+                const size_t colon = l.find(": ");
+                const std::string name = l.substr(0, colon), val = colon == std::string::npos ? "" : l.substr(colon + 2);
+                drawText(c, FONT_SM, r.x + 8, r.y + 3, name, sel ? theme::text : rgb(200, 210, 222));
+                if (id >= 15) {  // (a volume: its bar)
+                    const int v = id == 15 ? audio::musicVolume() : audio::soundVolume();
+                    for (int k = 0; k < 10; ++k) c.fillRect(r.x + r.w - 8 - (10 - k) * 8, r.y + 7, 6, 9, k < v ? holo::tint() : theme::border, k < v ? 255 : 150);
+                    drawTextAligned(c, FONT_SMB, r.x, r.y + 3, r.w - 96, Align::Right, v ? std::to_string(v) : std::string("Off"), theme::text);
+                } else {
+                    drawTextAligned(c, FONT_SMB, r.x, r.y + 3, r.w - 8, Align::Right, sel ? "\xE2\x97\x80 " + val + " \xE2\x96\xB6" : val, holo::tintText());
+                }
+                ry += 24;
+                continue;
+            }
+            const Rect r{lx, ly, lw, rh - 1};
+            if (sel) holo::row(c, r);
+            hits::add(r, [this, i]() { menuSel_ = i; });
+            const std::string& t = items[size_t(i)].label;
+            const float gap = capsWidth(FONT_CAPB, t, 1.4f) > lw - 50 ? 0.5f : 1.4f;
+            drawCaps(c, FONT_CAPB, r.x + 10, r.y + (r.h - FONT_CAPB.lineHeight) / 2, t, sel ? theme::text : rgb(200, 210, 222), gap);
+            const char* key = id == 0 ? "MENU" : id == 1 ? "KEY-NEGO" : id == 2 ? "X" : id == 5 ? "KEY-SHEET" : id == 9 ? "SELECT" : id == 10 ? "Y" : id == 22 ? "KEY-RULES" : nullptr;
+            if (key && (std::strncmp(key, "KEY-", 4) || keyboardKeys())) drawTextAligned(c, FONT_XS, r.x, r.y + (r.h - FONT_XS.lineHeight) / 2, r.w - 9, Align::Right, keyLabel(key), holo::tintText());
+            ly += rh;
+        }
+        const std::vector<std::string> lines = wrapText(FONT_XS, items[size_t(menuSel_)].detail, in.w - 28);
+        if (!lines.empty()) drawTextAligned(c, FONT_XS, in.x, in.y + in.h - 21, in.w, Align::Center, fitText(FONT_XS, lines[0] + (lines.size() > 1 ? " " + lines[1] : ""), in.w - 20), theme::dim);
+        drawHintBar(c, {{"\xE2\x86\x91\xE2\x86\x93", "Choose"}, {"A", "Open"}, {"\xE2\x97\x80\xE2\x96\xB6", "Change"}, {"B", "Back to the game"}});
+    }
+
+    // (the PC interface) the screens laid out for the whole width of the 480-unit layer; true when it drew the open one
+    bool drawOverlayPc(Canvas& c, const Game& g) {
+        if (!pcHud()) return false;
+        if (overlay_ != Overlay::Objectives && overlay_ != Overlay::Players && overlay_ != Overlay::Log && overlay_ != Overlay::Recap && overlay_ != Overlay::GameOver && overlay_ != Overlay::Summary && overlay_ != Overlay::Lessons) return false;
+        if (overlay_ == Overlay::Log && session_->fogOn()) return false;
+        const int ox = c.viewX(), vw = c.width(), oh = hits::origin();
+        const Rect clip = c.clip();
+        if (!holo::embedded()) {
+            c.setView(0, c.fullWidth());
+            c.resetClip();
+            hits::origin() = 0;
+        }
+        std::vector<std::pair<std::string, std::string>> hints;
+        switch (overlay_) {
+            case Overlay::Objectives:
+                drawObjectivesPc(c, g);
+                hints = {{"D-PAD", "Choose a card"}, {"B", "Back"}};
+                break;
+            case Overlay::Players:
+                drawPlayersPc(c, g);
+                hints = {{"B", "Back"}};
+                break;
+            case Overlay::Log:
+                drawLogPc(c, g);
+                hints = {{"\xE2\x86\x91\xE2\x86\x93", "Scroll"}, {"L1/R1", "Page"}, {"X", "Next list"}, {"B", "Back"}};
+                break;
+            case Overlay::Lessons:
+                drawLessonsPc(c);
+                if (restartAsk_) hints = {{"A", "Restart the round"}, {"B", "No"}};
+                else {
+                    hints = {{"D-PAD", "Choose"}};
+                    if (lessonSeen(lessonsSel_ + 1) && tutorial::lessonRule(lessonsSel_ + 1)) hints.push_back({"A", "Why? (its rule)"});
+                    hints.push_back({"X", lessonsOff_ ? "Lessons on" : "Lessons off"});
+                    hints.push_back({"START", "Restart round"});
+                    hints.push_back({"B", "Back"});
+                }
+                break;
+            case Overlay::Recap:
+                drawRecapPc(c, g);
+                if (!recap_.steps.empty()) hints.push_back({"A", "Replay on the map"});
+                if (recapShown_ < int(recapRows_.size())) hints.push_back({"\xE2\x86\x91\xE2\x86\x93", "Scroll"});
+                hints.push_back({"B", "To the game"});
+                break;
+            case Overlay::GameOver:
+                drawGameOverPc(c, g);
+                hints = {{"A", summaryAvailable() ? "The game's story" : session_->league().empty() ? "Back to the title" : "The league results"}, {"MENU", "Leave"}};
+                break;
+            case Overlay::Summary:
+                recap::drawSummary(c, g, summary_, summaryPage_, session_->human());
+                hints = {{"\xE2\x97\x80\xE2\x96\xB6", summaryPage_ == 0 ? "The players" : "The story"}, {"A", "Done"}};
+                break;
+            default: break;
+        }
+        drawHintBar(c, hints);
+        if (!holo::embedded()) {
+            c.setView(ox, vw);
+            c.setClip(clip);
+            hits::origin() = oh;
+        }
+        return true;
+    }
+
     void drawOverlay(App&, Canvas& c, const Game& g) {
+        if (drawOverlayPc(c, g)) return;
         if (overlay_ == Overlay::Replay) {  // (0.91.37) the map stays in full view: only the caption over it
             recap::drawReplayCaption(c, g, recap_, replayStep_, lastNow_);
             return;
@@ -5062,13 +6460,20 @@ private:
         const std::vector<std::string>& m = quickMessages();
         const std::vector<std::string>& log = session_->chatLog();
         const int histN = 6;
-        Rect r{130, 24, 380, 54 + histN * 15 + 14 + int(m.size() + 1) * 24};
-        drawPanel(c, r, theme::panel, theme::gold, 10);
-        drawTextAligned(c, FONT_MDB, r.x, r.y + 8, r.w, Align::Center, "Chat", theme::gold);
-        drawTextAligned(c, FONT_XS, r.x, r.y + 28, r.w, Align::Center, "Everyone in the game sees it", theme::faint);
+        const bool pc = pcHud();
+        Rect r{130, pc ? 34 : 24, 380, 54 + histN * 15 + 14 + int(m.size() + 1) * 24 - (pc ? 14 : 0)};
+        if (pc) {
+            holo::window(c, r, "Chat", "everyone in the game sees it");
+            r.y -= 14;  // (the rest as before, under a lower head)
+        } else {
+            drawPanel(c, r, theme::panel, theme::gold, 10);
+            drawTextAligned(c, FONT_MDB, r.x, r.y + 8, r.w, Align::Center, "Chat", theme::gold);
+            drawTextAligned(c, FONT_XS, r.x, r.y + 28, r.w, Align::Center, "Everyone in the game sees it", theme::faint);
+        }
         // the talk so far (the last few)
         const Rect h{r.x + 10, r.y + 44, r.w - 20, histN * 15 + 8};
-        c.fillRoundRect(h.x, h.y, h.w, h.h, 6, rgb(8, 10, 18), 220);
+        if (pc) c.fillRect(h.x, h.y, h.w, h.h, rgb(5, 9, 15), 190), c.frameRect(h.x, h.y, h.w, h.h, theme::border, 1);
+        else c.fillRoundRect(h.x, h.y, h.w, h.h, 6, rgb(8, 10, 18), 220);
         if (log.empty()) drawTextAligned(c, FONT_XS, h.x, h.y + h.h / 2 - 6, h.w, Align::Center, "No messages yet", theme::faint);
         int ly = h.y + 4;
         for (size_t i = log.size() > size_t(histN) ? log.size() - size_t(histN) : 0; i < log.size(); ++i) {
@@ -5080,7 +6485,8 @@ private:
         for (size_t i = 0; i <= m.size(); ++i) {
             const bool sel = int(i) == chatSel_;
             hits::add(Rect{r.x + 8, y - 3, r.w - 16, 22}, [this, i]() { chatSel_ = int(i); });
-            if (sel) c.fillRoundRect(r.x + 8, y - 3, r.w - 16, 22, 6, theme::panelHi);
+            if (sel && pc) holo::row(c, Rect{r.x + 8, y - 3, r.w - 16, 22});
+            else if (sel) c.fillRoundRect(r.x + 8, y - 3, r.w - 16, 22, 6, theme::panelHi);
             if (i == 0) drawText(c, FONT_SMB, r.x + 22, y, "Type a message...", sel ? theme::gold : rgb(200, 170, 90));
             else drawText(c, FONT_SMB, r.x + 22, y, m[i - 1], sel ? theme::text : theme::dim);
             y += 24;
@@ -5098,7 +6504,7 @@ private:
     }
     int firstWebPick() const {
         const Game& g = session_->game();
-        FactionWeb w = factionWebLayout(g, kWebArea, session_->seat());
+        FactionWeb w = factionWebLayout(g, webArea(), session_->seat());
         std::vector<bool> ok = webAllowed();
         int best = -1;
         float bd = 1e9f;
@@ -5145,6 +6551,8 @@ private:
         const Game& g = session_->game();
         if (in.pressed(Btn::B) || in.pressed(Btn::Menu)) {
             menuWeb_ = false;
+            if (webDirect_) overlay_ = Overlay::None;  // (opened with its own key or button: back to the game, not to the menu)
+            webDirect_ = false;
             return;
         }
         int dx = 0, dy = 0;
@@ -5152,7 +6560,7 @@ private:
         if (in.pressed(Btn::Right)) dx = 1;
         if (in.pressed(Btn::Up)) dy = -1;
         if (in.pressed(Btn::Down)) dy = 1;
-        if (dx || dy) webSel_ = webStep(factionWebLayout(g, kWebArea, session_->seat()), webSel_, dx, dy, webAllowed());
+        if (dx || dy) webSel_ = webStep(factionWebLayout(g, webArea(), session_->seat()), webSel_, dx, dy, webAllowed());
         if (in.pressed(Btn::A)) {
             std::string why;
             if (!offerFromMenu(webSel_, &why)) {
@@ -5179,14 +6587,34 @@ private:
         }
     }
 
+    static Rect webArea() { return pcHud() ? negotiationsWebArea() : kWebArea; }
     void drawMenuOverlay(Canvas& c, const Game& g, uint32_t now) {
+        if (pcHud() && menuWeb_) {  // (board Negotiations) a window of its own over the map
+            const FactionWeb w = factionWebLayout(g, webArea(), session_->seat());
+            const std::vector<bool> ok = webAllowed();
+            std::string why;
+            const bool can = offerFromMenu(webSel_, &why);
+            hits::addBlock(Rect{-200, 0, 1200, 452});
+            drawNegotiationsPc(c, g, w, session_->seat(), webSel_, &ok, now, "Negotiations", "deals don't use your action", can,
+                               !webMsg_.empty() ? webMsg_ : can ? std::string() : why, !webMsg_.empty());
+            for (int q = 0; q < w.n && factionsChosen(g); ++q)
+                if (q != session_->seat() && q < int(ok.size()) && ok[size_t(q)])
+                    hits::add(Rect{int(w.x[q]) - 27, int(w.y[q]) - 27, 54, 54}, [this, q]() {
+                        if (webSel_ != q) webMsg_.clear();
+                        webSel_ = q;
+                    });
+            drawHintBar(c, {{"D-PAD", "Choose"}, {"A", "Make an offer"}, {"B", "Back"}});
+            return;
+        }
         // the negotiations web takes the map's place; the side panel and hint bar are covered too
-        c.fillRect(0, kTopH, 640, 480 - kTopH, rgb(5, 8, 16));
-        c.vline(kMapW + 1, kTopH, hintY() - 1, theme::border);
-        drawText(c, FONT_LG, 12, kTopH + 6, "Negotiations", menuWeb_ ? theme::gold : theme::dim);
-        drawTextAligned(c, FONT_XS, 0, kTopH + 14, kMapW - 12, Align::Right,
+        const bool plain = pcHud() && !menuWeb_;  // (the PC interface: the menu is a window of its own)
+        if (!plain) {
+        c.fillRect(0, topH(), 640, 480 - topH(), rgb(5, 8, 16));
+        c.vline(kMapW + 1, topH(), hintY() - 1, theme::border);
+        drawText(c, FONT_LG, 12, topH() + 6, "Negotiations", menuWeb_ ? theme::gold : theme::dim);
+        drawTextAligned(c, FONT_XS, 0, topH() + 14, kMapW - 12, Align::Right,
                         menuWeb_ ? "choose a faction" : "Negotiations (right) to choose a faction", theme::faint);
-        FactionWeb w = factionWebLayout(g, kWebArea, session_->seat());
+        FactionWeb w = factionWebLayout(g, webArea(), session_->seat());
         std::vector<bool> ok = webAllowed();
         drawFactionWeb(c, g, w, session_->seat(), menuWeb_ ? webSel_ : -1, now, &ok);
         for (int q = 0; q < w.n && factionsChosen(g); ++q)  // the mouse (0.28.0): point at a faction, click to make an offer
@@ -5198,14 +6626,15 @@ private:
                 else hits::addAction(
                     r,
                     [this, q]() {
-                        menuWeb_ = true;
+                        menuWeb_ = true, webDirect_ = false;
                         webSel_ = q;
                         webMsg_.clear();
                     },
                     hits::Light::Round);
             }
-        drawWebLegend(c, 12, hintY() - 20);
-        const Rect right{kMapW + 6, kTopH + 2, 640 - kMapW - 10, hintY() - kTopH - 6};
+        drawWebLegend(c, 12, hintY() - 20, topH() + 34);
+        }
+        const Rect right{kMapW + 6, topH() + 2, 640 - kMapW - 10, hintY() - topH() - 6};
         if (menuWeb_) {
             Rect pr = right;
             pr.h -= 62;
@@ -5225,8 +6654,10 @@ private:
             drawHintBar(c, {{"D-PAD", "Choose"}, {"A", "Make an offer"}, {"B", "Back"}});
             return;
         }
-        drawPanel(c, right, theme::panel, theme::gold, 10);
-        drawTextAligned(c, FONT_MDB, right.x, right.y + 6, right.w, Align::Center, "Game menu", theme::gold);
+        if (!plain) {
+            drawPanel(c, right, theme::panel, theme::gold, 10);
+            drawTextAligned(c, FONT_MDB, right.x, right.y + 6, right.w, Align::Center, "Game menu", theme::gold);
+        }
         std::string speed = std::string("AI speed: ") + kSpeedNames[std::max(0, std::min(3, speed_))];
         // (0.26.0, owner: Negotiations, Objectives, Laws, Your cards, Faction sheet, Units,
         // Technology, Planets, Players from the top; the cases in updateOverlay follow)
@@ -5278,6 +6709,10 @@ private:
             items = rows;
         }
         if (menuSel_ >= int(items.size())) menuSel_ = 0;
+        if (plain) {
+            drawMenuPc(c, items, menuIds());
+            return;
+        }
         const int pitch = items.size() > 20 ? 17 : items.size() > 19 ? 18 : items.size() > 18 ? 19 : 20;  // (19 rows fit at 19 units; 20 at 18; 21 at 17)
         int y = right.y + 28;
         for (size_t i = 0; i < items.size(); ++i) {
@@ -5436,7 +6871,188 @@ private:
         int k = col < 6 ? col : col - 6;
         return k < int(v.size()) ? v[k] : ObjSlot{-1, col < 6 ? row + 1 : 3, col >= 6 && row == 1};
     }
+    // ---- the PC interface (the approved board): the race along the top, both stages, your secrets and everyone's scored ones, the
+    // chosen card large on the right
+    struct ObjCell {
+        ObjSlot s;
+        Rect r;
+    };
+    std::vector<ObjCell> objCells_;
+    int objSel_ = 0;
+    void drawObjCell(Canvas& c, const Game& g, const ObjSlot& s, Rect r, bool sel) {
+        const int h = session_->seat();
+        if (s.objective >= 0) cards::objectiveFull(c, s.objective, r);
+        else if (s.kind == 3) {
+            c.frameRect(r.x, r.y, r.w, r.h, theme::border, 1, 150);
+            drawTextAligned(c, FONT_XS, r.x, r.y + r.h / 2 - 7, r.w, Align::Center, "empty", theme::faint);
+        } else cards::objectiveBack(c, s.kind, r);
+        if (sel) c.frameRect(r.x - 3, r.y - 3, r.w + 6, r.h + 6, mix(holo::tint(), rgb(255, 255, 255), 110), 2);
+        // under it: who has scored it, or what it is
+        const int uy = r.y + r.h + 3;
+        std::string word;
+        uint32_t wc = theme::dim;
+        if (s.special == 1) word = "Oracle AI", wc = rgb(140, 225, 255);
+        else if (s.special == 2) word = "contract", wc = pcolours::readable(pcolor(g, s.owner));
+        else if (s.scoredSecret) word = "scored", wc = theme::green;
+        else if (h >= 0 && s.objective >= 0 && s.special != 3 && !hasScored(g, h, s.objective) && meetsObjective(g, h, s.objective)) word = "READY", wc = rgb(123, 224, 143);
+        else if (s.kind == 3 && s.objective >= 0 && s.special != 3 && !publicSecret(g, s)) word = "held";
+        int dots = 0;
+        if (s.objective >= 0 && s.special != 3 && !s.scoredSecret && (s.kind != 3 || publicSecret(g, s)))
+            for (int q = 0; q < g.numPlayers; ++q) dots += hasScored(g, q, s.objective) ? 1 : 0;
+        const int ww = word.empty() ? 0 : textWidth(FONT_XS, word), dw = dots * 8;
+        int x = r.x + (r.w - ww - dw - (ww && dw ? 5 : 0)) / 2;
+        for (int q = 0; q < g.numPlayers && dots; ++q)
+            if (hasScored(g, q, s.objective)) c.fillCircle(float(x + 4), float(uy + 5), 3.2f, pcolor(g, q)), x += 8;
+        if (ww) drawText(c, FONT_XS, x + (dw ? 5 : 0), uy - 1, word, wc);
+        if (s.special == 3 && s.owner >= 0) {  // (whose scored secret)
+            drawFactionIcon(c, g.players[size_t(s.owner)].faction, r.x, uy - 1, 13);
+            drawText(c, FONT_XS, r.x + 16, uy - 1, fitText(FONT_XS, playerName(g, s.owner), r.w - 12), pcolours::readable(pcolor(g, s.owner)));
+        }
+    }
+    void drawObjectivesPc(Canvas& c, const Game& g) {
+        const Rect in = holo::page(c, "Objectives", "scored in the status phase: one public and one secret each round", 860);
+        const int me = session_->seat(), sw = in.w >= 780 ? 236 : in.w >= 700 ? 214 : 190;
+        const Rect side{in.x + in.w - sw - 10, in.y + 8, sw, in.h - 16};
+        const int x0 = in.x + 14, w = side.x - 16 - x0;
+        int y = in.y + 8;
+        // the race: a disc for each player on the line to the goal
+        holo::label(c, x0, y, "Victory points \xC2\xB7 first to " + std::to_string(g.vpGoal), true);
+        const int goal = std::max(1, int(g.vpGoal)), ly = y + 27;
+        const float step = float(w - 24) / float(goal), lx = float(x0 + 8);
+        c.fillRect(x0 + 8, ly, w - 24, 2, theme::border);
+        for (int v = 0; v <= goal; ++v) {
+            const float px = lx + step * float(v);
+            c.fillRect(int(px), ly - 3, 1, 8, v == goal ? holo::trim() : theme::dim, 180);
+            drawTextAligned(c, FONT_XS, int(px) - 12, ly + 10, 24, Align::Center, std::to_string(v), v == goal ? holo::trim() : theme::dim);
+        }
+        for (int v = 0; v <= goal; ++v) {
+            std::vector<int> at;
+            for (int q = 0; q < g.numPlayers; ++q)
+                if (!g.players[size_t(q)].eliminated && std::max(0, std::min(goal, int(g.players[size_t(q)].vp))) == v) at.push_back(q);
+            const int n = int(at.size());
+            const float gap = n > 1 ? std::min(12.f, (step - 10.f) / float(n - 1) + 4.f) : 0.f;
+            for (int k = 0; k < n; ++k) {
+                const int q = at[size_t(k)];
+                const float px = lx + step * float(v) + (float(k) - float(n - 1) / 2.f) * gap, py = float(ly) + 1.f;
+                c.fillCircle(px, py, 7.6f, rgb(8, 12, 20));
+                c.fillCircle(px, py, 6.6f, shade(pcolor(g, q), q == me ? 0.75f : 0.5f));
+                c.ring(px, py, 6.8f, q == me ? 2.2f : 1.4f, q == me ? rgb(255, 255, 255) : pcolor(g, q));
+                drawFactionIcon(c, g.players[size_t(q)].faction, int(px - 4.5f), int(py - 4.5f), 9);
+            }
+        }
+        y += 52;
+        // the rows
+        const int lab = 15, under = 15, ch = std::min(96, (in.y + in.h - 6 - y) / 3 - lab - under), cw = ch * 2 / 3, gap = std::min(10, (w - 6 * cw) / 6);
+        std::vector<ObjCell> cells;
+        auto row = [&](const std::vector<ObjSlot>& v, int x, int ry, int room) {
+            const int n = int(v.size());
+            const int adv = n > 1 ? std::min(cw + gap, (room - cw) / (n - 1)) : cw + gap;
+            for (int k = 0; k < n; ++k) cells.push_back({v[size_t(k)], Rect{x + k * adv, ry + lab, cw, ch}});
+            return x + (n ? (n - 1) * adv + cw : 0);
+        };
+        static const char* const kRow[2] = {"Stage I \xC2\xB7 1 point", "Stage II \xC2\xB7 2 points"};
+        for (int k = 0; k < 2; ++k) {
+            drawCaps(c, FONT_CAP, x0, y, kRow[k], k ? rgb(110, 178, 255) : rgb(240, 165, 80), 1.4f);
+            row(objectiveRow(g, k), x0, y, w);
+            y += lab + ch + under;
+        }
+        {
+            std::vector<ObjSlot> mine, theirs;
+            if (me >= 0 && !othersView_)
+                for (int k = 2; k < 4; ++k)
+                    for (const ObjSlot& s : objectiveRow(g, k))
+                        if (s.objective >= 0) mine.push_back(s);
+            if (me >= 0 && !othersView_ && mine.empty()) mine.push_back(ObjSlot{-1, 3, false});
+            for (const auto& p : othersSecrets(g)) theirs.push_back(ObjSlot{p.first, 3, false, 3, p.second});
+            int x = x0;
+            if (!mine.empty()) {
+                const int room = theirs.empty() ? w : std::max(w / 3, std::min(w * 2 / 3, int(mine.size()) * (cw + gap)));
+                drawCaps(c, FONT_CAP, x, y, "Your secrets", rgb(244, 120, 108), 1.4f);
+                x = std::max(row(mine, x, y, room), x0 + capsWidth(FONT_CAP, "Your secrets", 1.4f)) + 22;
+            }
+            drawCaps(c, FONT_CAP, x, y, "Others' scored secrets", rgb(244, 120, 108), 1.4f);
+            if (theirs.empty()) drawText(c, FONT_XS, x, y + lab + 6, "none yet - they are public once scored", theme::faint);
+            else row(theirs, x, y, x0 + w - x);
+        }
+        objCells_ = cells;
+        const int n = int(cells.size());
+        objSel_ = n ? std::max(0, std::min(n - 1, objSel_)) : 0;
+        for (int i = 0; i < n; ++i) {
+            if (i == objSel_) continue;
+            drawObjCell(c, g, cells[size_t(i)].s, cells[size_t(i)].r, false);
+            hits::addAction(cells[size_t(i)].r, [this, i]() { objSel_ = i; }, hits::Light::None);
+        }
+        c.vline(side.x - 8, side.y, side.y + side.h, theme::border, 160);
+        if (!n) return;
+        const ObjSlot s = cells[size_t(objSel_)].s;
+        drawObjCell(c, g, s, cells[size_t(objSel_)].r, true);
+        // the chosen card, large, and what it means for you
+        int sy = side.y;
+        const Rect box{side.x, side.y, side.w, side.h * 58 / 100};
+        const int tw = side.w;
+        auto words = [&](const FontData& f, const std::string& t, uint32_t col, int after) {
+            for (const std::string& l : wrapText(f, t, tw)) {
+                if (sy + f.lineHeight > side.y + side.h) return;
+                drawText(c, f, side.x, sy, l, col);
+                sy += f.lineHeight;
+            }
+            sy += after;
+        };
+        if (s.objective >= 0) {
+            const ObjectiveDef& d = kObjectives[s.objective];
+            bool wordsOn = true;
+            if (artcard::has(artcard::Kind::Objective, s.objective)) {
+                Rect r = artcard::fit(artcard::Kind::Objective, box);
+                wordsOn = artcard::draw(c, artcard::Kind::Objective, s.objective, r, lastNow_, 255, 2);
+            } else {
+                const int bw = std::min(side.w, box.h * 2 / 3);
+                cards::objective(c, s.objective, Rect{side.x + (side.w - bw) / 2, side.y, bw, bw * 3 / 2});
+            }
+            (void)wordsOn;
+            sy = box.y + box.h + 9;
+            words(FONT_MDB, d.name, theme::text, 1);
+            words(FONT_SM, objectiveSummary(s.objective), rgb(212, 222, 234), 3);
+            std::string kind = d.kind == 1 ? "Stage I" : d.kind == 2 ? "Stage II" : "Secret";
+            kind += " \xC2\xB7 " + std::to_string(d.points) + (d.points == 1 ? " point" : " points") + (d.phase == ObjPhase::Action ? " \xC2\xB7 scores the moment it happens" : "");
+            words(FONT_XS, kind, d.kind == 1 ? rgb(240, 165, 80) : d.kind == 2 ? rgb(110, 178, 255) : rgb(244, 120, 108), 2);
+            if (me >= 0 && s.special != 3 && s.special != 1) {
+                if (hasScored(g, me, s.objective)) words(FONT_SMB, "You have scored this.", theme::green, 2);
+                else if (meetsObjective(g, me, s.objective)) words(FONT_SMB, d.phase == ObjPhase::Action ? "You can score this now." : "You qualify: score it in the status phase.", rgb(123, 224, 143), 2);
+                else words(FONT_SM, "You don't qualify yet.", theme::dim, 2);
+            }
+            if (s.special == 1) words(FONT_XS, "Oracle AI: the next objective of this stage - only you can see it.", rgb(140, 225, 255), 2);
+            else if (s.special == 2 && s.owner >= 0) words(FONT_XS, playerName(g, s.owner) + " holds it as a contract (Turra Sveyar): scored like a public objective.", theme::dim, 2);
+            else if (s.special == 3 && s.owner >= 0 && me >= 0 && meetsObjective(g, me, s.objective) && (isFaction(g, me, "firmament") || isFaction(g, me, "obsidian")))
+                words(FONT_XS, "You meet it too: Plots Within Plots can score it for you.", theme::cyan, 2);
+            if (d.kind != 3 || s.scoredSecret || publicSecret(g, s)) {
+                std::string who;
+                for (int q = 0; q < g.numPlayers; ++q)
+                    if (hasScored(g, q, s.objective)) who += (who.empty() ? "" : ", ") + playerName(g, q);
+                words(FONT_XS, "Scored by: " + (who.empty() ? std::string("nobody yet") : who), theme::dim, 0);
+            }
+        } else if (s.kind == 3) {
+            words(FONT_MDB, "No secret objective", theme::dim, 4);
+            words(FONT_SM, "You can hold up to 3 and score up to 3. You draw one in each status phase.", theme::dim, 0);
+        } else {
+            const int bw = std::min(side.w, box.h * 2 / 3);
+            cards::objectiveBack(c, s.kind, Rect{side.x + (side.w - bw) / 2, side.y, bw, bw * 3 / 2});
+            sy = box.y + box.h + 9;
+            words(FONT_MDB, s.kind == 1 ? "Stage I - not revealed yet" : "Stage II - not revealed yet", theme::text, 4);
+            words(FONT_SM, "One more is revealed at the end of each status phase: the stage I cards first, then the stage II cards.", theme::dim, 0);
+        }
+    }
+
     void updateObjectives(const Game& g, const Input& in) {
+        if (pcHud()) {
+            std::vector<Rect> at;
+            for (const ObjCell& k : objCells_) at.push_back(k.r);
+            const int dx = in.pressed(Btn::Right) ? 1 : in.pressed(Btn::Left) ? -1 : 0, dy = dx ? 0 : in.pressed(Btn::Down) ? 1 : in.pressed(Btn::Up) ? -1 : 0;
+            if (dx || dy) {
+                const int k = holo::nearest(at, objSel_, dx, dy);
+                if (k >= 0) objSel_ = k;
+            }
+            return;
+        }
         auto width = [&](int row, bool secrets) { return int(objectiveRow(g, secrets ? row + 2 : row).size()); };
         if (in.pressed(Btn::Y)) {  // 0.43.0: your secrets <-> the secrets the others have scored
             othersView_ = !othersView_;
@@ -5873,6 +7489,7 @@ private:
     // the card (n), at (x, y), w wide; returns its height. reading: MENU > Lessons (no Lessons off button)
     int lessonCardHeight(int n, int w) const {
         const tutorial::Lesson& L = tutorial::lesson(n);
+        if (pcHud()) return holo::kCapH + 8 + 21 + int(wrapText(FONT_SM, keyText(L.text), w - 28).size()) * 16 + 10 + (lessonAskOff_ ? 16 : 0) + 28 + 10;
         return 14 + 12 + 20 + int(wrapText(FONT_SM, keyText(L.text), w - 28).size()) * FONT_SM.lineHeight + 12 + 22 + 12 +
                (tutorial::lessonRule(n) ? 16 : 0);
     }
@@ -5880,6 +7497,39 @@ private:
         const tutorial::Lesson& L = tutorial::lesson(n);
         const std::vector<std::string> lines = wrapText(FONT_SM, keyText(L.text), w - 28);
         const int h = lessonCardHeight(n, w);
+        if (pcHud()) {  // (the PC interface, board Tutorial) a hologram's window, its buttons along the foot
+            const float glow = 0.5f + 0.5f * std::sin(float(now % 2400U) / 2400.f * 6.2831853f);
+            c.fillRect(x + 4, y + 5, w, h, rgb(0, 0, 0), 120);
+            const Rect in = holo::window(c, Rect{x, y, w, h}, "Lesson " + std::to_string(n) + " of " + std::to_string(tutorial::kLessons),
+                                         n <= 16 ? "the basics" : n <= 21 ? "dealing and fighting" : "politics", holo::trim());
+            c.frameRect(x - 2, y - 2, w + 4, h + 4, holo::trim(), 1, int(70.f + 90.f * glow));
+            int yy = in.y + 8;
+            drawText(c, FONT_MDB, x + 14, yy, fitText(FONT_MDB, L.title, w - 28), holo::trim());
+            yy += 21;
+            for (const std::string& line : lines) drawText(c, FONT_SM, x + 14, yy, line, theme::text), yy += 16;
+            yy += 10;
+            const bool askOff = !reading && lessonAskOff_;
+            if (askOff) drawText(c, FONT_XS, x + 14, yy - 6, "Turn the lessons off for this game?", holo::trim()), yy += 16;
+            hits::addButton(Rect{x, y, w, h}, reading ? Btn::B : Btn::A);  // (a click on the card: Got it)
+            int bx = x + 12;
+            auto put = [&](const std::string& label, const char* key, Btn b, holo::Btn_ look, int bw) {
+                const Rect r{bx, yy, bw, 28};
+                holo::button(c, r, label, key, look);
+                hits::addButton(r, b);
+                bx += bw + 7;
+            };
+            const char* rule = askOff ? nullptr : tutorial::lessonRule(n);
+            const std::string why = rule ? rulesref::label(rulesref::find(rule)) : std::string();
+            const int mainW = askOff ? 150 : 104, offW = reading ? 0 : askOff ? 130 : 108;
+            put(reading ? "Back" : askOff ? "Yes, turn them off" : "Got it", reading ? "B" : "A", reading ? Btn::B : Btn::A, holo::Btn_::Primary, mainW);
+            if (!reading) put(askOff ? "No, keep them" : "Lessons off", askOff ? "B" : "X", askOff ? Btn::B : Btn::X, holo::Btn_::Plain, offW);
+            if (rule) {
+                const int room = x + w - 12 - bx;
+                const std::string full = "Why? " + why;
+                put(holo::buttonWidth(full, "R1") <= room ? full : "Why?", "R1", Btn::R1, holo::Btn_::Plain, room);
+            }
+            return;
+        }
         // the game's own panel, a gold rim with a soft pulse, pixel corner ticks (the retrowave frames)
         const float pulse = 0.5f + 0.5f * std::sin(float(now % 2400U) / 2400.f * 6.2831853f);
         c.fillRoundRect(x + 3, y + 4, w, h, 8, rgb(0, 0, 0), 120);
@@ -5964,7 +7614,7 @@ private:
         // wherever it covers the least of the ring (of the question panel, its upper part: the title and the rows the lesson is about)
         const int w = std::min(372, sw - 24);
         const int h = lessonCardHeight(lesson_, w);
-        const int top = kTopH + 8;
+        const int top = topH() + 8;
         const int ys[3] = {std::max(top, hintY() - h - 6), std::max(top, hintY() - 70 - h), top};
         const int xs[3] = {(sw - w) / 2, std::max(8, sw - w - 8), 12};
         Rect keep = ring;
@@ -5991,6 +7641,63 @@ private:
         for (int k = 1; k <= tutorial::kLessons; ++k)
             if (lessonSeen(k)) last = k;
         return last;
+    }
+    // (the PC interface, board Tutorial) the lessons in two columns, the chosen one's words beside them
+    void drawLessonsPc(Canvas& c) {
+        int met = 0;
+        for (int k = 1; k <= tutorial::kLessons; ++k) met += lessonSeen(k) ? 1 : 0;
+        const Rect in = holo::page(c, "Lessons", std::to_string(met) + " of " + std::to_string(tutorial::kLessons) + " met" + (lessonsOff_ ? " \xC2\xB7 lessons are off for this game" : ""));
+        const int half = tutorial::kLessons / 2, gap = 8, colW = std::min(232, (in.w * 6 / 10 - 24) / 2), rowH = std::min(28, (in.h - 20) / half), y0 = in.y + 10;
+        for (int k = 0; k < tutorial::kLessons; ++k) {
+            const Rect r{in.x + 10 + k / half * (colW + gap), y0 + k % half * rowH, colW, rowH - 3};
+            const bool seen = lessonSeen(k + 1), sel = k == lessonsSel_;
+            if (sel) holo::row(c, r);
+            const int ty = r.y + (r.h - FONT_SM.lineHeight) / 2;
+            drawTextAligned(c, FONT_SMB, r.x + 4, ty, 20, Align::Right, std::to_string(k + 1), seen ? holo::tintText() : theme::faint);
+            drawText(c, FONT_SM, r.x + 34, ty, fitText(FONT_SM, tutorial::lesson(k + 1).title, r.w - 40), seen ? theme::text : theme::faint);
+            hits::add(r, [this, k]() { lessonsSel_ = k; });
+        }
+        const int n = lessonsSel_ + 1, x = in.x + 10 + 2 * colW + gap + 16, w = in.x + in.w - 14 - x;
+        c.vline(x - 9, in.y + 10, in.y + in.h - 10, theme::border);
+        const tutorial::Lesson& L = tutorial::lesson(n);
+        int y = in.y + 14;
+        holo::label(c, x, y, "Lesson " + std::to_string(n) + (n <= 16 ? " \xC2\xB7 the basics" : n <= 21 ? " \xC2\xB7 dealing and fighting" : " \xC2\xB7 politics"), true);
+        y += 18;
+        for (const std::string& l : wrapText(FONT_MDB, L.title, w)) drawText(c, FONT_MDB, x, y, l, holo::trim()), y += 19;
+        y += 4;
+        const bool seen = lessonSeen(n);
+        for (const std::string& l : wrapText(FONT_SM, seen ? keyText(L.text) : std::string("Still to come. It comes up when: ") + L.when, w)) {
+            drawText(c, FONT_SM, x, y, l, seen ? theme::text : theme::dim);
+            y += 17;
+        }
+        const char* rule = seen ? tutorial::lessonRule(n) : nullptr;
+        if (rule) {
+            const Rect b{x, y + 10, std::min(w, 250), 28};
+            holo::button(c, b, fitText(FONT_SM, "Why? " + rulesref::label(rulesref::find(rule)), b.w - holo::keyWidth("A") - 24), "A", holo::Btn_::On);
+            if (!restartAsk_) hits::addButton(b, Btn::A);
+        }
+        const bool stack = w < 270;  // (4:3: one over the other)
+        const Rect off{x, in.y + in.h - (stack ? 74 : 40), stack ? w : (w - 8) / 2, 28}, again{stack ? x : off.x + off.w + 8, in.y + in.h - 40, stack ? w : w - 8 - off.w, 28};
+        const bool can = session_->engine().roundStart(session_->game().round) >= 0;
+        holo::button(c, off, lessonsOff_ ? "Lessons on" : "Lessons off", "X");
+        holo::button(c, again, "Restart round", "START", can ? holo::Btn_::Plain : holo::Btn_::Off);
+        if (restartAsk_) {
+            const int bw = 400, bh = 124;
+            c.fillRect(0, 24, c.width(), 428, rgb(4, 6, 14), 150);
+            hits::addBlock(Rect{0, 0, c.width(), 480});
+            const Rect q{(c.width() - bw) / 2, 170, bw, bh};
+            const Rect qi = holo::window(c, q, "Restart round " + std::to_string(int(session_->game().round)) + "?", "", holo::trim());
+            drawTextAligned(c, FONT_SM, qi.x, qi.y + 12, qi.w, Align::Center, "Every move since the round began is undone,", theme::text);
+            drawTextAligned(c, FONT_SM, qi.x, qi.y + 29, qi.w, Align::Center, "yours and the others'.", theme::text);
+            const Rect no{q.x + 14, q.y + q.h - 38, 120, 28}, yes{no.x + no.w + 8, no.y, bw - 36 - no.w, 28};
+            holo::button(c, no, "No", "B");
+            holo::button(c, yes, "Restart the round", "A", holo::Btn_::Primary, true);
+            hits::addButton(no, Btn::B);
+            hits::addButton(yes, Btn::A);
+        } else {
+            hits::addButton(off, Btn::X);
+            if (can) hits::addButton(again, Btn::Start);
+        }
     }
     // MENU > Lessons (laid out for 640 x 480, centred): two columns of 12, the ones still to come greyed out
     void drawLessonsOverlay(Canvas& c) {
@@ -6209,7 +7916,7 @@ private:
         const Game& g = session_->game();
         const Decision& dq = session_->engine().decision();
         if (guidedKind_ >= 0 && !guidedMet(g, dq, a)) {  // the goal first, the first time
-            if (ui_) ui_->setError(keyText("Not yet - the goal is in the gold panel (Y: Show me)."));
+            if (ui_) ui_->setError(pcHud() ? "Not yet - see the goal (" + keyLabel("Y") + ": Show me)." : keyText("Not yet - the goal is in the gold panel (Y: Show me)."));
             audio::play(audio::Sfx::Back);
             return 0;
         }
@@ -6253,8 +7960,8 @@ private:
             for (int16_t o : g.publicObjectives)
                 if (kObjectives[o].phase == ObjPhase::Action && meetsObjective(g, me, o) &&
                     std::find(g.players[size_t(me)].scored.begin(), g.players[size_t(me)].scored.end(), o) == g.players[size_t(me)].scored.end())
-                    return std::string("You meet ") + kObjectives[o].name + ", which is scored in the action phase - score it before you "
-                           "pass (MENU > Objectives).";
+                    return std::string("You meet ") + kObjectives[o].name + keyText(", which is scored in the action phase - score it before you "
+                                   "pass (MENU > Objectives).");
             for (int16_t o : g.players[size_t(me)].secrets)
                 if (kObjectives[o].phase == ObjPhase::Action && meetsObjective(g, me, o))
                     return std::string("You meet your secret objective ") + kObjectives[o].name + ", scored in the action phase - "
@@ -6293,7 +8000,7 @@ private:
             if (in.pressed(Btn::A) || in.pressed(Btn::Start)) {  // keep playing
                 handoverOpen_ = false;
                 audio::play(audio::Sfx::Confirm);
-                toast("The game goes on to 10 points. MENU > Lessons has every lesson.", now, theme::cyan);
+                toast(keyText("The game goes on to 10 points. MENU > Lessons has every lesson."), now, theme::cyan);
             } else if (in.pressed(Btn::B) || in.pressed(Btn::Menu)) {  // back to the menu: saved in its own slot
                 handoverOpen_ = false;
                 session_->save();
@@ -6311,6 +8018,40 @@ private:
         }
         return false;
     }
+    // (the PC interface) a question over the whole screen: a gold line in the place of its caption, so nothing of it is covered (the
+    // box used to lie over the "Take" button); otherwise a window above the bar, right
+    void drawGoalPc(Canvas& c, const Game& g) {
+        const int why = session_->humanToAnswer() ? rulesref::contextTopic(g, session_->engine().decision()) : -1;
+        const std::string show = "Show me";
+        const int showW = holo::buttonWidth(show, "Y"), whyW = why >= 0 ? holo::buttonWidth("Why?", "") : 0;
+        auto buttons = [&](int right, int y, int h) {  // Show me, Why?: right-aligned
+            const Rect s{right - showW, y, showW, h};
+            holo::button(c, s, show, "Y", holo::Btn_::On);
+            hits::addButton(s, Btn::Y);
+            if (why >= 0) {
+                const Rect q{s.x - whyW - 6, y, whyW, h};
+                holo::button(c, q, "Why?", "");
+                hits::addAction(q, [this, why]() { whyClick_ = why; });
+            }
+        };
+        if (ui_ && !peek_ && (ui_->fullScreen() || ui_->centred())) {
+            const int w = std::min(W() - 12, 1056), x = (W() - w) / 2, y = topH() + 3, h = 27;
+            c.fillRect(x, y, w, h, rgb(9, 15, 24), 252);
+            c.fillRect(x, y, w, h, holo::trim(), 26);
+            c.frameRect(x, y, w, h, holo::trim(), 1);
+            const int lw = holo::label(c, x + 10, y + 9, "Goal"), right = x + w - 6 - showW - (why >= 0 ? whyW + 6 : 0);
+            drawText(c, FONT_SM, x + 20 + lw, y + 6, fitText(FONT_SM, guidedText_, right - x - 30 - lw), theme::text);
+            buttons(x + w - 4, y + 3, h - 6);
+            return;
+        }
+        const int w = std::min(320, W() - 24);
+        const std::vector<std::string> lines = wrapText(FONT_SM, guidedText_, w - 24);
+        const int h = holo::kCapH + 8 + int(lines.size()) * 16 + 8 + 24 + 8, x = W() - w - 6, y = hintY() - h - 8;
+        const Rect in = holo::window(c, Rect{x, y, w, h}, "Goal", "your first time", holo::trim());
+        int yy = in.y + 8;
+        for (const std::string& l : lines) drawText(c, FONT_SM, x + 12, yy, l, theme::text), yy += 16;
+        buttons(x + w - 10, yy + 8, 24);
+    }
     void drawGoal(Canvas& c, const Game& g, uint32_t now) {  // the guided step's goal, above the bar (right of the question panel)
         if (guidedKind_ < 0 || guidedText_.empty() || lesson_ > 0 || mistakeOpen_ || handoverOpen_) return;
         if (guidedKind_ == kGActivate) {  // the system to activate, ringed in gold on the map
@@ -6325,6 +8066,7 @@ private:
                 }
             }
         }
+        if (pcHud()) return drawGoalPc(c, g);
         const int w = std::min(300, W() - 24);
         const std::vector<std::string> lines = wrapText(FONT_SM, guidedText_, w - 20);
         const int why = session_->humanToAnswer() ? rulesref::contextTopic(g, session_->engine().decision()) : -1;  // (0.91.49)
@@ -6356,7 +8098,7 @@ private:
         const int w = std::min(400, W() - 24);
         const std::vector<std::string> lines = wrapText(FONT_SM, keyText(text), w - 28);
         const int h = 14 + 12 + 20 + int(lines.size()) * FONT_SM.lineHeight + 12 + 22 + 12;
-        const int x = (W() - w) / 2, y = std::max(kTopH + 8, (hintY() - h) / 2);
+        const int x = (W() - w) / 2, y = std::max(topH() + 8, (hintY() - h) / 2);
         drawPanel(c, Rect{x, y, w, h}, rgb(14, 18, 34), theme::gold, 8, 248);
         int yy = y + 12;
         drawText(c, FONT_XS, x + 14, yy, head, theme::cyan);
@@ -6421,7 +8163,7 @@ private:
         const Game& g = session_->game();
         if (k < 0 || k >= int(recap_.steps.size())) {
             endReplay();
-            overlay_ = Overlay::Recap;
+            overlay_ = Overlay::None;  // (0.91.75: on with the game - back to the recap, A started it again: the turn never came)
             return;
         }
         if (replayStep_ < 0) replayFreeCam_ = map_.freeCamera();
@@ -6450,8 +8192,9 @@ private:
             if (leaguerun::peekOutcome(o)) {
                 for (const leaguerun::Row& r : o.rows)
                     if (r.you) {
-                        const char* th = r.place == 1 ? "st" : r.place == 2 ? "nd" : r.place == 3 ? "rd" : "th";
-                        summary_.career.push_back("Career: you placed " + std::to_string(r.place) + th + " - +" + std::to_string(r.total) +
+                        const int at = r.place + 1;  // (GitHub #47: Row::place counts from 0 - a win read "0th", a second place "1st")
+                        const char* th = at == 1 ? "st" : at == 2 ? "nd" : at == 3 ? "rd" : "th";
+                        summary_.career.push_back("Career: you placed " + std::to_string(at) + th + " - +" + std::to_string(r.total) +
                                                   " league points (" + std::to_string(r.placePts) + " for the place, " +
                                                   std::to_string(r.bonusPts) + " bonus)");
                     }
@@ -6562,6 +8305,7 @@ private:
     int feedRight_ = 0;  // (0.91.0) where the feed's backing ends (mapW, or short of a card beside the question)
     int menuSel_ = 0, tab_ = 0, speed_ = 1, logScroll_ = 0, cardPause_ = 0;
     bool menuWeb_ = false;         // the menu's focus is on the faction web
+    bool webDirect_ = false;       // ... opened with N or the Negotiations button (Back returns to the game)
     int webSel_ = -1;              // faction chosen on the web
     int pendingPartner_ = -1;      // chosen on the web: answer "Negotiate with whom?" with it
     std::string webMsg_;

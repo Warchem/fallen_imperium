@@ -21,6 +21,7 @@
 #include "ui/cards.h"
 #include "ui/faction_pieces.h"
 #include "ui/hits.h"
+#include "ui/holo.h"
 #include "ui/icons.h"
 #include "ui/info_screens.h"
 #include "ui/pcolors.h"
@@ -92,6 +93,11 @@ uint32_t colOf(const Game& g, int p) { return p >= 0 && p < g.numPlayers ? pcolo
 
 // the table's look: a panel with cut corners, a thin neon edge in the player's colour
 void cutPanel(Canvas& c, Rect r, int cut, uint32_t fill, int fa, uint32_t edge, int ea, float thick = 1.2f) {
+    if (holo::on()) {  // (the PC interface, board Faction overview: square panes of the hologram's light)
+        if (fa) c.fillRect(r.x, r.y, r.w, r.h, mix(fill, holo::tint(), 14), fa);
+        c.frameRect(r.x, r.y, r.w, r.h, edge, thick >= 2.f ? 2 : 1, ea);
+        return;
+    }
     const float x = float(r.x), y = float(r.y), w = float(r.w), h = float(r.h), k = float(cut);
     const float xs[8] = {x + k, x + w - k, x + w, x + w, x + w - k, x + k, x, x};
     const float ys[8] = {y, y, y + k, y + h - k, y + h, y + h, y + h - k, y + k};
@@ -101,6 +107,23 @@ void cutPanel(Canvas& c, Rect r, int cut, uint32_t fill, int fa, uint32_t edge, 
 
 // a zone's frame: the panel, its title tab along the top edge, a faint inner line
 void zoneFrame(Canvas& c, Rect r, const char* title, uint32_t pc, const std::string& right = std::string()) {
+    if (holo::on()) {
+        const uint32_t t = holo::tint();
+        for (int y = 0; y < r.h; y += 4) {  // lit from the top, fine scan lines
+            const int k = 40 - 24 * y / std::max(1, r.h);
+            c.fillRect(r.x, r.y + y, r.w, std::min(4, r.h - y), mix(rgb(6, 12, 20), t, k), 238);
+        }
+        for (int y = 2; y < r.h; y += 4) c.fillRect(r.x, r.y + y, r.w, 1, rgb(0, 0, 0), 34);
+        c.frameRect(r.x - 2, r.y - 2, r.w + 4, r.h + 4, t, 2, 34);
+        c.frameRect(r.x, r.y, r.w, r.h, t, 1, 220);
+        const int tw = textWidth(FONT_SMB, title) + 28;
+        const float tx = float(r.x + 14), ty = float(r.y);
+        const float xs[4] = {tx + 7.f, tx + float(tw) - 7.f, tx + float(tw), tx}, ys[4] = {ty, ty, ty + 18.f, ty + 18.f};
+        c.fillPolygon(xs, ys, 4, t);
+        drawText(c, FONT_SMB, int(tx) + 14, r.y + 1, title, rgb(5, 14, 24));
+        if (!right.empty()) drawTextAligned(c, FONT_XS, r.x, r.y + 4, r.w - 14, Align::Right, right, mix(theme::dim, t, 60));
+        return;
+    }
     cutPanel(c, r, 12, rgb(8, 11, 21), 236, pc, 210, 1.6f);
     cutPanel(c, Rect{r.x + 4, r.y + 4, r.w - 8, r.h - 8}, 9, rgb(8, 11, 21), 0, pc, 46, 1.f);
     const int tw = textWidth(FONT_SMB, title) + 26;
@@ -798,7 +821,14 @@ void drawPlay(Canvas& c, const Game& g, int p, int viewer, uint32_t pc, uint32_t
 }
 
 // the table's surface: dark, a faint hex grid in the player's colour (it recedes with the table)
+constexpr int kFloor = 104;  // (the PC interface: the holodeck's floor, squares in table units - the same lines run on past the table)
 void drawSurface(Canvas& c, uint32_t pc) {
+    if (holo::on()) {
+        c.fillRect(0, 0, kTW, kTH, rgb(4, 9, 16));
+        for (int x = 0; x <= kTW; x += kFloor) c.vline(x, 0, kTH, holo::tint(), 44);
+        for (int y = 0; y <= kTH; y += kFloor) c.hline(0, kTW, y, holo::tint(), 44);
+        return;
+    }
     c.fillRect(0, 0, kTW, kTH, rgb(6, 8, 16));
     const float s = 22.f, hh = s * 0.8660254f;
     for (int row = -1; row * hh < kTH + hh; ++row)
@@ -967,7 +997,7 @@ std::unique_ptr<Canvas> renderFlat(const Canvas& screen, const Game& g, int p, i
     scale = std::max(1.0, double(screen.scale()) * (std::min(screen.width() - 14.0, 836.0) / kTW));
     std::unique_ptr<Canvas> f(new Canvas(kTW, kTH, float(scale)));
     Canvas& c = *f;
-    const uint32_t pc = colOf(g, p);
+    const uint32_t pc = holo::on() ? holo::tint() : colOf(g, p);
     drawSurface(c, pc);
     const bool tf = tfOn(g);  // (0.89.2) the kings' table
     if (tf) drawTfAbilities(c, g, p, viewer, pc);
@@ -989,8 +1019,12 @@ void drawHeader(Canvas& c, const Game& g, int p, int viewer, uint32_t now, int* 
     const int W = c.width();
     const Player& pl = g.players[size_t(p)];
     const uint32_t pc = colOf(g, p);
-    c.fillRect(0, 0, W, 52, rgb(4, 6, 12), 210);
-    c.fillRect(0, 51, W, 1, pc, 160);
+    if (holo::on()) {
+        holo::metal(c, Rect{0, 0, W, 52});
+    } else {
+        c.fillRect(0, 0, W, 52, rgb(4, 6, 12), 210);
+        c.fillRect(0, 51, W, 1, pc, 160);
+    }
     if (portraits::has(pl.faction)) {
         c.fillRect(10, 5, 42, 42, portraits::backdrop(pl.faction));
         portraits::draw(c, pl.faction, 10, 5, 42, now);
@@ -1019,7 +1053,7 @@ void drawHeader(Canvas& c, const Game& g, int p, int viewer, uint32_t now, int* 
     drawText(c, FONT_XS, vx + 4, 28, "VICTORY POINTS", theme::goldDim);
     // every player's table (L1 / R1, or a click on the emblem)
     int x = W - 14 - g.numPlayers * 22;
-    drawTextAligned(c, FONT_XS, x - 2, 34, g.numPlayers * 22, Align::Center, "L1 / R1  other players", theme::faint);
+    drawTextAligned(c, FONT_XS, x - 2, 34, g.numPlayers * 22, Align::Center, keyText("L1 / R1  other players"), theme::faint);
     for (int q = 0; q < g.numPlayers; ++q) {
         const bool on = q == p;
         if (on) c.fillRoundRect(x - 2, 6, 22, 24, 5, colOf(g, q), 90);
@@ -1033,13 +1067,48 @@ void drawHeader(Canvas& c, const Game& g, int p, int viewer, uint32_t now, int* 
 
 void drawBackground(Canvas& c) {
     drawSpaceBackground(c, false);
-    c.fillRect(0, 0, c.width(), c.height(), rgb(0, 0, 0), 120);
+    c.fillRect(0, 0, c.width(), c.height(), rgb(0, 0, 0), holo::on() ? 90 : 120);
+    if (!holo::on()) return;
+    // the floor's lines, to the horizon and past the table on every side
+    const Homog h = tableToScreen(c);
+    auto at = [&](double u, double v, float& x, float& y) {
+        double a, b;
+        h.apply(u, v, a, b);
+        x = float(a), y = float(b);
+    };
+    const int vFar = -7 * kFloor, vNear = kTH + kFloor;
+    for (int k = -14; k * kFloor <= kTW + 14 * kFloor; ++k) {
+        float x0, y0, x1, y1;
+        at(k * kFloor, vFar, x0, y0);
+        at(k * kFloor, vNear, x1, y1);
+        c.line(x0, y0, x1, y1, holo::tint(), 1.f, 40);
+    }
+    for (int v = vFar; v <= vNear; v += kFloor) {
+        float x0, y0, x1, y1;
+        at(-14 * kFloor, v, x0, y0);
+        at(kTW + 14 * kFloor, v, x1, y1);
+        c.line(x0, y0, x1, y1, holo::tint(), 1.f, 40);
+    }
+    for (int i = 0; i < 40; ++i) c.fillRect(0, 52 + i, c.width(), 1, rgb(3, 6, 12), 235 - i * 6);  // (into the dark)
 }
 
 // the flat table onto the screen in perspective, with the slab's front face and the rim
 void paintTable(Canvas& c, const Canvas& flat, double flatScale, uint32_t pc) {
     const Homog h = tableToScreen(c);
     const Placement pl = placement(c);
+    if (holo::on()) {  // (light, not a slab: it rises from the projector at the foot)
+        const float cx = float(c.width()) / 2.f, ex = std::min(250.f, float(c.width()) * 0.32f), ey = float(c.height()) - 34.f;
+        const float xs[4] = {float(pl.corners[6]) + 40.f, float(pl.corners[4]) - 40.f, cx + ex * 0.7f, cx - ex * 0.7f};
+        const float ys[4] = {float(pl.corners[7]) - 60.f, float(pl.corners[5]) - 60.f, ey, ey};
+        c.fillPolygon(xs, ys, 4, holo::tint(), 26);
+        warp(c, flat, toPixels(c, h, flatScale), 0, 0, flat.pw(), flat.ph(), 236);
+        const int bx = int(cx - ex), bw = int(ex * 2.f), by = int(ey);
+        c.fillRect(bx, by, bw, 5, rgb(86, 96, 110));
+        c.fillRect(bx, by + 4, bw, 1, rgb(30, 36, 46));
+        c.fillRect(bx + bw / 8, by + 1, bw * 3 / 4, 2, holo::tint());
+        c.fillRect(bx + bw / 8 - 6, by - 1, bw * 3 / 4 + 12, 6, holo::tint(), 50);
+        return;
+    }
     {
         const float xs[4] = {float(pl.corners[6]), float(pl.corners[4]), float(pl.corners[4]) - 3.f, float(pl.corners[6]) + 3.f};
         const float ys[4] = {float(pl.corners[7]), float(pl.corners[5]), float(pl.corners[5]) + 9.f, float(pl.corners[7]) + 9.f};
@@ -1247,7 +1316,7 @@ std::vector<Item> buildItems(const Game& g, int p, int viewer, int zone) {
                 v.push_back(Item{kItSpecial, -1, label.empty() ? std::string("Galactic events") : label, "On this faction's sheet",
                                  value + (ev.empty() ? "" : (value.empty() ? "" : "  \xC2\xB7  ") + ev)});
             if (!pieces::of(g, p, viewer).empty() || brBelkosea(g, p) || pl.swCards || pl.swPurged)
-                v.push_back(Item{kItPieces, -1, "Faction pieces", "A: see them large", "This faction's own tokens and cards."});
+                v.push_back(Item{kItPieces, -1, "Faction pieces", keyText("A: see them large"), "This faction's own tokens and cards."});
             break;
         }
         case kZPlay: {
@@ -1568,7 +1637,7 @@ public:
 
     void draw(Canvas& c, uint32_t now) override {
         const int p = order_[size_t(sel_)];
-        const uint32_t pc = colOf(g_, p);
+        const uint32_t pc = holo::on() ? holo::tint() : colOf(g_, p);  // (the hologram's light; the player's colour is in the header)
         // the table, drawn once per player and size (the background and the table don't move)
         const uint64_t key = (uint64_t(p) << 48) ^ (uint64_t(c.pw()) << 24) ^ uint64_t(c.ph()) ^ (uint64_t(Canvas::scaleGeneration()) << 40);
         if (!base_ || key != baseKey_) {

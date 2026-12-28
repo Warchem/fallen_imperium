@@ -1,5 +1,7 @@
 #include "ui/art_card.h"
 
+#include "gfx/look.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -417,6 +419,7 @@ Rect fit(Kind k, Rect box) {
 }
 
 bool draw(Canvas& c, Kind k, int index, Rect r, uint32_t now, int alpha, int words, bool dim) {
+    const look::Classic classic;  // (our own design, whatever the interface looks like)
     Strip* s = stripNamed(nameOf(k, index), cardW(k));
     const Rect p = c.toPx(r);
     if (!s || p.w <= 2 || p.h <= 2) return false;
@@ -428,6 +431,7 @@ bool draw(Canvas& c, Kind k, int index, Rect r, uint32_t now, int alpha, int wor
 }
 
 void picture(Canvas& c, Kind k, int index, Rect box, uint32_t now, int alpha, bool dim) {
+    const look::Classic classic;  // (our own design, whatever the interface looks like)
     Strip* s = stripNamed(nameOf(k, index), cardW(k));
     const Rect p = c.toPx(box);
     if (!s || p.w <= 1 || p.h <= 1) return;
@@ -468,6 +472,7 @@ void picture(Canvas& c, Kind k, int index, Rect box, uint32_t now, int alpha, bo
 }
 
 bool back(Canvas& c, int stage, Rect r, int alpha) {
+    const look::Classic classic;  // (our own design, whatever the interface looks like)
     Strip* s = stripNamed(stage == 2 ? "back_2" : "back_1", kObjW);
     const Rect p = c.toPx(r);
     if (!s || p.w <= 2 || p.h <= 2) return false;
@@ -476,6 +481,7 @@ bool back(Canvas& c, int stage, Rect r, int alpha) {
 }
 
 void reveal(Canvas& c, Kind k, int index, Rect r, int age, uint32_t now, void (*backFn)(Canvas&, Rect, int, void*), void* ctx) {
+    const look::Classic classic;  // (our own design, whatever the interface looks like)
     // 0-260 ms the back comes in; 260-680 a band of light crosses it; 680-1040 it turns over (squeezed to its edge, the face turning
     // toward you); then the face, its words fading in (as tfcards::reveal)
     const int tIn = 260, tTurn = 680, tFace = 1040;
@@ -538,6 +544,7 @@ void reveal(Canvas& c, Kind k, int index, Rect r, int age, uint32_t now, void (*
 }
 
 bool textFits(Canvas& c, Kind k, int index, int w, int words) {
+    const look::Classic classic;  // (our own design, whatever the interface looks like)
     const Rect r{0, 0, w, w * kH / cardW(k)};
     Canvas off(r.w + 2, r.h + 2, c.scale());
     return k == Kind::Objective ? objectiveWords(off, index, r, 255, words) : relicWords(off, index, r, 255, words);

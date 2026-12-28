@@ -260,7 +260,9 @@ void Rules::completeExpedition(int last) {
     ps.system = int16_t(s);
     G.systems[size_t(s)].planets.push_back(int16_t(G.planets.size()));
     G.planets.push_back(ps);
-    G.systems[size_t(s)].frontier = false;
+    // (fixes 66, GitHub #45) the Thunder's Edge rulebook: "When Thunder's Edge is placed into a system that contains a frontier token, do
+    // not remove the frontier token; it can still be explored as normal."
+    if (G.fixes < 66) G.systems[size_t(s)].frontier = false;
     G.teSystem = int16_t(s);
     const int planet = int(G.planets.size()) - 1;
     teAbilityEvent(E, last, "Thunder's Edge", "Thunder's Edge is revealed in " + sysName(s) + ".");

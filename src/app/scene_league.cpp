@@ -15,6 +15,7 @@
 #include "game/profile.h"
 #include "game/session.h"
 #include "ui/hits.h"
+#include "ui/holo.h"
 #include "ui/emblems.h"
 #include "ui/pcolors.h"
 #include "ui/unlock_banner.h"
@@ -600,10 +601,12 @@ private:
 // ------------------------------------------------------------------ the ladder
 class TournamentScene : public Scene {
 public:
+    // (the PC interface opens on the galaxy of leagues; Y: the list)
+    static bool showsMap(App& app) { return holo::on() ? app.settings().getInt("career_view", 0) == 0 : app.settings().getInt("league_layout", 0) == 1; }
     void update(App& app, const Input& in, uint32_t now) override {
         rows_ = ladderFromProfile();
         const int n = int(rows_.size());
-        const bool map = app.settings().getInt("league_layout", 0) == 1;
+        const bool map = showsMap(app);
         int s = std::max(0, std::min(n - 1, sel_));
         // (0.89.92) the D-pad follows the screen: the list's rows as drawn, the map's leagues by where they sit
         if (in.pressed(Btn::Up)) s = leagueui::ladderStep(rows_, s, 0, -1, map);
@@ -612,7 +615,7 @@ public:
         if (map && in.pressed(Btn::Right)) s = leagueui::ladderStep(rows_, s, 1, 0, map);
         if (s != sel_) sel_ = s, audio::play(audio::Sfx::Toggle);
         if (in.pressed(Btn::Y)) {  // the list or the map of the leagues (owner: "do both")
-            app.settings().setInt("league_layout", map ? 0 : 1);
+            app.settings().setInt(holo::on() ? "career_view" : "league_layout", holo::on() ? (map ? 1 : 0) : map ? 0 : 1);
             app.settings().save();
             audio::play(audio::Sfx::Toggle);
         }
@@ -636,7 +639,7 @@ public:
         pcolours::setNow(now);
         drawBackdrop(c, now);
         setPickTarget(&sel_);
-        if (app.settings().getInt("league_layout", 0) == 1) drawLadderMap(c, rows_, sel_, now);
+        if (showsMap(app)) drawLadderMap(c, rows_, sel_, now);
         else drawLadder(c, rows_, sel_, now);
         toast_.draw(c, now);
     }

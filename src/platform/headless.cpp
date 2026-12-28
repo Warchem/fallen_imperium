@@ -10,7 +10,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <chrono>
 #include <sstream>
+#include <thread>
 #include <string>
 #include <vector>
 
@@ -234,7 +236,11 @@ public:
         const char* e = std::getenv("TI4_SCREENW");
         return e ? std::max(640, std::min(1200, std::atoi(e))) : 640;
     }
-    void waitFrame(uint32_t, bool) override { vt_ += 16; }
+    void waitFrame(uint32_t, bool) override {
+        vt_ += 16;
+        static const bool real = std::getenv("TI4_REALTIME") != nullptr;  // (tests of two programs playing online: at the clock's own pace)
+        if (real) std::this_thread::sleep_for(std::chrono::milliseconds(16));
+    }
 
 private:
     void saveShot(const std::string& name) {

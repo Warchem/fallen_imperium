@@ -36,6 +36,11 @@ public:
     // (0.63.0) the New Game previews: the whole map at the tile size that fits `area` (between zoom levels; the camera
     // centres it there)
     void fitTo(const ti::Game& g, Rect area);
+    // (2026-12-24, the PC interface) the galaxy setup: the whole galaxy as big as `area` holds, whatever the viewport is; and
+    // afterwards the camera that follows the cursor again
+    void fitDraft(const ti::Game& g, Rect area);
+    void refitDraft();  // (the same picture again after the viewport changed)
+    void endDraftView(int zoom);
     float tileSize() const;
 
     // Keyboard & mouse (0.27.0, owner: "like Hearts of Iron 4 / Total War"): a free
@@ -198,6 +203,7 @@ private:
     // the free camera (0.27.0): the map point at the viewport's centre, in tile-size units
     bool free_ = false;
     float focusX_ = 0, focusY_ = 0;
+    float fitCx_ = 0, fitCy_ = 0, fitAx_ = 0, fitAy_ = 0, fitS_ = 0;  // (fitDraft: the galaxy's centre, the area's, the tile size)
     float size_ = 0, sizeTarget_ = 0;  // smooth zoom (0 = the zoom level's size)
     float anchorX_ = 0, anchorY_ = 0;
     uint32_t lastTick_ = 0;

@@ -45,6 +45,7 @@ struct Row {
     uint32_t colour = 0;
     int kind = 2;
     int player = -1;
+    bool cont = false;  // the same line going on
 };
 std::vector<Row> rows(const ti::Game& g, const Recap& r, int width);
 // the panel (rows from `scroll`); returns how many rows fit

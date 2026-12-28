@@ -1,6 +1,8 @@
 // Breakthrough cards (0.44.3) - see breakthrough_card.h.
 #include "ui/breakthrough_card.h"
 
+#include "gfx/look.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -319,6 +321,7 @@ void drawCompact(Canvas& c, int faction, const BreakthroughDef& b, Rect r, State
 }  // namespace
 
 bool draw(Canvas& c, int faction, Rect r, State st, bool sel, uint32_t now) {
+    const look::Classic classic;  // (our own design, whatever the interface looks like)
     const BreakthroughDef* b = defOf(faction);
     if (!b || r.w < 20 || r.h < 20) return false;
     if (r.h >= r.w) drawFull(c, faction, *b, r, st, sel, now);
@@ -360,6 +363,7 @@ std::string synergyLine(int faction) {
 }
 
 void drawLarge(Canvas& c, const Game& g, int p, int viewer, Rect r, uint32_t now) {
+    const look::Classic classic;  // (our own design, whatever the interface looks like)
     if (p < 0 || p >= g.numPlayers) return;
     const int f = g.players[size_t(p)].faction;
     const BreakthroughDef* b = defOf(f);
@@ -383,19 +387,19 @@ void drawLarge(Canvas& c, const Game& g, int p, int viewer, Rect r, uint32_t now
     para(FONT_LG, b->name, theme::text, 0);
     para(FONT_SMB, playerName(g, p), pc, 10);
     const State st = stateOf(g, p);
-    para(FONT_SMB, statusLine(g, p, viewer), st == NotGained ? theme::gold : st == Exhausted ? theme::dim : theme::green, 8);
+    para(FONT_SMB, statusLine(g, p, viewer), st == NotGained ? theme::gold : st == Exhausted ? theme::old::dim : theme::green, 8);
     para(FONT_SM, synergyLine(f), theme::text, 6);
     if (b->a != TechColor::None && b->b != TechColor::None && icons::available()) {
         drawSkipIcon(c, left(*b), x, y, 22);
-        drawText(c, FONT_MDB, x + 27, y + 2, "\xE2\x86\x90\xE2\x86\x92", theme::dim);
+        drawText(c, FONT_MDB, x + 27, y + 2, "\xE2\x86\x90\xE2\x86\x92", theme::old::dim);
         drawSkipIcon(c, right(*b), x + 30 + textWidth(FONT_MDB, "\xE2\x86\x90\xE2\x86\x92"), y, 22);
         y += 30;
     }
-    if (allSynergy(g, p)) para(FONT_SM, "The Quantumcore: every colour stands in for every other.", theme::cyan, 6);
+    if (allSynergy(g, p)) para(FONT_SM, "The Quantumcore: every colour stands in for every other.", theme::old::cyan, 6);
     if (!std::strncmp(b->text, "Action:", 7))
-        para(FONT_XS, "Use it from your action list when you can - it is a component action.", theme::dim, 4);
-    else para(FONT_XS, "The game asks you when it can be used, or applies it by itself.", theme::dim, 4);
-    if (exhausts(*b)) para(FONT_XS, "Using it exhausts the card; it readies again in the status phase.", theme::dim, 4);
+        para(FONT_XS, "Use it from your action list when you can - it is a component action.", theme::old::dim, 4);
+    else para(FONT_XS, "The game asks you when it can be used, or applies it by itself.", theme::old::dim, 4);
+    if (exhausts(*b)) para(FONT_XS, "Using it exhausts the card; it readies again in the status phase.", theme::old::dim, 4);
     if (!b->done) para(FONT_XS, "This ability isn't active in this version yet - the synergy is.", theme::gold, 0);
 }
 

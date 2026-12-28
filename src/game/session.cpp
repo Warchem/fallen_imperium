@@ -467,6 +467,63 @@ uint32_t GameSession::durationOf(const ti::Event& e) const {
     return uint32_t(float(ms) * k);
 }
 
+bool GameSession::outcomeEnds(const ti::Event& e) {
+    using K = ti::EventKind;
+    switch (e.kind) {
+        case K::TurnStart: case K::TurnEnd: case K::Phase: case K::ActionCard: case K::CombatStart: case K::ActionChosen: case K::Explore:
+        case K::Relic: case K::RelicUsed: case K::ComponentUsed: case K::Leader: case K::Agenda: case K::AgendaResult: case K::Reveal:
+        case K::Betrayal: case K::Planetfall: case K::WarSunAge: case K::ObjectiveScored: case K::ObjectiveRevealed: case K::Eliminated:
+        // (UI preview 5: nor anything else that isn't the card's doing - somebody's deal, the votes, the next activation - and never how
+        // a fight goes on: a leader used in a battle told you who wins it before you had seen it)
+        case K::Deal: case K::Vote: case K::Activate: case K::CombatEnd: case K::Secondary: case K::StrategyPick: case K::RoundEnd:
+            return true;
+        case K::Dice:
+            for (const char* roll : {"Combat round", "Ground combat round", "Anti-fighter barrage", "Space cannon", "Bombardment"})
+                if (e.label.compare(0, std::strlen(roll), roll) == 0) return true;
+            return false;
+        default: break;
+    }
+    for (const char* part : {"(space combat", "(ground combat", " announces a retreat.", " abstains."})
+        if (e.text.find(part) != std::string::npos) return true;
+    return false;
+}
+
+void GameSession::lookAhead(uint32_t now) {
+    (void)now;
+    using K = ti::EventKind;
+    if (!holding_ || online() || (heldKind_ != K::ActionCard && heldKind_ != K::RelicUsed && heldKind_ != K::ComponentUsed && heldKind_ != K::Leader)) return;
+    const uint32_t start = monotonicMs();
+    for (int guard = 0; guard < 60; ++guard) {
+        if (std::any_of(queue_.begin(), queue_.end(), [](const ti::Event& e) { return outcomeEnds(e); })) return;
+        if (!botStep(start)) return;  // (a person's question, or more next frame)
+    }
+}
+
+std::vector<FeedLine> GameSession::outcome() const {
+    std::vector<FeedLine> out;
+    if (fogOn()) return out;  // (fog of war: what you may see is worked out as each line is shown - nothing ahead of it)
+    for (const ti::Event& e : queue_) {
+        if (outcomeEnds(e)) break;
+        // (these can be what the card does - then they come first; after that they belong to what follows it)
+        if (!out.empty() && (e.kind == ti::EventKind::Move || e.kind == ti::EventKind::Land || e.kind == ti::EventKind::Damaged ||
+                             e.text.find(" may not vote on this agenda.") != std::string::npos))
+            break;
+        if (e.text.empty() || e.kind == ti::EventKind::Dice || e.kind == ti::EventKind::Warning || e.kind == ti::EventKind::CardDrawn ||
+            e.kind == ti::EventKind::AgendaPeek)
+            continue;  // (nothing private: what the log says to everyone)
+        FeedLine f;
+        f.text = e.text;
+        for (char& ch : f.text)
+            if (ch == '\n') ch = ' ';
+        f.player = e.player;
+        f.kind = e.kind;
+        f.system = e.system;
+        out.push_back(f);
+        if (out.size() >= 6) break;
+    }
+    return out;
+}
+
 std::vector<ti::Event> GameSession::step(uint32_t now, bool hurry) {
     std::vector<ti::Event> started;
     hurry_ = hurry;

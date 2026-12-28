@@ -48,7 +48,8 @@ bool anyShipCanReach(const Game& g, int p, int sys) {
         }
         // Floating factories move like ships
         if (f.count(UnitType::SpaceDock) && movesAsShip(g, p, UnitType::SpaceDock) &&
-            shipReach(g, p, int(s), sys, UnitType::SpaceDock, moveBonusMax(g, p)).ok)
+            (shipReach(g, p, int(s), sys, UnitType::SpaceDock, moveBonusMax(g, p)).ok ||
+             (g.fixes >= 67 && mendosaReach(g, p, int(s), sys, UnitType::SpaceDock).ok)))
             return true;
     }
     // (fixes 54, R1) the ships here fly out and back for units on the way - only with a planet here to land on that isn't ours; fixes
@@ -535,6 +536,7 @@ void Rules::movement(int p, int sys) {
             if (r.ok && r.viaWormhole && eventOn(G, kEvWormholes)) weird.push_back({t, k});  // Weird Wormholes
             if (r.ok && r.viaWormhole) absolViaWormhole_ = true;  // (0.81.0) Wormhole Reconstruction (Absol)
         }
+        const int eyeShips = G.fixes >= 66 && loc < 0 && from != sys ? vogulShips(G, p, from, ut) : 0;  // (before they leave)
         if (from != sys) {  // (0.91.7) the leg's way: the route chosen in Waypoint Mode, else the one the move rules took
             Event::Flight& fl = flightOf(from);
             fl.units.add(ut, k);
@@ -563,7 +565,15 @@ void Rules::movement(int p, int sys) {
         if (std::find(origins.begin(), origins.end(), from) == origins.end()) origins.push_back(int16_t(from));
         // Transported units don't roll (LRR 41.2a); carried fighters have r.ok == false.
         const bool colishNow = colishFirst && i == colishIdx;
-        if (r.ok && r.viaRift && !colishNow) riftShips.push_back({t, k, r.riftRolls});
+        // (fixes 66, GitHub #43) the ships the Eye of Vogul brings don't cross a rift; the others of that kind may have to
+        int rolling = k;
+        if (r.ok && G.fixes >= 66 && loc < 0 && (r.vogul || r.viaRift) && eyeShips > 0) {
+            const int eye = std::min(k, eyeShips);
+            rolling = k - eye;
+            if (rolling > 0 && r.vogul) r = shipReachNoVogul(G, p, from, sys, ut, moveBonusMax(G, p));
+            if (rolling == 0) r.viaRift = false;
+        }
+        if (r.ok && r.viaRift && !colishNow) riftShips.push_back({t, rolling, r.riftRolls});
         if (r.ok && r.viaStorm) stormUsed = true;
         if (colishNow) {
             say(p, pn(p) + "'s Hil Colish moves first: its delta wormhole opens in " + sysName(sys) + ".", sys);
@@ -1358,6 +1368,26 @@ void Rules::invasion(int p, int sys) {
     d.planet = mustLand;
     LandSpec spec;
     spec.mustLand = mustLand;
+    // (fixes 66, GitHub #50) Impactor I: "During invasion, this unit must commit to a planet it bombards" - the plan says so (they could be
+    // sent to another planet; the ones left in space were landed afterwards, unasked)
+    if (G.fixes >= 66 && !impactorCommit_.empty()) {
+        int left = s.space[p].count(UnitType::Infantry);
+        for (const auto& ic : impactorCommit_) {
+            const int k = std::min(ic.second, left);
+            // (never a landing the rules forbid, nor one that leaves nobody for Mecatol Rex when the custodians were just removed)
+            if (k <= 0 || G.planets[size_t(ic.first)].destroyed || isDMZ(G, ic.first) || arcaneShield(G, ic.first)) continue;
+            if (s.custodians && !G.custodiansRemoved && !std::strcmp(kPlanets[G.planets[size_t(ic.first)].def].key, "mr")) continue;
+            if (mustLand >= 0 && mustLand != ic.first) continue;
+            left -= k;
+            d.commits.push_back(ic.first);
+            d.commits.push_back(k);
+            d.context += " " + std::to_string(k) + " infantry must land on " + planetName(ic.first) + ": they bombarded it (Impactor I).";
+        }
+        spec.commits = d.commits;
+        const std::string nothing = " Landing nothing is allowed.";  // (not now)
+        const size_t at = d.commits.empty() ? std::string::npos : d.context.find(nothing);
+        if (at != std::string::npos) d.context.erase(at, nothing.size());
+    }
     const bool matriarch = fightersLand(p, sys) && s.space[p].count(UnitType::Fighter) > 0;
     if (matriarch) {  // Matriarch (Naalu flagship): fighters land and fight as ground forces
         spec.typeMask = kGroundMaskT | (1 << int(UnitType::Fighter));

@@ -806,6 +806,7 @@ void Rules::dsAfterMovement(int p, int sys, bool destroyerMoved, const Force* mo
                     G.planets[size_t(x)].owner = -1;
                 }
                 // 0.43.0 (owner D44): the tile becomes the Zelian asteroid field (its planets are gone with it)
+                const std::string was = sysName(sys);  // (GitHub #41: the log named the new asteroid field, not the system it was)
                 const int rocks = G.fixes >= 2 ? findSystem("d36") : -1;
                 if (rocks >= 0) {
                     G.systems[size_t(sys)].planets.clear();
@@ -813,7 +814,7 @@ void Rules::dsAfterMovement(int p, int sys, bool destroyerMoved, const Force* mo
                     G.systems[size_t(sys)].frontier = false;
                     computeAdjacency(G);
                 }
-                ds2Hero(E, G, p, pn(p) + " drops a world-cracker on " + sysName(sys) + ": its planets are rubble" +
+                ds2Hero(E, G, p, pn(p) + " drops a world-cracker on " + was + ": its planets are rubble" +
                                      (rocks >= 0 ? " - an asteroid field now." : "."));
                 if (rocks >= 0) checkEliminations();
             }

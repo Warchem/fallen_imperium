@@ -1,7 +1,68 @@
 FALLEN IMPERIUM - for Windows, the Steam Deck and the Miyoo Mini Plus
 (an unofficial fan project of Twilight Imperium)
 Not affiliated with or endorsed by Asmodee or Fantasy Flight Games.
-Version 0.91.69 - Beta
+Version 0.91.75 - Beta
+
+NEW IN 0.91.75 - a new look, and fixes from the GitHub reports
+  THE NEW LOOK (Windows and the Steam Deck; the Miyoo Mini Plus keeps
+  its own screens)
+  - Every screen is new: the title, New Game, the Career, online games,
+    the map, the strategy cards, voting, research, combat, negotiations,
+    your cards, the faction overview, the Rules Codex, options and the
+    end of the game. The cards themselves are the ones you know.
+  - New keys: N opens Negotiations, F the faction overview, F1 the Rules
+    Reference. Like every key they can be changed in Options > Controls,
+    and the key pictures on the screen follow your choice.
+  - A card played by someone stands in the middle of the screen, with
+    what happened under it. Tab shows the map; Tab again brings the card
+    back.
+  - Tutorial, Rules and Credits are at the top right of the title
+    screen. Point at the Tileset row to see example tiles.
+  - The Classic tileset's skies were painted again: no more parts of the
+    printed tile in the background, sharp red corners on anomalies, and
+    the fan-made systems that were black have their own sky (GitHub #44,
+    #46 and #49).
+  - The flagship's wireframe has lines inside it, like the other ships.
+  FIXES
+  - Computer players keep Bribery and Distinguished Councilor unless the
+    extra votes change who wins, and spend only the trade goods it
+    takes. Ancient Burial Sites goes to someone with ready cultural
+    planets, or stays in hand (GitHub #42).
+  - Eye of Vogul: its two ships no longer use up the extra movement of
+    the Ionian Fuel Refinery or Gravity Drive, so another ship can take
+    it. More ships of the same kind may come along the normal way
+    (GitHub #43).
+  - Thunder's Edge no longer removes the frontier token of the system it
+    is placed in. It can still be explored (GitHub #45).
+  - The Naalu can take a mech along with Foresight (GitHub #48). The
+    Nomad's Field Marshal Mercer had the same fault with mechs.
+  - Impactor I infantry must land on the planet they bombarded. The
+    landing screen says how many, and won't send them elsewhere (GitHub
+    #50).
+  - The Zelian hero's line in the log names the system it destroyed
+    (GitHub #41).
+  - Captain Mendosa (Clan of Saar): when Gravity Drive could also bring
+    the flagship, the game used that up and never used him. Now he takes
+    one ship and Gravity Drive another. A carrier he speeds up can pick
+    up units on its way.
+  - Lists of planets show what each planet is worth, for example when
+    Anti-Intellectual Revolution makes you exhaust some (GitHub #51).
+  - "Since your last turn": after its replay your turn begins. It went
+    back to the list, where Space only started the replay again.
+  - The end of a Career game says the right place: a win reads 1st, not
+    0th (GitHub #47).
+  - The rule fixes (#43, #45, #48, #50, Captain Mendosa) apply to games
+    started in 0.91.75; saved games carry on as they were. In an online
+    game everyone needs 0.91.75.
+  Thanks to everyone who reported these.
+
+NEW IN 0.91.71 - the title screen uses the whole widescreen
+  - On a widescreen (16:9, or the Steam Deck's 16:10) the Classic
+    title screen filled only the middle, with black bars at the sides.
+    It now fills the whole screen, as the other tilesets' titles do.
+  - On a widescreen, the title's Credits, Tutorial and Rules sit in the
+    screen's own corners instead of inside the old 4:3 middle, so Rules
+    is no longer hidden behind the tile examples (every tileset).
 
 NEW IN 0.91.69 - no freeze on a computer that has been on for weeks
   - On a computer that had been running for 25 to 50 days without a

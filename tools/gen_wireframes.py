@@ -8,7 +8,10 @@ GenericDreadnought.xcf; he has permission to use them), saved as
 docs/owner/wireframes_src/<unit>.png, are traced 1:1 into vector lines: the
 white strokes are thinned to one-pixel skeletons and followed into
 polylines, so the game draws them as crisp lines at any size (like its other
-card designs). The flagship template is an outline only (no inner detail).
+card designs). The flagship template is an outline only (no inner detail):
+since 2026-12-24 (owner: "complete the wireframe for the flagship") it is
+traced from flagship_detail.png, the outline with panel lines drawn inside by
+tools/flagship_detail.py.
 
 Technologies without a unit: my own wireframes (the owner: "create a
 wireframe of what you think the technology would look like"), built from
@@ -533,7 +536,8 @@ UNITS = ["carrier", "cruiser", "destroyer", "dreadnought", "fighter", "flagship"
 def main():
     arts = []  # (key, aspect h/w, polylines normalised to width 1)
     for u in UNITS:
-        polys, w, h = trace(os.path.join(SRC, u + ".png"))
+        name = u + "_detail" if os.path.exists(os.path.join(SRC, u + "_detail.png")) else u
+        polys, w, h = trace(os.path.join(SRC, name + ".png"))
         arts.append((u, h / w, [[(x / w, y / w) for x, y in pl] for pl in polys]))
         print(u, len(polys), "lines", sum(len(p) for p in polys), "points", file=sys.stderr)
     for k, polys in techs().items():

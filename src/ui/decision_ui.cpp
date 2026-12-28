@@ -21,15 +21,30 @@
 #include "ui/decor_tiles.h"
 #include "ui/draft_ui.h"
 #include "ui/icons.h"
+#include "ui/holo.h"
+#include "ui/phase_ui.h"
 #include "ui/info_screens.h"
 #include "ui/theme.h"
+#include "ui/turn_ui.h"
 #include "ui/tile_view.h"
 #include "ui/widgets.h"
 #include "ui/pcolors.h"
 
 using namespace ti;
 
-Rect decisionPanelRect() { return Rect{6, 26, decisionPanelWidth(), 362 + std::max(0, gameLayoutH() - 480)}; }  // leaves room for the event feed below
+Rect decisionPanelRect() {  // leaves room for the event feed below
+    return Rect{6, decisionPanelTop(), decisionPanelWidth(), gameLayoutH() - gameBarH() - 64 - decisionPanelTop()};
+}
+int& decisionPanelTop() {
+    static int t = 26;
+    return t;
+}
+int gameBarH() { return look::pc() && gameLayoutH() >= 540 ? 42 : 28; }
+Rect consoleRect() {
+    const int W = gameLayoutW() > 0 ? gameLayoutW() : theme::screenW(), h = gameBarH();
+    const int w = std::min(W - 8, std::max(700, W * 86 / 100));
+    return Rect{(W - w) / 2, gameLayoutH() - h, w, h};
+}
 int& gameLayoutW() {
     static int w = 0;  // (0: the screen's width, theme::screenW())
     return w;
@@ -52,12 +67,22 @@ int drawFrame(Canvas& c, const std::string& title, const std::string& context, i
     const std::vector<std::string> titleLines = wrapText(FONT_MDB, title, r.w - 24);
     if (contentH > 0) {
         int ctxLines = context.empty() ? 0 : std::min<int>(4, int(wrapText(FONT_SM, context, r.w - 24).size()));
-        int need = 8 + int(titleLines.size()) * 19 + ctxLines * 15 + 10 + contentH + 10;
+        int need = 8 + int(titleLines.size()) * 19 + ctxLines * 15 + 10 + contentH + (holo::on() ? 14 : 10);
         r.h = std::min(r.h, std::max(need, 90));
     }
-    drawPanel(c, r, rgb(12, 17, 32), theme::gold, 10);
     int y = r.y + 8;
-    for (const std::string& line : titleLines) {
+    if (holo::on()) {
+        holo::emitter(c, r);
+        const bool one = titleLines.size() == 1;  // (a long question keeps its own lines under the caption's light)
+        holo::glass(c, r, 0, 0, 242);
+        const int capH = one ? holo::kCapH : int(titleLines.size()) * 18 + 6;
+        holo::metal(c, Rect{r.x, r.y, r.w, capH});
+        for (size_t i = 0; i < titleLines.size(); ++i)
+            drawText(c, FONT_MDB, r.x + 12, r.y + (one ? (capH - FONT_MDB.lineHeight) / 2 : 3 + int(i) * 18), titleLines[i], theme::text);
+        y = r.y + capH + 6;
+    } else
+        drawPanel(c, r, rgb(12, 17, 32), theme::gold, 10);
+    for (const std::string& line : holo::on() ? std::vector<std::string>() : titleLines) {
         drawText(c, FONT_MDB, r.x + 12, y, line, theme::gold);
         y += 19;
     }
@@ -101,6 +126,26 @@ void drawError(Canvas& c, const std::string& err, int y, bool warning = false) {
         drawText(c, FONT_SM, r.x + 14, yy, l, warning ? rgb(255, 225, 150) : rgb(255, 200, 200));
         yy += 15;
     }
+}
+
+// (the PC interface) a small question over the open window: its words, and a button for yes and for no
+void askBox(Canvas& c, Rect over, const std::string& title, const std::string& text, const char* yes, const char* no, uint32_t line = 0) {
+    const int w = over.w - 32;
+    const std::vector<std::string> lines = wrapText(FONT_SM, text, w - 28);
+    const int h = holo::kCapH + 10 + int(lines.size()) * 16 + 8 + 30 + 10;
+    const Rect b{over.x + 16, std::max(over.y + 4, over.y + over.h / 2 - h / 2), w, h};
+    c.fillRect(over.x, over.y, over.w, std::max(over.h, b.y + b.h - over.y), rgb(2, 4, 9), 150);
+    hits::addBlock(Rect{over.x, over.y, over.w, std::max(over.h, b.y + b.h - over.y)});
+    const Rect in = holo::window(c, b, title, "", line, false);
+    int y = in.y + 9;
+    for (const std::string& l : lines) drawText(c, FONT_SM, in.x + 14, y, l, theme::text), y += 16;
+    y += 8;
+    const int nw = holo::buttonWidth(no, "B") + 6;
+    const Rect rn{in.x + 12, y, nw, 28}, ry{rn.x + nw + 8, y, in.w - 24 - nw - 8, 28};
+    holo::button(c, rn, no, "B");
+    holo::button(c, ry, yes, "A", holo::Btn_::Primary);
+    hits::addButton(rn, Btn::B);
+    hits::addButton(ry, Btn::A);
 }
 
 // =================================================================== list picks
@@ -208,7 +253,7 @@ public:
             ctx += (ctx.empty() ? "" : " ") + std::string("Choose ") +
                    (d_.minPick == d_.maxPick ? std::to_string(d_.minPick)
                                              : std::to_string(d_.minPick) + "-" + std::to_string(d_.maxPick)) +
-                   keyText(", then Confirm (the last row, or START).");
+                   (holo::on() ? std::string(", then Confirm.") : keyText(", then Confirm (the last row, or START)."));
         Rect r = decisionPanelRect();
         const int w = r.w - 24;
         // compute row heights
@@ -231,7 +276,15 @@ public:
             heights.push_back(28);
             total += 28;
         }
-        int y0 = drawFrame(c, d_.prompt, ctx, &bottom, total + (error_.empty() ? 0 : 34));
+        const bool scoring = holo::on() && !multi_ && (d_.tag == Tag::ScorePublic || d_.tag == Tag::ScoreSecret || d_.tag == Tag::ImperialScore);
+        int y0 = drawFrame(c, d_.prompt, ctx, &bottom, total + (error_.empty() ? 0 : 34) + (scoring ? 36 : 0));
+        if (scoring) {  // (the board's gold button; a click on a row still answers at once)
+            const bool none = cursor_ < 0 || cursor_ >= n || d_.options[size_t(cursor_)].id < 0 || d_.options[size_t(cursor_)].label.rfind("Don't", 0) == 0;
+            const Rect b{r.x + 10, bottom - 28, r.w - 20, 28};
+            holo::button(c, b, none ? "Don't score" : "Score it", "A", holo::Btn_::Primary);
+            hits::addButton(b, Btn::A);
+            bottom -= 34;
+        }
         // scroll so the cursor is visible
         int avail = bottom - y0 - (error_.empty() ? 0 : 30);
         if (cursor_ < scroll_) scroll_ = cursor_;
@@ -251,6 +304,12 @@ public:
             if (i >= n) {  // (0.61.2) the Confirm row of a choose-several list
                 const int k = int(chosen_.size());
                 const bool ok = k >= d_.minPick;
+                if (holo::on()) {
+                    holo::button(c, Rect{r.x + 8, y - 1, r.w - 16, 26}, "Confirm (" + std::to_string(k) + " chosen)", sel ? "A" : "START",
+                                 !ok ? holo::Btn_::Off : sel ? holo::Btn_::Primary : holo::Btn_::On);
+                    y += heights[i];
+                    continue;
+                }
                 c.fillRoundRect(r.x + 8, y, r.w - 16, 24, 6, sel ? (ok ? rgb(40, 70, 40) : rgb(70, 50, 30)) : rgb(24, 34, 30), 245);
                 c.frameRoundRect(r.x + 8, y, r.w - 16, 24, 6, sel ? theme::gold : theme::border, 1);
                 drawTextAligned(c, FONT_MDB, r.x + 8, y + 3, r.w - 16, Align::Center,
@@ -260,8 +319,11 @@ public:
             }
             const Option& o = d_.options[i];
             if (sel) {
-                c.fillRoundRect(r.x + 8, y - 2, r.w - 16, heights[i], 6, theme::panelHi, 245);
-                c.frameRoundRect(r.x + 8, y - 2, r.w - 16, heights[i], 6, theme::gold, 1);
+                if (holo::on()) holo::row(c, Rect{r.x + 8, y - 2, r.w - 16, heights[i] - 1});
+                else {
+                    c.fillRoundRect(r.x + 8, y - 2, r.w - 16, heights[i], 6, theme::panelHi, 245);
+                    c.frameRoundRect(r.x + 8, y - 2, r.w - 16, heights[i], 6, theme::gold, 1);
+                }
             }
             int x = r.x + 16;
             if (multi_) {
@@ -271,7 +333,10 @@ public:
                 x += 18;
             }
             uint32_t col = !o.enabled ? theme::faint : sel ? theme::text : rgb(190, 196, 212);
-            drawText(c, FONT_MDB, x, y, fitText(FONT_MDB, o.label, r.x + r.w - 16 - x), col);
+            const int lw = r.x + r.w - 16 - x;  // (the PC interface: a long choice in smaller letters rather than cut)
+            const bool small = holo::on() && textWidth(FONT_MDB, o.label) > lw;
+            const FontData& lf = !small ? FONT_MDB : textWidth(FONT_SMB, o.label) <= lw ? FONT_SMB : FONT_SM;
+            drawText(c, lf, x, y + (small ? 2 : 0), fitText(lf, o.label, lw), col);
             int yy = y + 20;
             for (const std::string& l : details[i]) {
                 drawText(c, FONT_XS, x, yy, l, sel ? theme::dim : theme::faint);
@@ -287,7 +352,9 @@ public:
             });
         }
         drawError(c, error_, bottom);
-        if (confirmPass_) {
+        if (confirmPass_ && holo::on()) {
+            askBox(c, r, "Pass for the rest of the round?", "You take no more actions until the next round.", "Pass", "Keep playing");
+        } else if (confirmPass_) {
             const Rect b{r.x + 20, r.y + r.h / 2 - 40, r.w - 40, 80};
             c.fillRoundRect(b.x, b.y, b.w, b.h, 10, rgb(14, 18, 32), 245);
             c.frameRoundRect(b.x, b.y, b.w, b.h, 10, theme::gold, 2);
@@ -302,8 +369,12 @@ public:
             std::string dest = "its new place";  // (the engine's context: "... placed in <system> at once.")
             const size_t at = d_.context.find("placed in "), end = d_.context.rfind(" at once");
             if (at != std::string::npos && end != std::string::npos && end > at + 10) dest = d_.context.substr(at + 10, end - at - 10);
-            const std::vector<std::string> lines =
-                wrapText(FONT_SM, "Your " + o.label + " is removed from the board, then placed in " + dest + ".", r.w - 64);
+            const std::string words = "Your " + o.label + " is removed from the board, then placed in " + dest + ".";
+            if (holo::on()) {
+                askBox(c, r, "Take this piece off the board?", words, "Remove it", "Choose another", rgb(240, 170, 60));
+                return;
+            }
+            const std::vector<std::string> lines = wrapText(FONT_SM, words, r.w - 64);
             const int h = 62 + int(lines.size()) * 15;
             const Rect b{r.x + 20, r.y + r.h / 2 - h / 2, r.w - 40, h};
             c.fillRoundRect(b.x, b.y, b.w, b.h, 10, rgb(32, 22, 8), 245);
@@ -422,7 +493,7 @@ public:
             list_.draw(c, now);
             return;
         }
-        Rect r{6, 26, 410, 0};
+        Rect r{6, decisionPanelTop(), 410, 0};
         auto lines = wrapText(FONT_MDB, d_.prompt, r.w - 20);
         int h = int(lines.size()) * 19 + 10 + (d_.context.empty() ? 0 : 15);
         c.fillRoundRect(r.x, r.y, r.w, h, 8, rgb(12, 17, 32), 225);
@@ -525,7 +596,7 @@ public:
             list_.draw(c, now);
             return;
         }
-        Rect r{6, 26, 410, 0};
+        Rect r{6, decisionPanelTop(), 410, 0};
         const auto lines = wrapText(FONT_MDB, d_.prompt, r.w - 20);
         std::string label;
         for (const Option& o : d_.options)
@@ -539,7 +610,7 @@ public:
             drawText(c, FONT_MDB, r.x + 10, y, l, theme::cyan);
             y += 19;
         }
-        drawText(c, FONT_SM, r.x + 10, y, fitText(FONT_SM, keyText("A lit-up space at the edge (A) - Y: the list"), r.w - 20), theme::dim);
+        drawText(c, FONT_SM, r.x + 10, y, fitText(FONT_SM, keyText("Press A on a lit-up space at the edge, press Y for the list"), r.w - 20), theme::dim);
         drawText(c, FONT_SM, r.x + 10, y + 15, fitText(FONT_SM, label, r.w - 20), theme::gold);
         if (!error_.empty()) {
             const int ey = 446 - 70;
@@ -728,7 +799,7 @@ public:
             list_.draw(c, now);
             return;
         }
-        Rect r{6, 26, 410, 0};
+        Rect r{6, decisionPanelTop(), 410, 0};
         const auto lines = wrapText(FONT_MDB, d_.prompt, r.w - 20);
         // the choices in the system under the cursor, listed under the prompt (so you see what A will do)
         std::vector<std::string> here;
@@ -747,7 +818,7 @@ public:
             y += 19;
         }
         drawText(c, FONT_SM, r.x + 10, y,
-                 fitText(FONT_SM, keyText("Pick a lit-up system on the map (A) - Y: the list"), r.w - 20), theme::dim);
+                 fitText(FONT_SM, keyText("Press A on a lit-up system, press Y for the list"), r.w - 20), theme::dim);
         y += 15;
         if (here.empty()) {
             drawText(c, FONT_SM, r.x + 10, y, "Nothing to choose in this system.", theme::faint);
@@ -872,9 +943,15 @@ public:
 
     void draw(Canvas& c, uint32_t) override {
         int bottom;
-        int y0 = drawFrame(c, d_.prompt, d_.context, &bottom);
-        Rect r = decisionPanelRect();
         std::vector<std::string> sum = summary();
+        // (the PC interface: a window as tall as what it holds - room for a warning kept, so the buttons don't jump about)
+        const int fitH = holo::on() ? std::max(3, int(rows_.size())) * 22 + int(sum.size()) * 15 + (sum.empty() ? 0 : 8) + 34 + 76 : -1;
+        int y0 = drawFrame(c, d_.prompt, d_.context, &bottom, fitH);
+        Rect r = decisionPanelRect();
+        if (holo::on()) {
+            r.h = bottom + 8 - r.y;
+            bottom -= drawButtons(c, r);  // (the approved boards: Suggest, Clear and the main button at the window's foot)
+        }
         int sumH = int(sum.size()) * 15 + (sum.empty() ? 0 : 8);
         int errH = live_.empty() && error_.empty() ? 0 : 34;
         int avail = bottom - y0 - sumH - errH;
@@ -956,7 +1033,8 @@ public:
         }
         if (!error_.empty()) drawError(c, error_, bottom);
         else drawError(c, live_, bottom, true);
-        if (!warn_.empty()) {
+        if (!warn_.empty() && holo::on()) askBox(c, r, "Are you sure?", warn_, "Go ahead", "Back", rgb(232, 170, 60));
+        else if (!warn_.empty()) {
             const std::vector<std::string> lines = wrapText(FONT_SM, warn_, r.w - 60);
             const int bh = 54 + int(lines.size()) * 15;
             const Rect b{r.x + 20, r.y + r.h / 2 - bh / 2, r.w - 40, bh};
@@ -973,6 +1051,32 @@ public:
         }
     }
 
+    // the window's own buttons; returns the room they take
+    int drawButtons(Canvas& c, Rect r) {
+        struct B {
+            std::string label;
+            const char* key;
+            Btn b;
+        };
+        std::vector<B> small;
+        if (hasSuggestion()) small.push_back({"Suggest", "Y", Btn::Y});
+        if (waypointsAvailable()) small.push_back({"Waypoints", "X", Btn::X});
+        else if (onBackAvailable()) small.push_back({declineLabel(), "X", Btn::X});
+        if (backAvailable()) small.push_back({clearLabel(), "B", Btn::B});
+        const int x = r.x + 10, w = r.w - 20, mainH = 30;
+        const Rect m{x, r.y + r.h - mainH - 9, w, mainH};
+        holo::button(c, m, confirmLabel(), kbConfirm() ? "A" : "START", holo::Btn_::Primary, true);
+        hits::addButton(m, Btn::Start);
+        if (small.empty()) return mainH + 8;
+        const int n = int(small.size()), bw = (w - (n - 1) * 6) / n, y = m.y - 30;
+        for (int i = 0; i < n; ++i) {
+            const Rect b{x + i * (bw + 6), y, bw, 24};
+            holo::button(c, b, small[size_t(i)].label, small[size_t(i)].key);
+            hits::addButton(b, small[size_t(i)].b);
+        }
+        return mainH + 38;
+    }
+
 protected:
     std::string warn_;  // 0.43.0: a legal answer that costs something, waiting for A
     virtual std::string confirmWarning() const { return ""; }
@@ -987,7 +1091,7 @@ protected:
     virtual std::string confirmLabel() const { return "Confirm"; }
     virtual std::string clearLabel() const { return "Clear"; }
     virtual std::string declineLabel() const { return "Decline"; }
-    virtual std::string emptyText() const { return keyText("Nothing to choose. Press START."); }
+    virtual std::string emptyText() const { return keyText(kbConfirm() ? "Nothing to choose. Press A." : "Nothing to choose. Press START."); }
 
     void changed() {
         error_.clear();
@@ -1110,6 +1214,95 @@ protected:
     std::string declineLabel() const override { return d_.tag == Tag::VotePlanets ? "No votes" : "Don't pay"; }
 };
 
+// (the PC interface) the vote's second question in the same window as its first: the outcome chosen, the planets to tick
+class VotePlanetsUI : public PayUI {
+public:
+    using PayUI::PayUI;
+    bool fullScreen() const override { return true; }
+    bool centred() const override { return false; }
+    bool besideNothing() const override { return true; }
+    bool backAvailable() const override { return !warn_.empty(); }  // (B: back to the outcome)
+
+    void draw(Canvas& c, uint32_t now) override {
+        phaseui::VoteView v = phaseui::lastVote();
+        v.at = -1;
+        for (size_t i = 0; i < v.outcomes.size(); ++i)
+            if (v.outcomes[i].id == d_.value) v.at = int(i);
+        if (v.at < 0 || v.player != d_.player || v.agenda != g_.currentAgenda) {  // (a saved game opened here: the outcome alone)
+            v = phaseui::VoteView();
+            v.agenda = g_.currentAgenda;
+            v.player = d_.player;
+            phaseui::VoteView::Outcome o;
+            o.id = d_.value;
+            o.label = phaseui::outcomeName(g_, g_.currentAgenda, d_.value);
+            v.outcomes.push_back(o);
+            v.at = 0;
+        }
+        if (d_.context.find("Executive Order") != std::string::npos || d_.context.find("Representative") != std::string::npos) v.context = d_.context;
+        int total = 0, all = 0;
+        for (const Row& r : rows_) {
+            const int one = r.a >= 0 ? votesOf(r.a) : 1;
+            total += r.a >= 0 ? (r.value == 1 ? one : 0) : r.value;
+            all += r.a >= 0 ? one : r.max;
+        }
+        const int n = int(rows_.size());
+        const phaseui::VoteLayout l = phaseui::drawVote(c, g_, v, now, std::min(n, 8), std::to_string(all) + (all == 1 ? " vote to cast" : " votes to cast"));
+        const Rect a{l.list.x, l.list.y, l.list.w, l.list.h - 30};
+        holo::label(c, a.x, a.y, "Planets to exhaust");
+        {
+            const std::string s = std::to_string(total) + (total == 1 ? " vote chosen" : " votes chosen");
+            drawTextAligned(c, FONT_SMB, a.x, a.y - 1, a.w, Align::Right, s, holo::tintText());
+        }
+        const int rh = 18, room = std::max(1, (a.h - 17) / rh), cols = n > room && a.w >= 300 ? 2 : 1, vis = room * cols;
+        if (cursor_ < scroll_) scroll_ = cursor_;
+        if (cursor_ >= scroll_ + vis) scroll_ = cursor_ - vis + 1;
+        scroll_ = std::max(0, std::min(scroll_, std::max(0, n - vis)));
+        const int cw = (a.w - 8 - (cols - 1) * 10) / cols;
+        for (int i = scroll_; i < n && i < scroll_ + vis; ++i) {
+            const int k = i - scroll_;
+            const Rect r{a.x + k / room * (cw + 10), a.y + 17 + k % room * rh, cw, rh - 1};
+            const Row& row = rows_[size_t(i)];
+            if (i == cursor_) holo::row(c, r);
+            hits::addAction(r, [this, i]() { cursor_ = i, stepRow(i, 1, true); }, hits::Light::None);
+            int x = r.x + 5;
+            if (row.a >= 0) {
+                const bool on = row.value == 1;
+                c.fillRect(x, r.y + 3, 11, 11, on ? holo::tint() : rgb(8, 14, 24));
+                c.frameRect(x, r.y + 3, 11, 11, on ? holo::tint() : theme::dim, 1, on ? 255 : 160);
+                if (on) {
+                    c.line(float(x) + 2.5f, float(r.y) + 8.6f, float(x) + 4.6f, float(r.y) + 10.8f, rgb(6, 14, 24), 1.5f);
+                    c.line(float(x) + 4.6f, float(r.y) + 10.8f, float(x) + 8.6f, float(r.y) + 6.2f, rgb(6, 14, 24), 1.5f);
+                }
+                x += 17;
+                const int votes = votesOf(row.a);
+                drawText(c, FONT_SM, x, r.y + 1, fitText(FONT_SM, row.label, cw - 78), on ? theme::text : rgb(190, 200, 214));
+                drawResourceIcon(c, r.x + cw - 32, r.y + 9, 15, row.res, FONT_XS, false);
+                drawResourceIcon(c, r.x + cw - 13, r.y + 9, 15, row.inf, FONT_XS, true);
+                if (votes != row.inf) drawTextAligned(c, FONT_XS, r.x + cw - 78, r.y + 2, 34, Align::Right, "= " + std::to_string(votes), holo::trim());
+            } else {
+                icons::draw(c, "trade_good", x, r.y + 2, 13);
+                x += 17;
+                drawText(c, FONT_SM, x, r.y + 1, fitText(FONT_SM, row.label + " (" + row.sub + ")", cw - 74), theme::text);
+                drawTextAligned(c, FONT_SMB, r.x + cw - 50, r.y + 1, 46, Align::Center, "\xE2\x97\x80 " + std::to_string(row.value) + " \xE2\x96\xB6", holo::trim());
+            }
+        }
+        if (n > vis)
+            drawScrollBar(c, Rect{a.x + a.w - 4, a.y + 17, 4, room * rh}, scroll_, vis, n, [this, vis](int dir) {
+                cursor_ = std::max(0, std::min(int(rows_.size()) - 1, cursor_ + dir * std::max(1, vis - 1)));
+            });
+        const int by = l.list.y + l.list.h - 25, bw = (a.w - 6) / 2;
+        const Rect sug{a.x, by, bw, 24}, none{a.x + bw + 6, by, bw, 24};
+        holo::button(c, sug, "Suggest", "Y");
+        holo::button(c, none, "No votes", "X");
+        hits::addButton(sug, Btn::Y);
+        hits::addButton(none, Btn::X);
+        holo::button(c, l.button, phaseui::voteWords("Cast " + std::to_string(total), v.outcomes[size_t(v.at)].label, l.button.w, kbConfirm() ? "A" : "START"), kbConfirm() ? "A" : "START", total ? holo::Btn_::Primary : holo::Btn_::Plain, true);
+        hits::addButton(l.button, Btn::Start);
+        const std::string& e = !error_.empty() ? error_ : live_;
+        if (!e.empty()) drawTextAligned(c, FONT_XS, a.x, by - 14, a.w, Align::Center, fitText(FONT_XS, e, a.w), error_.empty() ? rgb(255, 205, 130) : theme::red);
+    }
+};
+
 // ------------------------------------------------------------------- tokens
 class TokensUI : public RowsUI {
 public:
@@ -1144,7 +1337,7 @@ protected:
         int sum = rows_[0].value + rows_[1].value + rows_[2].value;
         int left = total_ - sum;
         if (left > 0) return {"Tokens left to place: " + std::to_string(left)};
-        return {"All " + std::to_string(total_) + keyText(" tokens placed - press START")};
+        return {"All " + std::to_string(total_) + keyText(kbConfirm() ? " tokens placed - press A" : " tokens placed - press START")};
     }
     int clampValue(int row, int proposed) override {
         int others = 0;
@@ -1270,6 +1463,7 @@ public:
                 r.max = have;
                 r.a = pl;
                 r.b = t;
+                if (const int must = mustLand(pl, t)) r.sub = "at least " + std::to_string(must) + " of " + std::to_string(have);
                 rows_.push_back(r);
             }
         }
@@ -1336,7 +1530,14 @@ protected:
         int others = 0;
         for (int i = 0; i < int(rows_.size()); ++i)
             if (i != row && !rows_[i].header && rows_[i].b == rows_[row].b) others += rows_[i].value;
-        return std::min(proposed, rows_[row].max - others);
+        return std::max(std::min(proposed, rows_[row].max - others), mustLand(rows_[row].a, rows_[row].b));
+    }
+    // (fixes 66, GitHub #50) Impactor I: so many infantry have to land where they bombarded
+    int mustLand(int planet, int type) const {
+        if (bombard_ || type != int(UnitType::Infantry)) return 0;
+        for (size_t i = 0; i + 1 < d_.commits.size(); i += 2)
+            if (d_.commits[i] == planet) return d_.commits[i + 1];
+        return 0;
     }
     bool hasSuggestion() const override { return true; }
     void suggest() override {
@@ -1729,7 +1930,22 @@ public:
         return h;
     }
     // (0.91.17) 8 more at the bottom while the ground forces are split: the line that says how fits above the totals
-    Rect area() const override { return Rect{6, 26, 410, split() ? 428 : 420}; }
+    Rect area() const override { return Rect{6, decisionPanelTop(), 410, (split() ? 428 : 420) + roomy()}; }
+    // (the PC interface at sizes with the height for it: two more lines of the question's words over the wheel)
+    static int roomy() { return holo::on() && gameLayoutH() >= 540 ? 30 : 0; }
+    // the window: hologram glass with its caption, or the old panel
+    static void frame(Canvas& c, Rect a, const std::string& title) {
+        if (holo::on()) {
+            holo::emitter(c, a);
+            holo::glass(c, a, 0, 0, 242);
+            holo::metal(c, Rect{a.x, a.y, a.w, holo::kCapH});
+            drawText(c, FONT_MDB, a.x + 12, a.y + (holo::kCapH - FONT_MDB.lineHeight) / 2, fitText(FONT_MDB, title, a.w - 24), theme::text);
+        } else {
+            c.fillRoundRect(a.x, a.y, a.w, a.h, 10, rgb(8, 11, 22), 214);
+            c.frameRoundRect(a.x, a.y, a.w, a.h, 10, theme::border);
+            drawText(c, FONT_MDB, a.x + 12, a.y + 6, fitText(FONT_MDB, title, a.w - 24), theme::text);
+        }
+    }
 
     void draw(Canvas& c, uint32_t now) override {
         if (dist_) {
@@ -1739,17 +1955,17 @@ public:
         const Rect a = area();
         const int p = d_.player;
         const uint32_t pc = p >= 0 && p < g_.numPlayers ? pcolours::base(g_.players[size_t(p)].color) : theme::gold;
-        c.fillRoundRect(a.x, a.y, a.w, a.h, 10, rgb(8, 11, 22), 214);
-        c.frameRoundRect(a.x, a.y, a.w, a.h, 10, theme::border);
+        frame(c, a, d_.prompt);
         hits::addBlock(a);  // (a click inside the window is not for the map)
-        drawText(c, FONT_MDB, a.x + 12, a.y + 6, fitText(FONT_MDB, d_.prompt, a.w - 24), theme::text);
         int ty = a.y + 26;
-        for (const std::string& l : wrapText(FONT_XS, d_.context, a.w - 24)) {
-            if (ty > a.y + 40) break;
-            drawText(c, FONT_XS, a.x + 12, ty, l, theme::dim);
+        const std::vector<std::string> words = wrapText(FONT_XS, d_.context, a.w - 24);
+        const size_t most = roomy() ? 4 : 2;
+        for (size_t k = 0; k < words.size() && k < most; ++k) {
+            const bool cut = holo::on() && k + 1 == most && words.size() > most;
+            drawText(c, FONT_XS, a.x + 12, ty, cut ? fitText(FONT_XS, words[k] + " ...", a.w - 24) : words[k], theme::dim);
             ty += 12;
         }
-        const float cx = float(a.x + a.w / 2), cy = float(a.y + 214);
+        const float cx = float(a.x + a.w / 2), cy = float(a.y + 214 + roomy());
         const float R0 = 48.f, R1 = 158.f;
         const int n = std::max(1, int(items_.size()));
         const float span = 2.f * radial::kPi / float(n);
@@ -1848,9 +2064,12 @@ public:
             const int x0 = distBtn ? a.x + 14 : a.x + (a.w - (lw + vw + 46)) / 2;
             if (distBtn) {
                 const Rect b{a.x + a.w - 104, y - 3, 92, 19};
-                c.fillRoundRect(b.x, b.y, b.w, b.h, 5, split() ? mix(theme::panelHi, theme::gold, 30) : theme::panelHi, 245);
-                c.frameRoundRect(b.x, b.y, b.w, b.h, 5, split() ? theme::gold : theme::border);
-                drawTextAligned(c, FONT_SM, b.x, b.y + 2, b.w, Align::Center, keyText("X: Distribute"), theme::text);
+                if (holo::on()) holo::button(c, b, "Distribute", "X", split() ? holo::Btn_::On : holo::Btn_::Plain);
+                else {
+                    c.fillRoundRect(b.x, b.y, b.w, b.h, 5, split() ? mix(theme::panelHi, theme::gold, 30) : theme::panelHi, 245);
+                    c.frameRoundRect(b.x, b.y, b.w, b.h, 5, split() ? theme::gold : theme::border);
+                    drawTextAligned(c, FONT_SM, b.x, b.y + 2, b.w, Align::Center, keyText("X: Distribute"), theme::text);
+                }
                 hits::addButton(b, Btn::X);
             }
             if (on) c.fillRoundRect(x0 - 8, y - 2, lw + vw + 62, 18, 5, theme::panelHi, 245);
@@ -1883,7 +2102,8 @@ public:
         const std::string& msg = !error_.empty() ? error_ : live_;
         if (!msg.empty())
             drawTextAligned(c, FONT_XS, a.x, y + 1, a.w, Align::Center, fitText(FONT_XS, msg, a.w - 20), !error_.empty() ? theme::red : rgb(232, 170, 60));
-        if (!warn_.empty()) {
+        if (!warn_.empty() && holo::on()) askBox(c, a, "Are you sure?", warn_, "Go ahead", "Back", rgb(232, 170, 60));
+        else if (!warn_.empty()) {
             const std::vector<std::string> lines = wrapText(FONT_SM, warn_, a.w - 60);
             const int bh = 54 + int(lines.size()) * 15;
             const Rect b{a.x + 20, int(cy) - bh / 2, a.w - 40, bh};
@@ -1954,10 +2174,8 @@ private:
     }
     void drawDist(Canvas& c) {
         const Rect a = area();
-        c.fillRoundRect(a.x, a.y, a.w, a.h, 10, rgb(8, 11, 22), 214);
-        c.frameRoundRect(a.x, a.y, a.w, a.h, 10, theme::border);
+        frame(c, a, "Place the new ground forces");
         hits::addBlock(a);
-        drawText(c, FONT_MDB, a.x + 12, a.y + 6, "Place the new ground forces", theme::text);
         int ty = a.y + 26;
         for (const std::string& l : wrapText(FONT_XS, "On any planet here with your units that have PRODUCTION. The planet picked under the wheel "
                                                        "takes the rest.", a.w - 24)) {
@@ -1971,7 +2189,8 @@ private:
         for (int r = 0; r < int(rows.size()) && y + rowH < a.y + a.h - 60; ++r) {
             const DistRow& dr = rows[size_t(r)];
             const bool on = r == distCur_;
-            if (on) c.fillRoundRect(a.x + 8, y, a.w - 16, rowH - 2, 5, theme::panelHi, 245);
+            if (on && holo::on()) holo::row(c, Rect{a.x + 8, y, a.w - 16, rowH - 2});
+            else if (on) c.fillRoundRect(a.x + 8, y, a.w - 16, rowH - 2, 5, theme::panelHi, 245);
             if (dr.dest != last)
                 drawText(c, FONT_SMB, a.x + 18, y + 4, fitText(FONT_SMB, destName(dr.dest) + (dr.dest == mainI ? " (the rest)" : ""), 200),
                          on ? theme::text : rgb(190, 196, 212));
@@ -1997,9 +2216,12 @@ private:
         if (!msg.empty())
             drawTextAligned(c, FONT_XS, a.x, a.y + a.h - 50, a.w, Align::Center, fitText(FONT_XS, msg, a.w - 20), !error_.empty() ? theme::red : rgb(232, 170, 60));
         const Rect done{a.x + a.w / 2 - 50, a.y + a.h - 34, 100, 24};
-        c.fillRoundRect(done.x, done.y, done.w, done.h, 6, theme::panelHi, 245);
-        c.frameRoundRect(done.x, done.y, done.w, done.h, 6, theme::gold);
-        drawTextAligned(c, FONT_SMB, done.x, done.y + 5, done.w, Align::Center, "Done", theme::text);
+        if (holo::on()) holo::button(c, done, "Done", "B", holo::Btn_::Primary);
+        else {
+            c.fillRoundRect(done.x, done.y, done.w, done.h, 6, theme::panelHi, 245);
+            c.frameRoundRect(done.x, done.y, done.w, done.h, 6, theme::gold);
+            drawTextAligned(c, FONT_SMB, done.x, done.y + 5, done.w, Align::Center, "Done", theme::text);
+        }
         hits::addButton(done, Btn::B);
     }
     bool dist_ = false;
@@ -2029,14 +2251,15 @@ public:
                 if (mendosa && !mendosaReach(g, p, int(s), act, UnitType(t)).ok) continue;  // (0.91.12) Captain Mendosa's ship too
                 anyShip = true;
                 if (unitDef(g, p, UnitType(t)).capacity > 0)
-                    carriers.push_back({int(s), (mendosa ? maxShipMove(g) : moveValue(g, p, int(s), UnitType(t))) + moveBonusMax(g, p)});
+                    carriers.push_back({int(s), (mendosa || (g.fixes >= 67 && mendosaGain(g, p, int(s), UnitType(t)) > 0) ? maxShipMove(g) : moveValue(g, p, int(s), UnitType(t))) + moveBonusMax(g, p)});
             }
             if (f.n[int(UnitType::Fighter)] && shipReach(g, p, int(s), act, UnitType::Fighter, moveBonusMax(g, p)).ok) anyShip = true;
             // Floating factories (Saar) move and carry like ships
             if (f.count(UnitType::SpaceDock) && movesAsShip(g, p, UnitType::SpaceDock) &&
-                shipReach(g, p, int(s), act, UnitType::SpaceDock, moveBonusMax(g, p)).ok) {
+                (shipReach(g, p, int(s), act, UnitType::SpaceDock, moveBonusMax(g, p)).ok ||
+                 (g.fixes >= 67 && mendosaReach(g, p, int(s), act, UnitType::SpaceDock).ok))) {  // (0.91.75: Captain Mendosa's too)
                 anyShip = true;
-                carriers.push_back({int(s), moveValue(g, p, int(s), UnitType::SpaceDock) + moveBonusMax(g, p)});
+                carriers.push_back({int(s), moveValue(g, p, int(s), UnitType::SpaceDock) + (g.fixes >= 67 ? mendosaGain(g, p, int(s), UnitType::SpaceDock) : 0) + moveBonusMax(g, p)});
             }
             if (anyShip) shipSystems.push_back(int(s));
         }
@@ -2154,7 +2377,7 @@ public:
             return;
         }
         // Waypoint Mode: the list steps aside for the map; a banner over it, as when a system is picked on the map
-        const Rect r{6, 26, 410, 0};
+        const Rect r{6, decisionPanelTop(), 410, 0};
         std::vector<std::string> lines;
         std::string title = "Waypoint Mode";
         uint32_t warnCol = theme::red;
@@ -2487,17 +2710,28 @@ protected:
             if (shipLike && ut != UnitType::Fighter && !rch.ok) continue;
             if (pickupOnly && shipLike && ut != UnitType::Fighter) continue;
             Row r;
+            int eyeMax = -1;
             r.label = std::string("  ") + (ut == UnitType::SpaceDock ? "Floating factories" : unitLabel(g_, p, ut, true));
             r.sub = std::to_string(f.n[t]) + " here" + (rch.viaRift ? ", rift" : "") + (rch.needsBonus ? ", +" + std::to_string(std::max(1, int(rch.bonus))) + " move" : std::string());
             if (!shipLike || (ut == UnitType::Fighter && (!rch.ok || pickupOnly)))
                 r.sub = std::to_string(f.n[t]) + " here, carried";
             else if (ut == UnitType::Fighter && rch.needsBonus && g_.fixes >= 7)  // (0.44.2: carried first, the +1 only if no room)
                 r.sub = std::to_string(f.n[t]) + " here, carried / +1";
+            // (0.91.75, the tester) a ship the +move could bring, or Captain Mendosa: both are said - he takes it when the +move is needed elsewhere
+            if (!mendosa && shipLike && ut != UnitType::Fighter && rch.needsBonus && g_.fixes >= 67 && mendosaGain(g_, p, s, ut) > 0)
+                r.sub = std::to_string(f.n[t]) + " here, +" + std::to_string(std::max(1, int(rch.bonus))) + (tfOn(g_) ? " or Genome" : " or Mendosa");
+            if (rch.ok && shipLike) {  // (0.91.73) the Eye of Vogul: the ships it was used on (the others need a way of their own)
+                const int eye = vogulShips(g_, p, s, ut);
+                if (eye > 0) {
+                    r.sub += ", " + (eye < f.n[t] ? std::to_string(eye) + " by the Eye" : std::string("Eye of Vogul"));
+                    if (rch.vogul && eye < f.n[t] && !shipReachNoVogul(g_, p, s, act, ut, moveBonusMax(g_, p)).ok) eyeMax = eye;
+                }
+            }
             if (mendosa) {
                 r.sub = std::string(tfOn(g_) ? "Genome" : "Mendosa") + ": move " + std::to_string(maxShipMove(g_));  // (1 of them)
                 r.max = 1;
             } else
-                r.max = f.n[t];
+                r.max = eyeMax >= 0 && ut != UnitType::Fighter ? eyeMax : f.n[t];
             r.a = s;
             r.b = -1;
             r.c = t;
@@ -2653,7 +2887,7 @@ protected:
     }
     std::string clearLabel() const override { return "Clear"; }
     std::string emptyText() const override {
-        std::string t = "None of your ships can reach this system. Press START.";
+        std::string t = kbConfirm() ? "None of your ships can reach this system. Press A." : "None of your ships can reach this system. Press START.";
         for (const std::string& l : hereNotes_) t += " " + l;  // (0.90.03: what the units already here can do)
         return keyText(t);
     }
@@ -2680,6 +2914,7 @@ public:
             notes.push_back(o.detail);
         }
         pick_ = makeResearchPick(g, d.player, ids, notes, d_.prompt);
+        pick_->setSkip(skip_);
     }
     bool update(const Input& in, uint32_t) override {
         if (skip_ && !pick_->detailOpen() && in.pressed(Btn::X)) {
@@ -2699,11 +2934,14 @@ public:
     std::vector<std::pair<std::string, std::string>> hints() const override {
         if (pick_->detailOpen()) return {{"\xE2\x97\x80\xE2\x96\xB6", "Previous / next"}, {"A", "Research"}, {"B", "Back"}};
         std::vector<std::pair<std::string, std::string>> h = {{"D-PAD", "Select"}, {"A", "Read card"}};
+        if (look::pc()) h = {{"D-PAD", "Choose"}, {"A", "Research it"}, {"L1/R1", "Switch list"}};
         if (skip_) h.push_back({"X", "Don't research"});
         return h;
     }
     bool backAvailable() const override { return pick_->detailOpen(); }
     bool fullScreen() const override { return true; }
+    bool centred() const override { return !look::pc(); }
+    bool besideNothing() const override { return look::pc(); }
 
 private:
     std::unique_ptr<ResearchPick> pick_;
@@ -2730,7 +2968,7 @@ public:
     bool stepsWithKeys() const override { return true; }
     int highlightedValue() const override { return cursor_; }
     bool backAvailable() const override { return chosen_ >= 0; }
-    Rect area() const override { return Rect{6, 26, 410, 420}; }
+    Rect area() const override { return Rect{6, decisionPanelTop(), 410, 420}; }
 
     bool update(const Input& in, uint32_t) override {
         auto turn = [&](int dir) {
@@ -2752,7 +2990,7 @@ public:
         }
         if (in.pressed(Btn::Start)) {
             if (chosen_ >= 0) return confirm();
-            setError(keyText("Choose a card first (A), then confirm."));
+            setError(keyText("Choose a card first (press A), then confirm."));
         }
         return false;
     }
@@ -3201,7 +3439,9 @@ std::unique_ptr<DecisionUI> makeDecisionUI(const Game& g, const Decision& d, Map
             if (d.onSpots) return std::unique_ptr<DecisionUI>(new SpotPickUI(g, d, map));                  // (0.61.2)
             if (planetsOnMap(g, d)) return std::unique_ptr<DecisionUI>(new PlanetMapPickUI(g, d, map));  // (0.61.2)
             return std::unique_ptr<DecisionUI>(new ListUI(g, d));
-        case DecisionKind::Pay: return std::unique_ptr<DecisionUI>(new PayUI(g, d));
+        case DecisionKind::Pay:
+            if (d.tag == Tag::VotePlanets && look::pc()) return std::unique_ptr<DecisionUI>(new VotePlanetsUI(g, d));
+            return std::unique_ptr<DecisionUI>(new PayUI(g, d));
         case DecisionKind::Tokens: return std::unique_ptr<DecisionUI>(new TokensUI(g, d));
         case DecisionKind::Hits: return std::unique_ptr<DecisionUI>(new HitsUI(g, d));
         case DecisionKind::Land: return std::unique_ptr<DecisionUI>(new LandUI(g, d));

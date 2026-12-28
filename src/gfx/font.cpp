@@ -1,6 +1,8 @@
 #include "gfx/font.h"
 
+#include <algorithm>
 #include <cmath>
+#include <utility>
 
 #include "gfx/drawlist.h"
 #include "gfx/font_data.inc"
@@ -31,7 +33,15 @@ const GlyphInfo* findGlyph(const FontData& f, uint32_t cp) {
 
 }  // namespace
 
+const FontData FONT_CAP = {10, FONT_XS.ascent, FONT_XS.lineHeight, FONT_XS.count, FONT_XS.glyphs, FONT_XS.bits};
+const FontData FONT_CAPB = {12, FONT_SMB.ascent, FONT_SMB.lineHeight, FONT_SMB.count, FONT_SMB.glyphs, FONT_SMB.bits};
+
 int textWidth(const FontData& f, const std::string& s) {
+    if (hdfont::uiFace(f)) {  // (the PC interface's letters have their own widths)
+        float w = 0.f;
+        for (size_t i = 0; i < s.size();) w += hdfont::uiAdvance(f, nextCp(s, i));
+        return int(std::ceil(w - 0.05f));
+    }
     int w = 0;
     for (size_t i = 0; i < s.size();) w += findGlyph(f, nextCp(s, i))->adv;
     return w;
@@ -63,7 +73,7 @@ int drawText(Canvas& c, const FontData& f, int x, int y, const std::string& s, u
             if (g) natural += g->adv;
         }
         const int lw = textWidth(f, s);
-        const float k = natural > 0.f ? float(lw) * sc / natural : 1.f;
+        const float k = natural > 0.f && !hdfont::uiFace(f) ? float(lw) * sc / natural : 1.f;
         const int baseline = int(std::floor(float(y + f.ascent) * sc + 0.5f));
         float pen = float(c.X(x));
         const Rect cl = c.recording() ? c.pxClip() : Rect{};
@@ -202,4 +212,65 @@ std::string narrowName(const FontData& f, const std::string& name, int maxW) {
     const size_t sp = rest.find(' ');
     const std::string first = sp == std::string::npos ? rest : rest.substr(0, sp);
     return textWidth(f, first) <= maxW ? first : fitText(f, first, maxW);
+}
+
+namespace {
+std::string upper(const std::string& s) {
+    std::string u = s;
+    for (char& ch : u)
+        if (ch >= 'a' && ch <= 'z') ch = char(ch - 32);
+    return u;
+}
+}  // namespace
+
+int capsWidth(const FontData& f, const std::string& s, float track) {
+    const std::string u = upper(s);
+    if (!hdfont::uiFace(f)) return textWidth(f, u);
+    float w = 0.f;
+    for (size_t i = 0; i < u.size();) w += hdfont::uiAdvance(f, nextCp(u, i)) + track;
+    return int(std::ceil(std::max(0.f, w - track)));
+}
+
+int drawCaps(Canvas& c, const FontData& f, int x, int y, const std::string& s, uint32_t color, float track, int alpha) {
+    const std::string u = upper(s);
+    if (c.unscaled() || !hdfont::uiFace(f)) return drawText(c, f, x, y, u, color, alpha);
+    if (s_halo > 0 && alpha > 0) {
+        const int h = s_halo;
+        s_halo = 0;
+        for (const auto& d : {std::pair<int, int>{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) drawCaps(c, f, x + d.first, y + d.second, s, 0, track, h * alpha / 255);
+        s_halo = h;
+    }
+    // letter by letter, each at its own real pixel
+    const float sc = c.scale();
+    float pen = 0.f;
+    const int baseline = int(std::floor(float(y + f.ascent) * sc + 0.5f)), x0 = c.X(x);
+    const Rect cl = c.recording() ? c.pxClip() : Rect{};
+    for (size_t i = 0; i < u.size();) {
+        const uint32_t cp = nextCp(u, i);
+        const hdfont::Glyph* g = hdfont::glyph(f, cp, sc);
+        if (g) {
+            const int gx = x0 + int(std::floor(pen * sc + 0.5f)) + g->xo, gy = baseline + g->yo;
+            if (c.recording()) {
+                if (g->w > 0 && g->h > 0 && alpha > 0 && gx < cl.x + cl.w && gy < cl.y + cl.h && gx + g->w > cl.x && gy + g->h > cl.y) {
+                    dl::Tex t;
+                    t.key = g->id ^ 0x6C79ull << 48;
+                    t.w = t.stride = g->w;
+                    t.h = g->h;
+                    t.fmt = dl::Tex::Alpha8;
+                    t.data = g->bits.data();
+                    dl::Cmd& cmd = c.record(int(dl::Op::Glyph));
+                    cmd.tex = c.recorder()->addTex(t);
+                    cmd.i[0] = gx, cmd.i[1] = gy, cmd.color = color & 0xFFFFFFu, cmd.alpha = alpha;
+                }
+            } else {
+                for (int j = 0; j < g->h; ++j)
+                    for (int q = 0; q < g->w; ++q) {
+                        const int a = g->bits[size_t(j) * size_t(g->w) + size_t(q)];
+                        if (a) c.pxPixel(gx + q, gy + j, color, alpha >= 255 ? a : (a * alpha) / 255);
+                    }
+            }
+        }
+        pen += hdfont::uiAdvance(f, cp) + track;
+    }
+    return int(std::ceil(std::max(0.f, pen - track)));
 }

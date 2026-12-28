@@ -1,6 +1,8 @@
 // Twilight's Fall cards - see tf_cards.h.
 #include "ui/tf_cards.h"
 
+#include "gfx/look.h"
+
 #include "gfx/image_cache.h"
 
 #include <algorithm>
@@ -937,6 +939,7 @@ uint32_t kindColour(Kind k) {
 }
 
 void back(Canvas& c, Kind k, Rect r, uint32_t now, int alpha) {
+    const look::Classic classic;  // (our own design, whatever the interface looks like)
     if (r.w < 12 || r.h < 12) return;
     const std::string key = "tfback" + std::to_string(int(k)) + "_" + std::to_string(r.w) + "x" + std::to_string(r.h);
     const Image* img = bake(c, key, r.w, r.h, [&](Canvas& kc) {
@@ -1014,16 +1017,19 @@ bool baseFace(Deck d, int c, Kind& k, Face& f) {
 }
 
 int faceHeight(Kind k, const Face& f, int w) {
+    const look::Classic classic;  // (our own design, whatever the interface looks like)
     if (landscape(k)) return int(std::lround(float(w) * float(kLandH) / float(kLandW)));
     const LayoutSize ps = portraitSize(k, f);
     return int(std::lround(float(w) * float(ps.h) / float(ps.w)));
 }
 void faceLayout(Kind k, const Face& f, int& w, int& h) {
+    const look::Classic classic;  // (our own design, whatever the interface looks like)
     const LayoutSize ps = landscape(k) ? LayoutSize{kLandW, kLandH} : portraitSize(k, f);
     w = ps.w, h = ps.h;
 }
 
 void face(Canvas& c, Kind k, const Face& f, Rect r, uint32_t now, int alpha) {
+    const look::Classic classic;  // (our own design, whatever the interface looks like)
     (void)now;
     if (r.w < 20 || r.h < 20) return;
     c.blit(*faceImage(c, k, f, r.w, r.h), r.x, r.y, alpha);
@@ -1053,6 +1059,7 @@ void squeezed(Canvas& c, const Image& img, float cx, float cy, float kx, float k
 }  // namespace
 
 void reveal(Canvas& c, Kind k, const Face& f, Rect r, int age, uint32_t now) {
+    const look::Classic classic;  // (our own design, whatever the interface looks like)
     // 0-260 ms the back comes in (a little smaller, fading up); 260-680 its icon flares and a light runs over it; 680-1040 it
     // turns over (squeezed to its edge, lifted a little, darkening as it turns away) and the face turns toward you; then the face.
     const int tIn = 260, tTurn = 680, tFace = 1040;
@@ -1312,6 +1319,7 @@ void drawStrategy(Canvas& kc, const StrategyFace& f) {
 }  // namespace
 
 void strategyCard(Canvas& c, const StrategyFace& f, Rect r, int alpha) {
+    const look::Classic classic;  // (our own design, whatever the interface looks like)
     if (r.w < 20 || r.h < 20) return;
     const float sc = c.scale() * float(r.w) / float(kStrategyW);
     std::string key = "tfstrat_" + f.name + "_" + std::to_string(f.number) + "_" + std::to_string(f.colour) + "_" + std::to_string(int(sc * 1000.f));
@@ -1400,6 +1408,7 @@ void drawStrategyMini(Canvas& kc, const StrategyFace& f, bool tiny) {
 }  // namespace
 
 void strategyMini(Canvas& c, const StrategyFace& f, Rect r, int alpha) {
+    const look::Classic classic;  // (our own design, whatever the interface looks like)
     if (r.w < 8 || r.h < 5) return;
     const bool tiny = r.w < 70;
     const float sc = c.scale() * float(r.w) / float(kStrategyMiniW);

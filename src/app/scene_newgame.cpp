@@ -4,6 +4,7 @@
 // hot-seat - or the computer), its faction (or Random), colour, and for
 // computer players their difficulty (Competitive by default) and personality.
 #include <algorithm>
+#include <cctype>
 #include <cstdlib>
 #include <array>
 #include <cstring>
@@ -11,6 +12,7 @@
 
 #include "game/habits.h"
 #include "app/app.h"
+#include "app/title_ui.h"
 #include "audio/audio.h"
 #include "ui/backdrops.h"
 #include "ui/newgame_bg.h"
@@ -21,11 +23,14 @@
 #include "engine/personality.h"
 #include "game/session.h"
 #include "gfx/font.h"
+#include "gfx/image.h"
 #include "ui/icons.h"
 #include "ui/map_view.h"
 #include "ui/theme.h"
 #include "ui/transition.h"
 #include "ui/hits.h"
+#include "ui/holo.h"
+#include "ui/menu_page.h"
 #include "ui/widgets.h"
 #include "ui/pcolors.h"
 #include "game/profile.h"
@@ -335,6 +340,10 @@ public:
             updateMenu(in);
             return;
         }
+        if (holo::on()) {
+            updateTable(app, in, now);
+            return;
+        }
         if (pop_ != kNoPop) {  // (0.63.0) the Players, Galaxy and Game options windows
             updatePop(in, now);
             if (codexFlip_) {  // (0.88.2) Codex updates moved here from the Modules screen (the same setting)
@@ -546,7 +555,7 @@ public:
         return !(menuOpen_ || pickerOpen_ || optOpen_ || oppOpen_);
     }
     bool animating() const override {
-        if (pending_ != nullptr || retro::on() || retro::hd() || optOpen_ || oppOpen_ || (menuOpen_ && onConfirm_)) return true;
+        if (pending_ != nullptr || holo::on() || retro::on() || retro::hd() || optOpen_ || oppOpen_ || (menuOpen_ && onConfirm_)) return true;
         if (menuOpen_)  // (0.62.0) a seat in one of the new colours: its swatch moves
             for (int i = 0; i < players_; ++i)
                 if (seats_[size_t(i)].color >= 0 && pcolours::animated(seats_[size_t(i)].color)) return true;
@@ -556,7 +565,20 @@ public:
     // wheel scrolls the grid itself (updatePicker), not the chosen faction
     bool wheelScrolls(float x, float y) const override { return pickerOpen_ ? false : Scene::wheelScrolls(x, y); }  // the backdrops move (0.30.0, 0.33.1)
     void drawScreen(App&, Canvas& c, uint32_t now) {
-        (void)now;
+        if (holo::on()) {  // (the PC interface: everything on the war table; the seat windows over it)
+            drawTable(c, now);
+            if (menuOpen_) {
+                hits::clear();
+                drawMenu(c);
+                if (pickerOpen_) {
+                    hits::clear();
+                    drawPicker(c, now);
+                }
+                if (optOpen_) drawOpt(c, now);
+                if (oppOpen_) drawOpponent(c, now);
+            }
+            return;
+        }
         if (retro::on()) {  // 0.30.0 (owner): the Retrowave New Game backdrop
 #if defined(__arm__)
             backdrops::drawRetroNewGame(c, now);  // (the Miyoo keeps 0.60.0's chunky one)
@@ -918,6 +940,534 @@ public:
             drawText(c, FONT_XS, x, y + 3, "Richest and poorest differ by " + std::to_string(hi - lo) + " (Best).", hi - lo >= 6 ? rgb(255, 200, 120) : theme::faint);
     }
 
+    // ============================================================ the war table (the PC interface, board New game)
+    // Everything of a new game on one screen: its setup at the left, the galaxy as a hologram over the table with the expansions
+    // under it, the seats at the right, Start in the console. The arrows walk through it, Left / Right change a value, Q / E go to
+    // the next group; a seat opens the seats' window.
+    enum T {
+        tPlayers, tHyper, tVP, tGalaxy, tSeed, tFair, tMecatol, tTrade, tSpeed, tCodex, tEvents, tFog, tVeiled,
+        tMods = 20, tSeats = 40, tStart = 60
+    };
+    struct TableMod {
+        int bit;
+        const char* name;
+        const char* sub;
+        const char* about;
+    };
+    static const std::vector<TableMod>& tableMods() {
+        static const std::vector<TableMod> v = {
+            {0, "Prophecy of Kings", "and the base game", "The base game and Prophecy of Kings are always in: the factions, cards, tiles and rules you play now."},
+            {ti::kModThundersEdge, "Thunder's Edge", "an expansion",
+             "Thunder's Edge: 5 factions, new systems, space stations, neutral units, the expedition, breakthroughs, the Fracture, cards and relics. It brings the "
+             "Codex and the galactic events."},
+            {ti::kModUncharted, "Uncharted Space", "fan-made systems",
+             "Uncharted Space, fan-made (by the Discordant Stars team): 24 new systems with legendary planets, 30 action cards, 16 exploration cards and 7 relics."},
+            {ti::kModDiscordant, "Discordant Stars", "fan-made factions",
+             "Discordant Stars, fan-made: 34 more factions join the faction list. Faction breakthroughs are off with it."},
+            {ti::kModAbsol, "Absol's Agendas", "fan-made agendas",
+             "Absol's Agendas, fan-made (by Absol197): a 60-card agenda deck that replaces the normal one. The top voter is often rewarded."},
+            {ti::kModMonuments, "Monuments+", "fan-made",
+             "Monuments+, fan-made (Cacotopos, after Blarknob's Monuments): a monument for each faction, placed with Construction; 3 action cards, 2 agendas, 2 secrets."}};
+        return v;
+    }
+    int tab_ = tStart;
+    std::vector<std::vector<int>> tableGroups() const {
+        std::vector<int> l = {tPlayers, tHyper, tVP, tGalaxy, galaxy_ == 2 ? tSeed : tFair, tMecatol, tTrade, tSpeed, tCodex, tEvents, tFog}, m, s;
+        if (twilight_) l.push_back(tVeiled);
+        for (int i = 0; i < int(tableMods().size()); ++i) m.push_back(tMods + i);
+        for (int i = 0; i < players_; ++i) s.push_back(tSeats + i);
+        return {l, m, s, {tStart}};
+    }
+    void tableStep(int id, int step, App& app) {
+        const int d = step ? step : 1;
+        switch (id) {
+            case tPlayers: setPlayers(players_ + d > 8 ? 3 : players_ + d < 3 ? 8 : players_ + d); break;
+            case tHyper: setHyperlanes(!hyperlanes_); break;
+            case tVP: vp_ = nextVp(vp_, d); break;
+            case tGalaxy: {
+                int k = 0;
+                while (k < 3 && kGalaxyButtons[k] != galaxy_) ++k;
+                galaxy_ = kGalaxyButtons[(k + (d < 0 ? 2 : 1)) % 3];
+                break;
+            }
+            case tFair: fair_ = !fair_; break;
+            case tMecatol: contested_ = !contested_; break;
+            case tTrade: freeTrade_ = !freeTrade_; break;
+            case tSpeed: speed_ = (speed_ + (d < 0 ? 3 : 1)) % 4; break;
+            case tCodex:
+                if (teOn_) return;  // (Thunder's Edge brings it)
+                app.settings().setInt("modules", app.settings().getInt("modules", ti::kModCodex) ^ ti::kModCodex);
+                app.settings().save();
+                break;
+            case tEvents:
+                if (teOn_ && !twilight_) app.push(makeEventsScene());
+                else return;
+                break;
+            case tFog: fog_ = !fog_; break;
+            case tVeiled: veiled_ = !veiled_; break;
+            default: {
+                const int k = id - tMods;
+                if (k <= 0 || k >= int(tableMods().size())) return;
+                const int bit = tableMods()[size_t(k)].bit;
+                const int on = (app.settings().getInt("modules", ti::kModCodex) & ~ti::kModTwilight) ^ bit;
+                app.settings().setInt("modules", on);
+                app.settings().save();
+                for (SeatSetup& s : seats_) {  // (a seat's faction whose module went off: random again)
+                    if (s.faction < 0) continue;
+                    const Source src = kFactions[s.faction].source;
+                    if ((src == Source::ThundersEdge && !(on & ti::kModThundersEdge)) || (src == Source::Discordant && !(on & ti::kModDiscordant))) s.faction = s.tribunii = -1;
+                }
+                break;
+            }
+        }
+        audio::play(audio::Sfx::Toggle);
+    }
+    void openSeat(int i) {
+        menuOpen_ = true;
+        onConfirm_ = false;
+        seatSel_ = std::max(0, std::min(players_ - 1, i));
+        colSel_ = kFaction;
+    }
+    void updateTable(App& app, const Input& in, uint32_t now) {
+        if (tableAct_ >= 0) {  // (a click on one of a row's values)
+            const int id = tableAct_, v = tableVal_;
+            tableAct_ = -1;
+            tab_ = id;
+            seedTyped_.clear();
+            if (id == tPlayers && v != players_) setPlayers(v);
+            else if (id == tVP) vp_ = v;
+            else if (id == tGalaxy) galaxy_ = v;
+            audio::play(audio::Sfx::Toggle);
+            return;
+        }
+        const auto groups = tableGroups();
+        auto find = [&](int id) {
+            for (int g = 0; g < int(groups.size()); ++g)
+                for (int k = 0; k < int(groups[size_t(g)].size()); ++k)
+                    if (groups[size_t(g)][size_t(k)] == id) return std::pair<int, int>(g, k);
+            return std::pair<int, int>(-1, 0);
+        };
+        if ((tab_ == tSeed || tab_ == tFair) && find(tab_).first < 0) tab_ = tab_ == tSeed ? tFair : tSeed;
+        if (find(tab_).first < 0) tab_ = tab_ >= tSeats && tab_ < tStart ? tSeats + players_ - 1 : tStart;
+        // the seed typed on the keyboard
+        if ((tab_ == tGalaxy || tab_ == tSeed) && !in.typed().empty()) {
+            if (tab_ != tSeed || galaxy_ != 2) seedTyped_.clear();
+            galaxy_ = 2, tab_ = tSeed;
+            for (char ch : in.typed())
+                if (seedTyped_.size() < 6 && !(seedTyped_.empty() && ch == '0')) seedTyped_ += ch;
+            if (!seedTyped_.empty()) setSeed(uint32_t(std::atoi(seedTyped_.c_str())));
+            return;
+        }
+        if (tab_ == tSeed && !seedTyped_.empty() && in.pressed(Btn::B)) {
+            seedTyped_.pop_back();
+            if (!seedTyped_.empty()) setSeed(uint32_t(std::atoi(seedTyped_.c_str())));
+            return;
+        }
+        if (in.pressed(Btn::B) || in.pressed(Btn::Menu)) {
+            app.pop();
+            return;
+        }
+        if (in.pressed(Btn::Start) || (in.pressed(Btn::A) && tab_ == tStart)) {
+            start(app, now);
+            return;
+        }
+        const std::pair<int, int> at = find(tab_);
+        const int step = in.pressed(Btn::Right) ? 1 : in.pressed(Btn::Left) ? -1 : 0;
+        const bool a = in.pressed(Btn::A);
+        if (tab_ == tSeed && (step || a || in.pressed(Btn::L1) || in.pressed(Btn::R1) || in.pressed(Btn::X))) {
+            seedTyped_.clear();
+            if (step > 0) setSeed(mapSeed_ + 1);
+            if (step < 0) setSeed(mapSeed_ > 1 ? mapSeed_ - 1 : 1);
+            if (in.pressed(Btn::R1)) setSeed(mapSeed_ + 100);
+            if (in.pressed(Btn::L1)) setSeed(mapSeed_ > 100 ? mapSeed_ - 100 : 1);
+            if (a || in.pressed(Btn::X)) setSeed(1 + (now * 2654435761u >> 8) % 99991u);
+            return;
+        }
+        const int ng = int(groups.size());
+        if (in.pressed(Btn::L1) || in.pressed(Btn::R1)) {  // the next group
+            const int g = (at.first + (in.pressed(Btn::R1) ? 1 : ng - 1)) % ng;
+            tab_ = groups[size_t(g)][0];
+            return;
+        }
+        // up and down: through the group, then on to the next one (the expansions: a row at a time)
+        if (in.pressed(Btn::Up) || in.pressed(Btn::Down)) {
+            const int dir = in.pressed(Btn::Down) ? 1 : -1, by = at.first == 1 ? modsAcross_ : 1;
+            const int k = at.second + dir * by, n = int(groups[size_t(at.first)].size());
+            seedTyped_.clear();
+            if (k >= 0 && k < n) tab_ = groups[size_t(at.first)][size_t(k)];
+            else {
+                const std::vector<int>& g = groups[size_t((at.first + dir + ng) % ng)];
+                tab_ = dir > 0 ? g.front() : g.back();
+            }
+            return;
+        }
+        if (at.first == 1) {
+            if (step && at.second + step >= 0 && at.second + step < int(groups[1].size())) tab_ += step;
+            if (a) tableStep(tab_, 0, app);
+        } else if (at.first == 2) {
+            const int i = tab_ - tSeats;
+            if (a) openSeat(i);
+            if (in.pressed(Btn::X)) seats_[size_t(i)].faction = seats_[size_t(i)].tribunii = -1, audio::play(audio::Sfx::Toggle);
+            if (step < 0) tab_ = tMods;
+            if (step > 0) tab_ = tStart;
+        } else if (at.first == 3) {
+            if (step < 0) tab_ = tSeats;
+        } else if (step || a) {
+            if (tab_ == tEvents && !a) return;
+            tableStep(tab_, step, app);
+        }
+    }
+    int tableAct_ = -1, tableVal_ = 0;
+    int modsAcross_ = 3;
+
+    // the galaxy as a hologram: the map drawn flat once, then tilted, in the tileset's light
+    Image holoMap_;
+    std::string holoKey_;
+    void hologram(Canvas& c, Preview& pv, Rect area) {
+        const std::string key = std::to_string(pv.key) + "/" + std::to_string(holo::tint()) + "/" + std::to_string(area.w) + "x" + std::to_string(area.h) + "/" +
+                                std::to_string(retro::tileset()) + "/" + std::to_string(int(c.scale() * 1000.f));
+        if (key != holoKey_) {
+            holoKey_ = key;
+            holoMap_ = Image();
+            const int side = 340;
+            Canvas flat(side, side, std::max(1.f, c.scale() * float(area.w) / float(side) * 1.2f));
+            flat.clear(kTransparent);
+            pv.map.setInfoTiles(false);
+            pv.map.fitTo(pv.g, Rect{-14, -14, side + 28, side + 28});
+            pv.map.draw(flat, pv.g, 0);
+            const Rect px = c.toPx(area);
+            const int W = px.w, H = px.h, SW = flat.pw(), SH = flat.ph();
+            holoMap_.w = W, holoMap_.h = H;
+            holoMap_.px.assign(size_t(W) * size_t(H), 0);
+            const uint32_t* src = flat.pixels();
+            // the far edge is smaller: how far down the picture each row of the flat map lands
+            const float far = 0.70f;
+            auto widthAt = [&](float v) { return far + (1.f - far) * v; };
+            std::vector<float> rowOf(size_t(H), 0.f);
+            {
+                std::vector<float> acc(size_t(SH) + 1, 0.f);
+                for (int y = 0; y < SH; ++y) acc[size_t(y) + 1] = acc[size_t(y)] + widthAt((float(y) + 0.5f) / float(SH));
+                int y = 0;
+                for (int o = 0; o < H; ++o) {
+                    const float want = (float(o) + 0.5f) / float(H) * acc[size_t(SH)];
+                    while (y < SH - 1 && acc[size_t(y) + 1] < want) ++y;
+                    rowOf[size_t(o)] = float(y) + (want - acc[size_t(y)]) / std::max(1e-3f, acc[size_t(y) + 1] - acc[size_t(y)]);
+                }
+            }
+            const uint32_t tint = holo::tint();
+            const float tr = float((tint >> 16) & 255), tg = float((tint >> 8) & 255), tb = float(tint & 255);
+            const int line = std::max(2, int(c.scale() * 1.6f));
+            for (int o = 0; o < H; ++o) {
+                const float sy = rowOf[size_t(o)], v = sy / float(SH), wv = widthAt(v);
+                const int y0 = std::max(0, int(sy) - SH / H / 2), y1 = std::min(SH - 1, y0 + std::max(1, SH / H));
+                const float dim = o % line == 0 ? 0.62f : 1.f, fade = 0.72f + 0.28f * v;
+                for (int x = 0; x < W; ++x) {
+                    const float u = (float(x) + 0.5f - float(W) / 2.f) / (float(W) * wv) + 0.5f;
+                    if (u <= 0.f || u >= 1.f) continue;
+                    const float sxf = u * float(SW);
+                    const int sx0 = std::min(SW - 1, int(sxf)), sx1 = std::min(SW - 1, sx0 + 1);
+                    float r = 0, g = 0, b = 0, a = 0;
+                    int n = 0;
+                    for (int y = y0; y <= y1; ++y)
+                        for (int sx : {sx0, sx1}) {
+                            const uint32_t p = src[size_t(y) * size_t(SW) + size_t(sx)];
+                            r += float((p >> 16) & 255), g += float((p >> 8) & 255), b += float(p & 255), a += 255.f - float(p >> 24), ++n;
+                        }
+                    r /= float(n), g /= float(n), b /= float(n), a /= float(n);
+                    if (a < 6.f) continue;
+                    const float lum = std::min(1.f, (0.30f * r + 0.59f * g + 0.11f * b) / 190.f);
+                    // its own colours, half turned to the light of the hologram
+                    const float al = a / 255.f * std::min(1.f, 0.60f + 0.70f * lum) * dim * fade;
+                    auto ch = [&](float own, float t) { return std::min(255.f, 0.55f * own * 1.6f + (0.20f + 1.05f * lum) * t * 0.80f) * al; };
+                    holoMap_.px[size_t(o) * size_t(W) + size_t(x)] = uint32_t(al * 255.f + 0.5f) << 24 | uint32_t(ch(r, tr)) << 16 | uint32_t(ch(g, tg)) << 8 | uint32_t(ch(b, tb));
+                }
+            }
+        }
+        if (holoMap_.w > 0) c.pxBlit(holoMap_, c.X(area.x), c.Y(area.y), 255);
+    }
+    void drawWarTable(Canvas& c, Rect r, uint32_t now) {
+        // the map the game makes (a seed), or an example of it
+        buildMap(pvGalaxy_, galaxy_ == 2 ? 2 : galaxy_ == 1 ? 1 : 0, galaxy_ == 2 ? mapSeed_ : 7u, galaxy_ == 2 || fair_);
+        const uint32_t t = holo::tint(), white = rgb(255, 255, 255);
+        const float cx = float(r.x) + float(r.w) / 2.f, rx = std::min(float(r.w) / 2.f - 8.f, float(r.h) * 0.94f), ry = std::min(rx * 0.27f, float(r.h) * 0.2f);
+        const float cy = float(r.y + r.h) - ry - 13.f;
+        auto ellipse = [&](float ex, float ey, float ew, float eh, uint32_t col, int a) {
+            float xs[48], ys[48];
+            for (int k = 0; k < 48; ++k) xs[k] = ex + std::cos(6.2831853f * float(k) / 48.f) * ew, ys[k] = ey + std::sin(6.2831853f * float(k) / 48.f) * eh;
+            c.fillPolygon(xs, ys, 48, col, a);
+        };
+        auto rim = [&](float ex, float ey, float ew, float eh, uint32_t col, float th, int a) {
+            for (int k = 0; k < 72; ++k) {
+                const float a0 = 6.2831853f * float(k) / 72.f, a1 = 6.2831853f * float(k + 1) / 72.f;
+                c.line(ex + std::cos(a0) * ew, ey + std::sin(a0) * eh, ex + std::cos(a1) * ew, ey + std::sin(a1) * eh, col, th, a);
+            }
+        };
+        // the table: a dark disc of metal with a lit well in it
+        const uint32_t m = holo::palette().metal;
+        ellipse(cx, cy + 9.f, rx, ry, rgb(4, 7, 12), 235);
+        ellipse(cx, cy, rx, ry, mix(m, rgb(8, 11, 16), 110), 255);
+        ellipse(cx, cy, rx * 0.86f, ry * 0.82f, rgb(7, 13, 22), 255);
+        rim(cx, cy, rx, ry, mix(m, white, 50), 1.2f, 200);
+        rim(cx, cy, rx * 0.86f, ry * 0.82f, t, 1.6f, 210);
+        const float pulse = 0.5f + 0.5f * std::sin(float(now % 4000U) / 4000.f * 6.2831853f);
+        ellipse(cx, cy, rx * 0.7f, ry * 0.66f, t, 26 + int(12.f * pulse));
+        ellipse(cx, cy, rx * 0.44f, ry * 0.4f, t, 40);
+        // its light, up to the map
+        const int mw = std::min(r.w - 16, int(float(r.h - 34) * 1.72f)), mh = std::min(int(float(mw) * 0.60f), int(cy - ry * 0.62f) - r.y - 4);
+        const Rect at{int(cx) - mw / 2, r.y + 4, mw, mh};
+        for (int k = 0; k < 5; ++k) {
+            const float in0 = float(k) * 9.f;
+            const float xs[4] = {float(at.x) + 14.f + in0, float(at.x + at.w) - 14.f - in0, cx + rx * 0.5f - in0 * 0.5f, cx - rx * 0.5f + in0 * 0.5f};
+            const float ys[4] = {float(at.y + at.h * 3 / 4), float(at.y + at.h * 3 / 4), cy, cy};
+            c.fillPolygon(xs, ys, 4, t, 9);
+        }
+        // (a draft: the picture of a finished galaxy - the board before it is empty)
+        if (galaxy_ == 1) buildMap(pvPlayers_, 0, 2026u, true);
+        Preview& shown = galaxy_ == 1 && pvPlayers_.ok ? pvPlayers_ : pvGalaxy_;
+        if (shown.ok) hologram(c, shown, at);
+        else drawTextAligned(c, FONT_MD, r.x, r.y + r.h / 2 - 20, r.w, Align::Center, "No legal map - try another number.", theme::red);
+        // the seats round the table
+        const std::vector<int> cols = seatColours();
+        const int bottom = std::max(0, southernmostSeat(players_, layout()));
+        for (int i = 0; i < players_; ++i) {
+            const float a = 1.5707963f + 6.2831853f * float((i - bottom + players_) % players_) / float(players_);
+            const float x = cx + std::cos(a) * rx * 0.93f, y = cy + std::sin(a) * ry * 0.92f;
+            const bool lit = tab_ == tSeats + i;
+            const uint32_t col = pcolours::base(cols[size_t(i)]);
+            if (lit) c.fillCircle(x, y, 13.f, white, 90);
+            c.fillCircle(x, y, 9.f, rgb(6, 9, 15));
+            c.fillCircle(x, y, 7.6f, col);
+            drawTextAligned(c, FONT_SMB, int(x) - 9, int(y) - FONT_SMB.lineHeight / 2, 19, Align::Center, std::to_string(i + 1), pcolours::readable(col) == col ? rgb(8, 10, 16) : white);
+            const int seat = i;
+            hits::add(Rect{int(x) - 11, int(y) - 11, 22, 22}, [this, seat] { tab_ = tSeats + seat; });
+        }
+    }
+    std::string sliceWords(int i) const {
+        if (i < 0 || i >= int(pvGalaxy_.stats.size())) return "";
+        const ti::SliceStats& s = pvGalaxy_.stats[size_t(i)];
+        auto n = [](int k, const char* one, const char* many) { return std::to_string(k) + " " + (k == 1 ? one : many); };
+        return std::string(galaxy_ == 1 ? "Tiles to place" : "Slice") + (galaxy_ == 2 ? ": " : " (an example): ") + std::to_string(s.res) + " resources, " + std::to_string(s.inf) +
+               " influence (" + std::to_string(s.optimal) + " with each planet at its best), " + n(s.planets, "planet", "planets") + ", " + n(s.legendary, "legendary", "legendary") + ", " +
+               n(s.wormholes, "wormhole", "wormholes") + ", " + n(s.anomalies, "anomaly", "anomalies") + ".";
+    }
+    void tableWords(std::string& head, std::string& text) const {
+        switch (tab_) {
+            case tPlayers: head = "Players", text = "3 to 8 players: you, friends at this computer, and computer players. The map changes with the count."; return;
+            case tHyper: head = "Hyperlanes", text = hyperlaneDetail() + "."; return;
+            case tVP: head = "Victory points", text = "The first player to this many victory points wins. 10 is the usual game, 14 a long one."; return;
+            case tGalaxy: case tFair: case tSeed: {
+                head = tab_ == tFair ? "Fair slices" : tab_ == tSeed ? "Seed" : "Galaxy";
+                if (tab_ == tFair) text = fair_ ? "On: of many deals the most even one is used - every seat gets about as much." : "Off: nothing is evened out - some seats start richer than others.";
+                else if (tab_ == tSeed) text = keyText(keyboardKeys() ? "The same number and player count always make this same map. Type it, Left / Right by 1, L1 / R1 by 100, X: a new one."
+                                                                      : "The same number and player count always make this same map. Left / Right by 1, L1 / R1 by 100, X: a new one.");
+                else text = galaxy_ == 1 ? "Draft: everyone holds 3 blue and 2 red tiles and places them in turn, the speaker first, as in the rulebook."
+                          : galaxy_ == 0 ? "Random: the map is dealt when the game starts. The one shown is an example."
+                                         : "Seed: the number makes the map - share it to play the same galaxy as a friend.";
+                int lo = 1 << 20, hi = -1;
+                for (const ti::SliceStats& s : pvGalaxy_.stats) lo = std::min(lo, s.optimal), hi = std::max(hi, s.optimal);
+                if (hi >= 0) text += " Richest and poorest seat differ by " + std::to_string(hi - lo) + (galaxy_ == 2 ? "." : " here.");
+                return;
+            }
+            case tMecatol: optionWords(0, head, text); return;
+            case tTrade: optionWords(1, head, text); return;
+            case tSpeed: optionWords(2, head, text); return;
+            case tCodex: optionWords(3, head, text); return;
+            case tEvents: optionWords(4, head, text); return;
+            case tFog: optionWords(5, head, text); return;
+            case tVeiled: optionWords(6, head, text); return;
+            case tStart:
+                head = online_ ? "Invite friends" : primary() < 0 ? "Watch game" : "Start game";
+                text = online_ ? "Opens the lobby with your code: your friends join with it, then the game starts." : seatsSummary() + ".";
+                if (!text.empty()) text[0] = char(std::toupper(static_cast<unsigned char>(text[0])));
+                return;
+            default: break;
+        }
+        if (tab_ >= tSeats) {
+            const int i = std::min(players_ - 1, tab_ - tSeats);
+            head = "Seat " + std::to_string(i + 1);
+            text = sliceWords(i) + keyText(twilight_ ? " Press A to choose who plays it, its colour, difficulty and personality." : " Press A to choose who plays it, its faction, colour, difficulty and personality.");
+        } else if (tab_ >= tMods && tab_ < tMods + int(tableMods().size())) {
+            const TableMod& m = tableMods()[size_t(tab_ - tMods)];
+            head = m.name, text = m.about;
+        }
+    }
+    void drawTable(Canvas& c, uint32_t now) {
+        titleScreenBackdrop(c, now);
+        menupage::Page pg(c, online_ ? "Online game \xC2\xB7 Set up" : twilight_ ? "Twilight's Fall \xC2\xB7 War table" : "Casual game \xC2\xB7 War table");
+        const int W = pg.W;
+        const bool wide = W >= 760;
+        const int lw = wide ? 200 : 184, rw = wide ? 204 : 172, y0 = 42, hh = c.height() - 44 - 8 - y0;
+        const int step = twilight_ ? 20 : 22;
+        const Rect L{wide ? 20 : 18, y0, lw, hh}, R{W - (wide ? 20 : 18) - rw, y0, rw, hh}, M{L.x + L.w + 8, y0, R.x - L.x - L.w - 16, hh};
+        const bool covered = menuOpen_;
+        auto point = [&](Rect r, int id) {
+            if (!covered) hits::add(r, [this, id] {
+                    if (tab_ != id) seedTyped_.clear();
+                    tab_ = id;
+                });
+        };
+        // ---- the setup
+        holo::glass(c, L, 1, 0, 236);
+        int y = L.y + 7;
+        const int x = L.x + 11, w = L.w - 22;
+        auto choices = [&](int id, const std::vector<std::pair<std::string, int>>& v, int now2) {
+            const int n = int(v.size()), gap = 4, bw = (w - gap * (n - 1)) / n;
+            if (tab_ == id) c.frameRect(x - 3, y - 3, w + 6, 25, holo::trim(), 1);
+            for (int k = 0; k < n; ++k) {
+                const Rect b{x + k * (bw + gap), y, bw, 19};
+                const bool on = v[size_t(k)].second == now2;
+                holo::button(c, b, "", "", on ? holo::Btn_::On : holo::Btn_::Plain);
+                drawTextAligned(c, FONT_SMB, b.x, b.y + (b.h - FONT_SMB.lineHeight) / 2, b.w, Align::Center, v[size_t(k)].first, on ? theme::text : theme::dim);
+                const int val = v[size_t(k)].second;
+                if (!covered) hits::addAction(b, [this, id, val] { tableAct_ = id, tableVal_ = val; });
+            }
+            y += 24;
+        };
+        auto rowAt = [&](int id, const std::string& label, const std::string& value, bool enabled, bool opens = false) {
+            const Rect r{x - 5, y, w + 10, 19};
+            const bool sel = tab_ == id;
+            if (sel) holo::row(c, r);
+            point(r, id);
+            drawText(c, FONT_SM, x, y + (r.h - FONT_SM.lineHeight) / 2, label, !enabled ? theme::faint : sel ? theme::text : rgb(198, 210, 224));
+            const std::string v = sel && enabled && !opens ? "\xE2\x97\x80 " + value + " \xE2\x96\xB6" : opens && enabled ? value + " \xE2\x96\xB6" : value;
+            const int room = w - textWidth(FONT_SM, label) - 8;
+            const FontData& vf = textWidth(FONT_SMB, v) <= room ? FONT_SMB : FONT_XS;
+            drawTextAligned(c, vf, x, y + (r.h - vf.lineHeight) / 2, w, Align::Right, fitText(vf, v, room), !enabled ? theme::faint : holo::tintText());
+            y += step;
+        };
+        auto toggle = [&](int id, const std::string& label, bool on) {
+            const Rect r{x - 5, y, w + 10, 19};
+            const bool sel = tab_ == id;
+            if (sel) holo::row(c, r);
+            point(r, id);
+            drawText(c, FONT_SM, x, y + (r.h - FONT_SM.lineHeight) / 2, label, sel ? theme::text : rgb(198, 210, 224));
+            const Rect sw{x + w - 28, y + 4, 28, 12};
+            c.fillRoundRect(sw.x, sw.y, sw.w, sw.h, 6, on ? mix(rgb(10, 20, 30), holo::tint(), 150) : rgb(30, 40, 54));
+            c.fillCircle(float(on ? sw.x + sw.w - 6 : sw.x + 6), float(sw.y) + 6.f, 5.f, on ? rgb(255, 255, 255) : theme::dim);
+            y += step;
+        };
+        holo::label(c, x, y, "Players", true);
+        y += 16;
+        choices(tPlayers, {{"3", 3}, {"4", 4}, {"5", 5}, {"6", 6}, {"7", 7}, {"8", 8}}, players_);
+        toggle(tHyper, "Hyperlanes", hyperlanes_);
+        y += 3;
+        holo::label(c, x, y, "Victory points", true);
+        y += 16;
+        choices(tVP, {{"10", 10}, {"12", 12}, {"14", 14}}, vp_);
+        y += 1;
+        holo::label(c, x, y, "Galaxy", true);
+        y += 16;
+        choices(tGalaxy, {{"Draft", 1}, {"Random", 0}, {"Seed", 2}}, galaxy_);
+        if (galaxy_ == 2) rowAt(tSeed, "Seed", seedTyped_.empty() || tab_ != tSeed ? std::to_string(mapSeed_) : seedTyped_ + "_", true);
+        else toggle(tFair, "Fair slices", fair_);
+        y += 3;
+        holo::label(c, x, y, "Game options", true);
+        y += 16;
+        const bool codex = teOn_ || (modules_ & ti::kModCodex);
+        rowAt(tMecatol, "Mecatol Rex", contested_ ? "Contested" : "Calm", true);
+        rowAt(tTrade, "Round 1 trade", freeTrade_ ? "Free refills" : "As printed", true);
+        rowAt(tSpeed, "AI speed", kSpeedNames[speed_], true);
+        rowAt(tCodex, "Codex updates", codex ? "On" : "Off", !teOn_);
+        rowAt(tEvents, "Galactic events", teOn_ && !twilight_ ? eventsValue() : "None", teOn_ && !twilight_, true);
+        rowAt(tFog, "Fog of war", fog_ ? "On" : "Off", true);
+        if (twilight_) rowAt(tVeiled, "Veiled Heart", veiled_ ? "On" : "Off", true);
+        // ---- the hologram, the expansions, what is chosen
+        const std::vector<TableMod>& mods = tableMods();
+        const int across = M.w >= 380 ? 3 : M.w >= 290 ? 2 : 1, nm = int(mods.size()), mrows = (nm + across - 1) / across;
+        modsAcross_ = across;
+        const int mh = across == 3 ? 36 : across == 2 ? 24 : 19, boxH = wide ? 62 : 78, modsY = M.y + M.h - boxH - 8 - mrows * (mh + 4) - 15;
+        drawWarTable(c, Rect{M.x, M.y + 4, M.w, modsY - M.y - 18}, now);
+        {
+            const std::string s = galaxy_ == 2 ? "The map you will play" : galaxy_ == 1 ? "An example \xC2\xB7 you place the tiles in turn" : "An example map";
+            drawTextAligned(c, FONT_XS, M.x, modsY - 15, M.w, Align::Center, s, theme::dim);
+        }
+        holo::label(c, M.x + 2, modsY, "Expansions and modules", true);
+        for (int i = 0; i < nm; ++i) {
+            const int gap = 4, bw = (M.w - gap * (across - 1)) / across;
+            const Rect b{M.x + (i % across) * (bw + gap), modsY + 15 + (i / across) * (mh + 4), bw, mh};
+            const bool on = mods[size_t(i)].bit == 0 || (modules_ & mods[size_t(i)].bit), sel = tab_ == tMods + i;
+            holo::glass(c, b, on ? 1 : 0, on ? holo::tint() : theme::border, 236, false);
+            if (sel) holo::row(c, b), c.frameRect(b.x - 1, b.y - 1, b.w + 2, b.h + 2, holo::trim(), 1);
+            point(b, tMods + i);
+            menupage::tick(c, b.x + 7, b.y + (b.h - 14) / 2, on, mods[size_t(i)].bit != 0);
+            const bool two = mh >= 32;
+            const std::string name = mods[size_t(i)].name;
+            const FontData& nf = textWidth(FONT_SMB, name) <= b.w - 32 ? FONT_SMB : FONT_XS;
+            drawText(c, nf, b.x + 27, two ? b.y + 3 : b.y + (b.h - nf.lineHeight) / 2, fitText(nf, name, b.w - 32), theme::text);
+            if (two) drawText(c, FONT_XS, b.x + 27, b.y + 19, fitText(FONT_XS, mods[size_t(i)].sub, b.w - 32), theme::dim);
+        }
+        {
+            const Rect b{M.x, M.y + M.h - boxH, M.w, boxH};
+            holo::glass(c, b, 0, 0, 236, false);
+            std::string head, text;
+            tableWords(head, text);
+            if (!error_.empty()) head = "Not started", text = error_;
+            drawText(c, FONT_SMB, b.x + 10, b.y + 5, fitText(FONT_SMB, head, b.w - 20), error_.empty() ? holo::trim() : theme::red);
+            menupage::words(c, FONT_XS, b.x + 10, b.y + 21, b.w - 20, text, rgb(200, 212, 226), (boxH - 22) / 13, 13);
+        }
+        // ---- the seats
+        holo::glass(c, R, 1, 0, 236);
+        holo::label(c, R.x + 11, R.y + 7, "Factions and seats", true);
+        const std::vector<int> cols = seatColours();
+        const int me = primary(), sh = std::min(54, (R.h - 28) / players_);
+        int person = 1;
+        for (int i = 0; i < players_; ++i) {
+            const SeatSetup& s = seats_[size_t(i)];
+            const Rect r{R.x + 6, R.y + 24 + i * sh, R.w - 12, sh - 3};
+            const bool sel = tab_ == tSeats + i;
+            if (sel) holo::row(c, r);
+            else holo::rule(c, r.x, r.x + r.w, r.y + r.h + 1, 30);
+            if (!covered) hits::add(r, [this, i] { tab_ = tSeats + i; });
+            c.fillRect(r.x, r.y, 4, r.h, pcolours::base(cols[size_t(i)]));
+            const int ix = r.x + 10, is = 24, iy = r.y + (r.h - is) / 2;
+            if (s.faction >= 0) drawFactionIcon(c, s.faction, ix, iy, is);
+            else {
+                c.ring(float(ix) + 12.f, float(iy) + 12.f, 10.f, 1.2f, theme::border);
+                drawTextAligned(c, FONT_SMB, ix, iy + (is - FONT_SMB.lineHeight) / 2, is, Align::Center, "?", theme::dim);
+            }
+            const int tx = ix + is + 7, tw = r.x + r.w - 5 - tx;
+            const std::string name = twilight_ ? "Mahact king" : s.faction < 0 ? "Random faction" : choiceName(s.faction, s.tribunii);
+            std::string sub = !s.human ? (s.level >= kAiLevelAI ? std::string("A.I.") : std::string("AI \xC2\xB7 ") + kLevels[s.level]) : i == me ? (online_ ? "You (host)" : "You") : online_ ? "Friend " + std::to_string(person++) : "Person " + std::to_string(++person);
+            if (!s.human && s.level < kAiLevelAI) {
+                const league::RivalDef* rv = s.commander.empty() ? nullptr : league::rival(s.commander);
+                sub += std::string(" \xC2\xB7 ") + (rv ? rv->name : s.arch < 0 ? "Random" : kArchetypes[s.arch].name);
+            }
+            const bool three = sh >= 44 && i < int(pvGalaxy_.stats.size());
+            const int ty = r.y + (r.h - (three ? 42 : 29)) / 2;
+            drawText(c, FONT_SMB, tx, ty, fitText(FONT_SMB, name, tw), sel ? theme::text : rgb(214, 224, 236));
+            drawText(c, FONT_XS, tx, ty + 16, fitText(FONT_XS, sub, tw), theme::dim);
+            if (three) {  // what its slice (or hand of tiles) holds
+                const ti::SliceStats& st = pvGalaxy_.stats[size_t(i)];
+                const std::string v = std::to_string(st.res) + " res \xC2\xB7 " + std::to_string(st.inf) + " inf \xC2\xB7 " + std::to_string(st.planets) + (st.planets == 1 ? " planet" : " planets");
+                drawText(c, FONT_XS, tx, ty + 29, fitText(FONT_XS, v, tw), theme::faint);
+            }
+        }
+        // ---- the console: Start
+        const Rect b{W - (wide ? 20 : 18) - rw, c.height() - 37, rw, 30};
+        if (!covered) hits::add(b, [this] { tab_ = tStart; });
+        holo::button(c, b, online_ ? "Invite friends" : me < 0 ? "Watch game" : "Start game", tab_ == tStart ? "A" : "START", holo::Btn_::Primary, true);
+        if (tab_ == tStart) c.frameRect(b.x - 3, b.y - 3, b.w + 6, b.h + 6, holo::tint(), 1);
+        std::vector<std::pair<std::string, std::string>> h;
+        if (tab_ == tSeed) h = {{"\xE2\x97\x80\xE2\x96\xB6", "Seed -/+1"}, {"L1/R1", "-/+100"}, {"X", "New seed"}};
+        else if (tab_ >= tSeats && tab_ < tStart) h = {{"\xE2\x86\x91\xE2\x86\x93", "Seat"}, {"A", "Set it up"}, {"X", "Random"}, {"L1/R1", "Next group"}};
+        else if (tab_ >= tMods && tab_ < tSeats) h = {{"D-PAD", "Choose"}, {"A", "Tick / untick"}, {"L1/R1", "Next group"}};
+        else if (tab_ == tStart) h = {{"A", online_ ? "Invite" : "Start"}, {"\xE2\x86\x91\xE2\x86\x93", "Choose"}, {"L1/R1", "Next group"}};
+        else h = {{"\xE2\x86\x91\xE2\x86\x93", "Choose"}, {"\xE2\x97\x80\xE2\x96\xB6", "Change"}, {"L1/R1", "Next group"}};
+        pg.hints(h, rw + 30);
+        // (words that mustn't be missed: replacing a saved game)
+        if (twilight_ && twilightSaved_) {
+            const std::string s = "Starting replaces your saved Twilight's Fall game";
+            const int tw = textWidth(FONT_XS, s) + 16;
+            c.fillRect(M.x + (M.w - tw) / 2, M.y + 1, tw, 16, rgb(40, 26, 4), 220);
+            drawTextAligned(c, FONT_XS, M.x, M.y + 2, M.w, Align::Center, s, rgb(240, 190, 110));
+        } else if (online_) {
+            const std::string s = fitText(FONT_XS, "Make a seat a friend's (Who), then Invite friends: they join with a code", M.w - 12);
+            const int tw = textWidth(FONT_XS, s) + 16;
+            c.fillRect(M.x + (M.w - tw) / 2, M.y + 1, tw, 16, rgb(6, 20, 32), 220);
+            drawTextAligned(c, FONT_XS, M.x, M.y + 2, M.w, Align::Center, s, holo::tintText());
+        }
+    }
+
     void drawPop(Canvas& c, uint32_t now) {
         if (pop_ == kPopPlayers) {
             const Rect r{40, 12, 560, 432};
@@ -1065,6 +1615,63 @@ public:
             hits::addButton(Rect{rr.x + rr.w - 32, rr.y, 30, rr.h}, Btn::Right);
         }
     }
+    // what a row of the game options means
+    void optionWords(int row, std::string& head, std::string& text) const {
+        const bool tf = twilight_;
+        switch (row) {
+            case 0:
+                head = "Mecatol Rex";
+                text = contested_ ? "Contested: the computer players fight whoever holds Mecatol Rex for it - the Imperial card's extra point is "
+                                    "worth a war."
+                                  : "Calm: the computer players take Mecatol Rex only when its holder leaves it open.";
+                break;
+            case 1:
+                head = "Round 1 trade";
+                text = freeTrade_ ? "Free refills (a house rule): a computer player who takes Trade in round 1 refills everyone's commodities "
+                                    "for nothing - a friendly start that gets the deals going."
+                                  : "As printed: the Trade card works the way the card says, in round 1 too.";
+                break;
+            case 2:
+                head = "AI speed";
+                text = keyText("How fast the computer players' turns are shown on the map. Instant skips the animations; you can still hold A "
+                               "to hurry any of them.");
+                break;
+            case 3:
+                head = "Codex updates";
+                text = modulesAt(teOn_ ? "The Codex's reworked cards (marked \xCE\xA9) replace the originals. Thunder's Edge comes with them, so they "
+                               "are always on while it is ticked on the Modules screen."
+                             : "The Codex's reworked cards (marked \xCE\xA9) - Fantasy Flight's official updates - replace the original "
+                               "cards. Off: the cards as first printed.");
+                break;
+            case 4:
+                head = "Galactic events";
+                text = modulesAt(twilight_ ? "Not used in Twilight's Fall: the galactic events clash with its own rules (the kings, splices and "
+                                   "edicts), so a Twilight's Fall game is always played without them."
+                     : teOn_ ? "Optional rules that change the whole game, from Thunder's Edge. A opens the list to tick them one by one."
+                             : "Optional rules that change the whole game. They come with Thunder's Edge: tick it on the Modules screen "
+                               "first.");
+                break;
+            case 5:
+                head = "Fog of war";
+                text = fog_ ? "A homebrew galactic event, a handicap for you alone: you see the systems with your units or planets and "
+                              "those next to your ships or PDS. Other units hide in mist (the last ones seen stay as ghosts). Bots see all."
+                            : "Off: you see the whole board, as in the board game. On: you see only what your units see.";
+                break;
+            case 6:
+                if (tf) {
+                    head = "Veiled Heart variant";
+                    text = veiled_ ? "Spliced cards and paradigms are gained face down - secret, with no effect until revealed (on your turn, or "
+                                     "as a combat or the strategy phase starts)."
+                                   : "Off: every spliced card is gained face up and works at once (the standard rules).";
+                    break;
+                }
+                [[fallthrough]];
+            default:
+                head = "Done";
+                text = "Back to the New Game screen. These choices are kept for your next games too.";
+                break;
+        }
+    }
     void drawOptions(Canvas& c) {
         const Rect r{40, 24, 560, 416};
         popFrame(c, r, "Game options");
@@ -1105,59 +1712,7 @@ public:
         c.fillRoundRect(box.x, box.y, box.w, box.h, 8, rgb(8, 11, 20), 230);
         c.frameRoundRect(box.x, box.y, box.w, box.h, 8, theme::border, 1);
         std::string head, text;
-        switch (popSel_) {
-            case 0:
-                head = "Mecatol Rex";
-                text = contested_ ? "Contested: the computer players fight whoever holds Mecatol Rex for it - the Imperial card's extra point is "
-                                    "worth a war."
-                                  : "Calm: the computer players take Mecatol Rex only when its holder leaves it open.";
-                break;
-            case 1:
-                head = "Round 1 trade";
-                text = freeTrade_ ? "Free refills (a house rule): a computer player who takes Trade in round 1 refills everyone's commodities "
-                                    "for nothing - a friendly start that gets the deals going."
-                                  : "As printed: the Trade card works the way the card says, in round 1 too.";
-                break;
-            case 2:
-                head = "AI speed";
-                text = "How fast the computer players' turns are shown on the map. Instant skips the animations; you can still hold A "
-                       "to hurry any of them.";
-                break;
-            case 3:
-                head = "Codex updates";
-                text = teOn_ ? "The Codex's reworked cards (marked \xCE\xA9) replace the originals. Thunder's Edge comes with them, so they "
-                               "are always on while it is ticked on the Modules screen."
-                             : "The Codex's reworked cards (marked \xCE\xA9) - Fantasy Flight's official updates - replace the original "
-                               "cards. Off: the cards as first printed.";
-                break;
-            case 4:
-                head = "Galactic events";
-                text = twilight_ ? "Not used in Twilight's Fall: the galactic events clash with its own rules (the kings, splices and "
-                                   "edicts), so a Twilight's Fall game is always played without them."
-                     : teOn_ ? "Optional rules that change the whole game, from Thunder's Edge. A opens the list to tick them one by one."
-                             : "Optional rules that change the whole game. They come with Thunder's Edge: tick it on the Modules screen "
-                               "first.";
-                break;
-            case 5:
-                head = "Fog of war";
-                text = fog_ ? "A homebrew galactic event, a handicap for you alone: you see the systems with your units or planets and "
-                              "those next to your ships or PDS. Other units hide in mist (the last ones seen stay as ghosts). Bots see all."
-                            : "Off: you see the whole board, as in the board game. On: you see only what your units see.";
-                break;
-            case 6:
-                if (tf) {
-                    head = "Veiled Heart variant";
-                    text = veiled_ ? "Spliced cards and paradigms are gained face down - secret, with no effect until revealed (on your turn, or "
-                                     "as a combat or the strategy phase starts)."
-                                   : "Off: every spliced card is gained face up and works at once (the standard rules).";
-                    break;
-                }
-                [[fallthrough]];
-            default:
-                head = "Done";
-                text = "Back to the New Game screen. These choices are kept for your next games too.";
-                break;
-        }
+        optionWords(popSel_, head, text);
         drawText(c, FONT_SMB, box.x + 12, box.y + 7, head, theme::gold);
         int ty = box.y + 26;
         for (const std::string& l : wrapText(FONT_SM, text, box.w - 24)) {
@@ -1313,12 +1868,12 @@ public:
         if (in.pressed(Btn::A) || in.pressed(Btn::Start)) {
             const PickEntry& e = picks_[size_t(pickSel_)];
             if (e.soonKey) {
-                pickMsg_ = e.group == 3 ? (brOn_ ? "This Blue Reverie faction is coming soon."
+                pickMsg_ = modulesAt(e.group == 3 ? (brOn_ ? "This Blue Reverie faction is coming soon."
                                                  : "Tick Blue Reverie on the Modules screen (title screen) to play its factions.")
                            : e.group == 2 ? (dsOn_ ? "This Discordant Stars faction is coming soon."
                                                  : "Tick Discordant Stars on the Modules screen (title screen) to play its factions.")
                            : teOn_      ? "This Thunder's Edge faction is coming soon."
-                                        : "Tick Thunder's Edge on the Modules screen (title screen) to play its factions.";
+                                        : "Tick Thunder's Edge on the Modules screen (title screen) to play its factions.");
             } else if (e.secret) {
                 pickMsg_ = secretWhy(e.secret);
             } else if (!pickable(e)) {
@@ -1331,6 +1886,13 @@ public:
                 pickerOpen_ = false;
             }
         }
+    }
+    // (the PC interface: the modules are ticked on the war table itself)
+    static std::string modulesAt(std::string s) {
+        if (!holo::on()) return s;
+        for (const char* was : {"on the Modules screen (title screen)", "on the Modules screen"})
+            for (size_t k; (k = s.find(was)) != std::string::npos;) s.replace(k, std::strlen(was), "under Modules on the war table");
+        return s;
     }
     void drawPicker(Canvas& c, uint32_t now) {
         c.fillRect(0, 0, 640, 480, rgb(4, 6, 12), 245);
@@ -1345,8 +1907,8 @@ public:
         if (!pickFree_ && sy + kCellH > pickScroll_ + area.h) pickScroll_ = sy + kCellH - area.h;
         c.setClip(area);
         const char* kGroup[4] = {"Prophecy of Kings and the Council Keleres",
-                                 teOn_ ? "Thunder's Edge" : "Thunder's Edge - tick it on the Modules screen",
-                                 dsOn_ ? "Discordant Stars (fan-made)" : "Discordant Stars (fan-made) - tick it on the Modules screen",
+                                 teOn_ ? "Thunder's Edge" : holo::on() ? "Thunder's Edge - tick it under Modules on the war table" : "Thunder's Edge - tick it on the Modules screen",
+                                 dsOn_ ? "Discordant Stars (fan-made)" : holo::on() ? "Discordant Stars (fan-made) - tick it under Modules on the war table" : "Discordant Stars (fan-made) - tick it on the Modules screen",
                                  brOn_ ? "Blue Reverie (fan-made) - more are unlocked in the Career" : "Blue Reverie (fan-made) - secret factions, unlocked in the Career"};
         int lastGroup = -1;
         for (size_t i = 0; i < picks_.size(); ++i) {
@@ -2041,7 +2603,7 @@ public:
             hits::addAction(Rect{tx - 4, W.y + 94, w + 8, 22}, [this, t] { oppTabClick_ = t; });
             tx += w + 24;
         }
-        if (rivals && !ai) drawTextAligned(c, FONT_XS, L, W.y + 99, IW, Align::Right, "L1 / R1  switch", theme::faint);
+        if (rivals && !ai) drawTextAligned(c, FONT_XS, L, W.y + 99, IW, Align::Right, keyText("L1 / R1  switch"), theme::faint);
         c.hline(L, R, W.y + 116, theme::border);
         const int detailY = W.y + W.h - 100;
         if (ai) {  // the A.I. difficulty: no personality, no rival
@@ -2104,7 +2666,7 @@ public:
                 drawText(c, FONT_SM, L + 62, ly, l, lockedCard ? theme::gold : theme::dim);
                 ly += 15;
             }
-            if (rivals && !seated) drawText(c, FONT_XS, L + 62, detailY + 76, "Or one of the rival commanders you have beaten in the Career: R1.", theme::faint);
+            if (rivals && !seated) drawText(c, FONT_XS, L + 62, detailY + 76, keyText("Or one of the rival commanders you have beaten in the Career: R1."), theme::faint);
         } else {
             // the league: a bar with its name, how many are beaten, a pip per league (L2 / R2 or click)
             const league::LeagueDef* lg = league::find(oppLeagues_[size_t(oppLeague_)]);

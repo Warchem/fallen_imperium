@@ -11,6 +11,7 @@
 #include "ui/codec.h"
 #include "ui/portraits.h"
 #include "ui/hits.h"
+#include "ui/holo.h"
 #include "ui/pcolors.h"
 #include "ui/theme.h"
 #include "ui/widgets.h"
@@ -393,6 +394,7 @@ int App::run() {
                 showSized_ = false;
                 mapUsed_ = false;
                 pictureUsed_ = false;
+                holo::refresh();  // (the interface's colours follow the tileset)
                 if (top->wide() || canvas_.width() <= theme::kScreenW) {
                     top->draw(*this, canvas_, frameStart);
                 } else {  // widescreen (0.46.0): a screen laid out for 640 units, centred

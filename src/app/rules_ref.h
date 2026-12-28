@@ -83,7 +83,12 @@ private:
     void buildRows();
     void drawIndex(Canvas& c, uint32_t now);
     void drawTopic(Canvas& c, uint32_t now);
+    void drawPc(Canvas& c, uint32_t now);  // (the PC interface: the list at the left, the page beside it)
+    void drawPage(Canvas& c, int x0, int w, int top, int bottom, int barX);                         // the page's rows, from textScroll_
+    void drawRelated(Canvas& c, const RuleTopic& t, int x, int right, int y, bool active);          // the related topics as chips
 
+    int textW_ = 0;                   // the page's width its rows are wrapped to (0: the usual one)
+    int rowsTopic_ = -1, rowsW_ = -1;  // what rows_ holds now
     View view_ = kIndex;
     int book_ = 0, tab_ = 0, sel_ = 0, scroll_ = 0, listShown_ = 12;
     int topic_ = -1, textScroll_ = 0, textShown_ = 0, link_ = 0;
@@ -94,7 +99,7 @@ private:
     kbd::Keyboard keys_;
     std::vector<Row> rows_;
     // (the mouse) a click this frame
-    int clickTab_ = -1, clickLink_ = -1, clickBook_ = -1;
+    int clickTab_ = -1, clickLink_ = -1, clickBook_ = -1, clickTopic_ = -1;
 };
 
 // the title screen's: the reader as a screen of its own

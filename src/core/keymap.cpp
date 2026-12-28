@@ -3,18 +3,21 @@
 #include <algorithm>
 #include <cstdio>
 
+#include "core/input.h"
 #include "core/settings.h"
 
 namespace keymap {
 namespace {
 
 const char* const kActIds[ActCount] = {"UP",   "DOWN", "LEFT", "RIGHT",  "A",     "B",     "X",       "Y",        "L1",       "R1",
-                                       "L2",   "R2",   "SELECT", "START", "MENU", "CAMUP", "CAMDOWN", "CAMLEFT", "CAMRIGHT", "CAMFAST"};
+                                       "L2",   "R2",   "SELECT", "START", "MENU", "CAMUP", "CAMDOWN", "CAMLEFT", "CAMRIGHT", "CAMFAST",
+                                       "NEGO", "SHEET", "RULES"};
 const char* const kActNames[ActCount] = {
     "Cursor up",        "Cursor down",          "Cursor left",         "Cursor right",       "Choose / confirm (A)",
     "Back / undo (B)",  "Objectives (X)",       "Log / suggestion (Y)", "Zoom out, fewer (L1)", "Zoom in, more (R1)",
     "Side panel (L2)",  "View the map (R2)",    "Players overview (SELECT)", "Confirm editors (START)", "Game menu (MENU)",
-    "Camera up",        "Camera down",          "Camera left",         "Camera right",       "Camera faster (hold)"};
+    "Camera up",        "Camera down",          "Camera left",         "Camera right",       "Camera faster (hold)",
+    "Negotiations",     "Faction overview",     "Rules Reference"};
 
 std::vector<std::vector<int>> defaults() {
     std::vector<std::vector<int>> d(ActCount);
@@ -38,6 +41,9 @@ std::vector<std::vector<int>> defaults() {
     d[CamLeft] = {'A'};
     d[CamRight] = {'D'};
     d[CamFast] = {KShift};  // (0.72.0, owner: WASD speed-up with Shift)
+    d[Nego] = {'N'};  // (the revamp's board "Key bindings", owner 2026-12-24: "key bindings perfect")
+    d[Sheet] = {'F'};
+    d[Rules] = {KF1};
     return d;
 }
 
@@ -63,6 +69,7 @@ int route(int key, bool controller) {
     const int a = actOf(key);
     if (a < 0) return -1;
     if (a < CamUp) return a;  // a button
+    if (a >= Nego) return int(Btn::Nego) + (a - Nego);
     if (a == CamFast) return controller ? -1 : -20;
     if (controller) return Up + (a - CamUp);  // with a controller the camera keys are the D-pad
     return -10 - (a - CamUp);

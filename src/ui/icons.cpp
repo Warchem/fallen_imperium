@@ -1,5 +1,7 @@
 #include "ui/icons.h"
 
+#include "gfx/look.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -246,6 +248,7 @@ void drawSkipIcon(Canvas& c, TechColor t, int x, int y, int size, int alpha) {
 }
 
 void drawResourceIcon(Canvas& c, int cx, int cy, int size, int value, const FontData& f, bool influence) {
+    const look::Classic classic;  // (our own design, whatever the interface looks like)
     const char* n = influence ? "influence_bg" : "resources_bg";
     if (icons::draw(c, n, cx - size / 2, cy - size / 2, size)) {
         drawTextAligned(c, f, cx - size / 2, cy - f.lineHeight / 2, size, Align::Center, std::to_string(value), theme::text);

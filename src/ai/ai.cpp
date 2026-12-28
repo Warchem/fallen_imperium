@@ -3530,7 +3530,7 @@ Answer aiBombard(const Game& g, const Decision& d) {
     return a;
 }
 
-Answer aiLand(const Game& g, const Decision& d) {
+Answer aiLandPlan(const Game& g, const Decision& d) {
     if (d.tag == Tag::BombardPlan) return aiBombard(g, d);
     Answer a;
     const int p = d.player;
@@ -3759,6 +3759,39 @@ Answer aiLand(const Game& g, const Decision& d) {
             a.data = {d.planet, t, 1};
         }
     }
+    return a;
+}
+
+// (fixes 66) the plan, with the infantry that have to land where they bombarded (Impactor I): from those staying in space, then from the
+// other planets
+Answer aiLand(const Game& g, const Decision& d) {
+    Answer a = aiLandPlan(g, d);
+    if (d.tag == Tag::BombardPlan || d.commits.empty()) return a;
+    const int inf = int(UnitType::Infantry);
+    std::map<int, int> to, must;
+    std::vector<int> rest;
+    int used = 0;
+    for (size_t i = 0; i + 2 < a.data.size(); i += 3) {
+        if (a.data[i + 1] == inf) to[a.data[i]] += a.data[i + 2], used += a.data[i + 2];
+        else rest.insert(rest.end(), a.data.begin() + long(i), a.data.begin() + long(i) + 3);
+    }
+    int spare = g.systems[size_t(d.system)].space[size_t(d.player)].count(UnitType::Infantry) - used;
+    for (size_t i = 0; i + 1 < d.commits.size(); i += 2) must[d.commits[i]] += d.commits[i + 1];
+    for (auto& m : must) {
+        int need = m.second - to[m.first];
+        const int s = std::min(std::max(0, need), std::max(0, spare));
+        to[m.first] += s, spare -= s, need -= s;
+        for (auto& o : to) {
+            if (need <= 0) break;
+            if (o.first == m.first) continue;
+            const auto om = must.find(o.first);
+            const int k = std::min(need, std::max(0, o.second - (om == must.end() ? 0 : om->second)));
+            o.second -= k, to[m.first] += k, need -= k;
+        }
+    }
+    a.data = rest;
+    for (auto& o : to)
+        if (o.second > 0) a.data.insert(a.data.end(), {o.first, inf, o.second});
     return a;
 }
 

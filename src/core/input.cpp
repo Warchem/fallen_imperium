@@ -23,7 +23,7 @@ bool repeats(Btn b) {
 const char* btnName(Btn b) {
     static const char* names[kBtnCount] = {"UP", "DOWN", "LEFT", "RIGHT", "A", "B", "X", "Y", "L1",
                                            "R1", "L2", "R2", "SELECT", "START", "MENU", "POWER",
-                                           "VOL+", "VOL-"};
+                                           "VOL+", "VOL-", "NEGO", "SHEET", "RULES"};
     int i = int(b);
     return (i >= 0 && i < kBtnCount) ? names[i] : "?";
 }
@@ -63,6 +63,10 @@ const std::vector<DynName>& keyNames() {
     names = {{"L1/R1", label(L1) + "/" + label(R1)},
              {"L2/R2", label(L2) + "/" + label(R2)},
              {"D-PAD", dirName(Up, Down, Left, Right) + "/" + dirName(CamUp, CamDown, CamLeft, CamRight)},
+             // (the revamp's own keys: names no sentence uses)
+             {"KEY-NEGO", label(Nego)},
+             {"KEY-SHEET", label(Sheet)},
+             {"KEY-RULES", label(Rules)},
              {"SELECT", label(Select)},
              {"START", label(Start)},
              {"MENU", label(Menu)},

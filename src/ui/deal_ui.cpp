@@ -8,11 +8,13 @@
 #include "ui/speech.h"
 #include "ui/nego_talk.h"
 #include "ui/hits.h"
+#include "ui/holo.h"
 
 #include <algorithm>
 #include <cmath>
 #include <functional>
 #include <map>
+#include <utility>
 
 #include "ai/ai.h"
 #include "engine/deal.h"
@@ -21,6 +23,7 @@
 #include "engine/tf.h"
 #include "galaxy/hex.h"
 #include "ui/cards.h"
+#include "gfx/look.h"
 #include "gfx/font.h"
 #include "ui/icons.h"
 #include "ui/theme.h"
@@ -79,6 +82,17 @@ std::vector<std::string> wrapMax(const FontData& f, const std::string& s, int w,
         lines.back() = fitText(f, lines.back() + " ...", w);
     }
     return lines;
+}
+
+// (the PC interface) the map and its panels behind a window, across the whole screen, darker - under the top bar
+void dimBehind(Canvas& c) {
+    const int ox = c.viewX(), vw = c.width();
+    const Rect clip = c.clip();
+    c.setView(0, c.fullWidth());
+    c.resetClip();
+    c.fillRect(0, 26, c.fullWidth(), 426, rgb(2, 5, 10), 150);
+    c.setView(ox, vw);
+    c.setClip(clip);
 }
 
 void fullPanel(Canvas& c) {
@@ -235,11 +249,22 @@ void drawFactionWeb(Canvas& c, const Game& g, const FactionWeb& w, int viewer, i
     for (int p = 0; p < w.n; ++p) {
         bool on = !enabled || (p < int(enabled->size()) && (*enabled)[p]) || p == viewer;
         int alpha = g.players[p].eliminated ? 70 : on ? 255 : 120;
+        if (holo::on()) {  // (the emblem itself, no disc round it; the chosen one in a frame of light)
+            const int ix = int(w.x[p]), iy = int(w.y[p]);
+            c.fillCircle(w.x[p], w.y[p], 25.f, rgb(5, 10, 18), alpha * 150 / 255);
+            if (p == selected) {
+                c.fillRect(ix - 27, iy - 27, 54, 54, holo::tint(), int(46.f * pulse));
+                c.frameRect(ix - 27, iy - 27, 54, 54, holo::tint(), 2, int(255.f * pulse));
+            }
+            if (g.players[size_t(p)].faction >= 0) drawFactionIcon(c, g.players[size_t(p)].faction, ix - 21, iy - 21, 42, alpha);
+            else factionDisc(c, g, p, w.x[p], w.y[p], 20.f, alpha);
+        } else {
         if (p == selected) {
             c.fillCircle(w.x[p], w.y[p], 31.f, theme::gold, int(60 * pulse));
             c.ring(w.x[p], w.y[p], 28.f, 2.5f, theme::gold, int(255 * pulse));
         }
         factionDisc(c, g, p, w.x[p], w.y[p], 22.f, alpha);
+        }
         // the strategy cards they hold this round (owner, 0.19.0), above the circle; played ones dimmed
         {
             const auto& held = g.players[p].cards;
@@ -279,6 +304,12 @@ void drawFactionWeb(Canvas& c, const Game& g, const FactionWeb& w, int viewer, i
             drawText(c, FONT_XS, int(w.x[p]) - aw / 2, ty + 13, arch, ac, alpha);
         }
         float tokenY = float(ty + (arch.empty() ? 16 : 29));
+        if (holo::on() && p == viewer) {  // (your own tokens beside you: the window ends under your name)
+            float ry = w.y[p] - 12.f;
+            if (p == g.speaker) drawSpeakerToken(c, w.x[p] + 62.f, ry, 64.f, alpha, now), ry += 27.f;
+            if (tfOn(g) && p == g.tf.tyrant) drawTyrantToken(c, w.x[p] + 60.f, ry, 56.f, alpha, now);
+            continue;
+        }
         if (p == g.speaker) {
             drawSpeakerToken(c, w.x[p], tokenY, 64.f, alpha, now);
             tokenY += 64.f * 0.36f + 3.f;
@@ -385,12 +416,14 @@ void drawSpeakerToken(Canvas& c, float x, float top, float w, int alpha, uint32_
                     rgb(240, 242, 250), alpha);
 }
 
-void drawWebLegend(Canvas& c, int x, int y) {
+void drawWebLegend(Canvas& c, int x, int y, int top) {
     struct L {
         Relation r;
         const char* t;
     } items[] = {{Relation::None, "neighbours"}, {Relation::Promise, "promise"}, {Relation::Contract, "deal"},
                  {Relation::Hostile, "clashed"}};
+    const int x0 = x;
+    if (look::pc()) y = top;  // (the PC interface: one under the other, below the title - the speaker token has the bottom)
     for (const L& l : items) {
         uint32_t col = relationColor(l.r);
         c.line(float(x), float(y + 7), float(x + 16), float(y + 7), col, l.r == Relation::None ? 1.6f : 2.5f,
@@ -398,6 +431,7 @@ void drawWebLegend(Canvas& c, int x, int y) {
         x += 20;
         drawText(c, FONT_XS, x, y, l.t, theme::dim);
         x += textWidth(FONT_XS, l.t) + 12;
+        if (look::pc()) x = x0, y += 13;
     }
 }
 
@@ -440,18 +474,51 @@ int webStep(const FactionWeb& w, int from, int dx, int dy, const std::vector<boo
     return from;
 }
 
+Rect negotiationsWebArea() { return Rect{6, 74, 404, 368}; }
+
+void drawNegotiationsPc(Canvas& c, const Game& g, const FactionWeb& w, int me, int sel, const std::vector<bool>* allowed, uint32_t now,
+                        const std::string& title, const std::string& sub, bool can, const std::string& note, bool warn) {
+    const Rect r{2, 34, 636, 414};
+    const Rect in = holo::window(c, r, title, sub);
+    drawFactionWeb(c, g, w, me, sel, now, allowed);
+    drawWebLegend(c, r.x + 12, r.y + r.h - 20, in.y + 8);
+    const int x = 416;
+    c.vline(x, in.y + 8, r.y + r.h - 8, theme::border);
+    const Rect b{x + 10, r.y + r.h - 44, r.x + r.w - x - 20, 34};
+    const std::vector<std::string> lines = wrapText(FONT_XS, note, b.w);
+    const int nl = std::min(3, int(lines.size()));
+    int y = b.y - 5 - nl * 13;
+    drawRelationsPanel(c, g, Rect{x + 2, in.y, r.x + r.w - x - 4, y - in.y - 2}, me, sel);
+    for (int k = 0; k < nl; ++k, y += 13) drawTextAligned(c, FONT_XS, b.x, y, b.w, Align::Center, lines[size_t(k)], warn ? rgb(255, 200, 150) : theme::dim);
+    holo::button(c, b, "Make an offer", "A", can ? holo::Btn_::Primary : holo::Btn_::Off, true);
+    if (can) hits::addButton(b, Btn::A);
+}
+
 void drawRelationsPanel(Canvas& c, const Game& g, Rect r, int me, int q) {
-    drawPanel(c, r, theme::panel, theme::border, 8);
+    const bool pc = holo::on();
+    if (!pc) drawPanel(c, r, theme::panel, theme::border, 8);
     if (q < 0 || q >= g.numPlayers) {
         drawTextAligned(c, FONT_SM, r.x, r.y + 20, r.w, Align::Center, "Choose a faction", theme::dim);
         return;
     }
     const Player& pl = g.players[q];
-    factionDisc(c, g, q, float(r.x + 30), float(r.y + 30), 21.f);
-    const int tx = r.x + 58, tw = r.w - 64;
+    if (pc && pl.faction >= 0 && pl.faction < kFactionCount) drawFactionIcon(c, pl.faction, r.x + 10, r.y + 10, 40);
+    else factionDisc(c, g, q, float(r.x + 30), float(r.y + 30), 21.f);
+    int tw = r.w - 64;
+    if (pc && pl.cards.size() == 1 && q != me) {  // (the strategy card they hold)
+        const int cw = 54;
+        cards::strategy(c, pl.cards[0], r.x + r.w - cw - 8, r.y + 10, cw, (pl.cardsUsed >> pl.cards[0]) & 1 ? 110 : 255);
+        tw -= cw + 6;
+    }
+    const int tx = r.x + 58;
     drawText(c, FONT_MDB, tx, r.y + 9, fitText(FONT_MDB, q == me ? std::string("You") : playerName(g, q), tw), pcolours::readable(pcol(g, q)));
-    drawText(c, FONT_XS, tx, r.y + 30, fitText(FONT_XS, pl.faction >= 0 && pl.faction < kFactionCount ? kFactions[pl.faction].name : "no faction yet", tw),
-             theme::faint);
+    const std::string full = pl.faction >= 0 && pl.faction < kFactionCount ? kFactions[pl.faction].name : "no faction yet";
+    if (pc) {
+        int fy = r.y + 28;
+        for (const std::string& l : wrapMax(FONT_XS, full, tw, 2)) drawText(c, FONT_XS, tx, fy, l, theme::dim), fy += 12;
+    } else {
+        drawText(c, FONT_XS, tx, r.y + 30, fitText(FONT_XS, full, tw), theme::faint);
+    }
     if (pl.faction < 0 || pl.faction >= kFactionCount) return;  // (0.89.93: Twilight's Fall's starting draft - nothing more to show)
     int y = r.y + 58;
     const int x = r.x + 10, w = r.w - 20;
@@ -552,7 +619,8 @@ void drawRelationsPanel(Canvas& c, const Game& g, Rect r, int me, int q) {
     auto prom = activePromises(g, me, q);
     if (!prom.empty() && y + 30 < bottom) {
         y += 4;
-        drawText(c, FONT_SMB, x, y, "Promises", theme::cyan);
+        if (pc) holo::label(c, x, y + 3, "Promises");
+        else drawText(c, FONT_SMB, x, y, "Promises", theme::cyan);
         y += 16;
         for (const Promise* p : prom) {
             for (const std::string& l : wrapMax(FONT_XS, promiseText(g, *p), w, 3)) {
@@ -582,7 +650,8 @@ void drawRelationsPanel(Canvas& c, const Game& g, Rect r, int me, int q) {
         if ((d.from == me && d.to == q) || (d.from == q && d.to == me)) recs.push_back(&d);
     if (!recs.empty() && y + 30 < bottom) {
         y += 4;
-        drawText(c, FONT_SMB, x, y, "Deals", theme::cyan);
+        if (pc) holo::label(c, x, y + 3, "Deals");
+        else drawText(c, FONT_SMB, x, y, "Deals", theme::cyan);
         y += 16;
         for (int i = int(recs.size()) - 1; i >= 0 && y + 13 <= bottom; --i) {
             const DealRecord& d = *recs[i];
@@ -607,7 +676,7 @@ class NegotiateUI : public DecisionUI {
 public:
     bool centred() const override { return true; }  // (widescreen: the whole 640 screen, centred)
     NegotiateUI(const Game& g, const Decision& d) : DecisionUI(g, d) {
-        web_ = factionWebLayout(g, Rect{4, 70, 410, 362}, d.player);
+        web_ = factionWebLayout(g, holo::on() ? negotiationsWebArea() : Rect{4, 70, 410, 362}, d.player);
         allowed_.assign(size_t(g.numPlayers), false);
         for (const Option& o : d_.options)
             if (o.id >= 0 && o.id < g.numPlayers && o.enabled) allowed_[size_t(o.id)] = true;
@@ -655,6 +724,15 @@ public:
     }
 
     void draw(Canvas& c, uint32_t now) override {
+        if (holo::on()) {
+            const bool can = sel_ >= 0 && allowed_[size_t(sel_)];
+            dimBehind(c);
+            drawNegotiationsPc(c, g_, web_, d_.player, sel_, &allowed_, now, d_.prompt, d_.context, can, error_, true);
+            for (int q = 0; q < web_.n; ++q)
+                if (q != d_.player && q < int(allowed_.size()) && allowed_[size_t(q)])
+                    hits::add(Rect{int(web_.x[q]) - 27, int(web_.y[q]) - 27, 54, 54}, [this, q]() { sel_ = q; });
+            return;
+        }
         fullPanel(c);
         drawText(c, FONT_LG, kFull.x + 12, kFull.y + 6, fitText(FONT_LG, d_.prompt, 390), theme::gold);
         if (!d_.context.empty())
@@ -663,7 +741,7 @@ public:
         for (int q = 0; q < web_.n; ++q)  // the mouse (0.28.0): point at a faction, click to choose it
             if (q != d_.player && q < int(allowed_.size()) && allowed_[size_t(q)])
                 hits::add(Rect{int(web_.x[q]) - 26, int(web_.y[q]) - 26, 52, 52}, [this, q]() { sel_ = q; });
-        drawWebLegend(c, kFull.x + 12, kFull.y + kFull.h - 20);
+        drawWebLegend(c, kFull.x + 12, kFull.y + kFull.h - 20, kFull.y + 48);
         drawRelationsPanel(c, g_, Rect{420, 30, 210, 412}, d_.player, sel_);
         errorBox(c, error_, kFull.x + 8, kFull.y + kFull.h - 26, 400, false);
     }
@@ -774,13 +852,20 @@ public:
         }
         const int me = d_.player, them = deal_.from;
         const bool alert = cat_ == speech::Cat::Threat;
-        codec::backdrop(c, now, alert, 22, 452);
+        const bool pc = holo::on();
+        if (!pc) codec::backdrop(c, now, alert, 22, 452);
         const uint32_t themCol = them >= 0 && them < g_.numPlayers ? pcol(g_, them) : theme::gold;
         const uint32_t meCol = me >= 0 && me < g_.numPlayers ? pcol(g_, me) : theme::cyan;
         // title
+        if (pc) {  // (board Incoming transmission)
+            dimBehind(c);
+            holo::window(c, Rect{2, 34, 636, 414}, cat_ == speech::Cat::Counter ? "Counter-offer" : alert ? "A demand" : "Incoming transmission",
+                         d_.prompt + " over the subspace channel", alert ? rgb(235, 80, 70) : 0);
+        } else {
         drawText(c, FONT_LG, 16, 25, cat_ == speech::Cat::Counter ? "COUNTER-OFFER" : alert ? "A DEMAND" : "NEGOTIATIONS",
                  alert ? rgb(255, 90, 80) : rgb(255, 90, 200));
         drawText(c, FONT_XS, 16, 49, fitText(FONT_XS, d_.prompt + " over the subspace channel", 300), rgb(170, 175, 215));
+        }
         // the two windows and their plates
         const Rect lw{14, 64, 132, 132}, rw{494, 64, 132, 132};
         if (them >= 0 && them < g_.numPlayers) {
@@ -814,8 +899,13 @@ public:
         }
         // the deal
         const Rect r{8, 236, 624, 212};
-        c.fillRoundRect(r.x, r.y, r.w, r.h, 10, rgb(8, 10, 26), 228);
-        codec::glowFrame(c, r, rgb(110, 120, 220), 10, 160);
+        if (pc) {
+            c.fillRect(r.x + 6, r.y, r.w - 12, r.h - 60, rgb(5, 10, 18), 130);
+            c.frameRect(r.x + 6, r.y, r.w - 12, r.h - 60, theme::border, 1);
+        } else {
+            c.fillRoundRect(r.x, r.y, r.w, r.h, 10, rgb(8, 10, 26), 228);
+            codec::glowFrame(c, r, rgb(110, 120, 220), 10, 160);
+        }
         int y = r.y + 8;
         if (them >= 0 && g_.players[them].promisesBroken > 0) {
             drawTextAligned(c, FONT_XS, r.x, r.y + 8, r.w - 12, Align::Right,
@@ -882,6 +972,19 @@ public:
             if (cursor_ >= 0 && cursor_ < int(d_.options.size()))
                 drawTextAligned(c, FONT_XS, r.x, r.y + r.h - 56, r.w - 14, Align::Right,
                                 fitText(FONT_XS, d_.options[size_t(cursor_)].detail, r.w / 2), theme::dim);
+        }
+        if (pc) {  // the buttons, as wide as the window; the key that confirms is on the chosen one
+            const int n = std::max(1, int(d_.options.size())), gap = 8, x0 = r.x + 6, bw = (r.w - 12 - (n - 1) * gap) / n, by = r.y + r.h - 38;
+            for (int i = 0; i < int(d_.options.size()); ++i) {
+                const Option& o = d_.options[size_t(i)];
+                const Rect b{x0 + i * (bw + gap), by, bw, 31};
+                const bool sel = i == cursor_;
+                holo::button(c, b, o.label, sel ? "A" : o.id == 0 ? "B" : "", !o.enabled ? holo::Btn_::Off : o.id == 1 ? holo::Btn_::Good : o.id == 0 ? holo::Btn_::Bad : holo::Btn_::On, true);
+                if (sel) c.frameRect(b.x - 3, b.y - 3, b.w + 6, b.h + 6, holo::tint(), 1);
+                hits::add(b, [this, i]() { cursor_ = i; });
+            }
+            errorBox(c, error_, r.x + 8, by - 4, r.w - 16, false);
+            return;
         }
         // the buttons
         const int n = int(d_.options.size());
@@ -963,27 +1066,39 @@ public:
     }
 
     std::vector<std::pair<std::string, std::string>> hints() const override {
-        return {{"\xE2\x97\x80\xE2\x96\xB6", "Change"}, {"Y", "Suggest"}, {"START", "Send"}, {"B", "Cancel"}};
+        return {{"\xE2\x97\x80\xE2\x96\xB6", "Change"}, {"Y", "Suggest"}, {spaceSends() ? "A" : "START", "Send"}, {"B", "Cancel"}};
     }
     bool stepsWithKeys() const override { return true; }
+    // (the PC interface, owner 2026-12-24: "Space for confirm") with a keyboard Space sends the offer from any row, as every other
+    // editor; the arrows change the values, a click on the chosen row adds one
+    static bool spaceSends() { return holo::on() && keyboardKeys(); }
 
     bool update(const Input& in, uint32_t) override {
+        const int click = std::exchange(clickStep_, 0);
         // (0.81.1, owner: "the scroll wheel ... scrolls the highlighted item, rather than scrolling the menu itself") the wheel's
         // Up / Down move the list; the highlight only follows when it would leave the screen
         const bool byWheel = in.mouse().wheel != 0.f;
-        if (byWheel && in.pressed(Btn::Up)) scrollBy(-1);
+        if (holo::on()) {
+            for (Btn b : {Btn::Up, Btn::Down, Btn::Left, Btn::Right, Btn::L1, Btn::R1, Btn::A, Btn::Y})
+                if (in.pressed(b)) freeScroll_ = byWheel;
+            if (byWheel) scrollPx_ += in.mouse().wheel > 0.f ? -21 : 21, freeScroll_ = true;
+        }
+        if (byWheel && holo::on()) {
+        } else if (byWheel && in.pressed(Btn::Up)) scrollBy(-1);
         else if (in.pressed(Btn::Up)) moveCursor(-1, false);
-        if (byWheel && in.pressed(Btn::Down)) scrollBy(1);
+        if (byWheel && holo::on()) {
+        } else if (byWheel && in.pressed(Btn::Down)) scrollBy(1);
         else if (in.pressed(Btn::Down)) moveCursor(1, false);
         if (in.pressed(Btn::L1)) for (int k = 0; k < 5; ++k) moveCursor(-1, false);
         if (in.pressed(Btn::R1)) for (int k = 0; k < 5; ++k) moveCursor(1, false);
         const bool sendRow = cursor_ >= 0 && cursor_ < int(rows_.size()) && rows_[size_t(cursor_)].key == "send";
         if (cursor_ >= 0 && cursor_ < int(rows_.size()) && !rows_[size_t(cursor_)].header && !sendRow) {
             int step = 0;
-            if (in.pressed(Btn::Right) || in.pressed(Btn::A)) step = 1;
+            const bool a = click || (in.pressed(Btn::A) && !spaceSends());
+            if (in.pressed(Btn::Right) || a) step = 1;
             if (in.pressed(Btn::Left)) step = -1;
             if (step && rows_[size_t(cursor_)].change) {
-                rows_[size_t(cursor_)].change(step, in.pressed(Btn::A));
+                rows_[size_t(cursor_)].change(step, a);
                 std::string key = rows_[size_t(cursor_)].key;
                 rebuild();
                 keepCursor(key);
@@ -1010,7 +1125,7 @@ public:
             if (opened_) audio::play(audio::Sfx::CodecClose, 0.6f);  // (0.70.0) the channel closed
             return true;
         }
-        if (in.pressed(Btn::Start) || (sendRow && in.pressed(Btn::A))) {
+        if (in.pressed(Btn::Start) || ((sendRow || spaceSends()) && in.pressed(Btn::A))) {
             answer_ = Answer();
             answer_.data = encodeDeal(current());
             std::string e = d_.validate ? d_.validate(answer_) : "";
@@ -1021,7 +1136,8 @@ public:
     }
 
     void draw(Canvas& c, uint32_t now) override {
-        fullPanel(c);
+        if (!holo::on()) fullPanel(c);
+        else dimBehind(c), holo::window(c, kWin, d_.prompt, d_.context);
         const Rect r = kFull;
         // (0.64.0, owner) the opponent comes on and says a line about you - computer players only
         const int look = them_ >= 0 && them_ < g_.numPlayers && !g_.players[size_t(them_)].human ? dealLook() : 0;
@@ -1067,6 +1183,10 @@ public:
             }
             return y;
         };
+        if (holo::on()) {
+            drawPc(c, look, drawTalk, drawTags);
+            return;
+        }
         factionDisc(c, g_, me_, float(r.x + 26), float(r.y + 26), 18.f);
         const std::string sendLab = counter_ ? "SEND COUNTER-OFFER" : "SEND OFFER";
         const int sendW = std::max(196, textWidth(FONT_SMB, sendLab) + buttonBadgeWidth("START") + 34);
@@ -1240,6 +1360,184 @@ public:
     }
 
 private:
+    // (the PC interface, board Offer) their face and words over two columns - what you give, what you ask for - with the promises under
+    // them; who they are and the deal so far at the right; Suggest, Cancel and Send along the foot
+    static constexpr Rect kWin{2, 34, 636, 414};
+    void drawPc(Canvas& c, int look, const std::function<void(Rect, Rect)>& talk, const std::function<int(int, int, int, int)>& tags) {
+        const int lx = 10, lw = 408, colW = 201, x2 = lx + colW + 6;
+        int top = 62;
+        if (look) talk(Rect{lx, top, 84, 84}, Rect{lx + 90, top, lw - 90, 84}), top += 90;
+        const std::string& err = !error_.empty() ? error_ : live_;
+        const int foot = kWin.y + kWin.h - 40, bottom = foot - 6 - (err.empty() ? 0 : 30);
+        // where every row goes: two columns, then the whole width
+        struct Spot {
+            Rect r{0, 0, 0, 0};
+            bool two = false;  // (its value on a second line)
+        };
+        std::vector<Spot> at(rows_.size());
+        int ya = 0, yb = 0, col = 2;
+        bool sending = false;
+        for (size_t i = 0; i < rows_.size(); ++i) {
+            const DRow& row = rows_[i];
+            if (row.key == "h.give") col = 0;
+            else if (row.key == "h.get") col = 1;
+            else if (row.header && col != 2) col = 2, ya = yb = std::max(ya, yb) + 6;
+            if (row.key == "h.send" || row.key == "send") {
+                sending |= int(i) == cursor_ && row.key == "send";
+                continue;
+            }
+            int& y = col == 1 ? yb : ya;
+            const int w = col == 2 ? lw : colW;
+            Spot& s = at[i];
+            s.two = !row.header && col != 2 && textWidth(FONT_SM, row.label) + (row.icon ? 18 : 0) + textWidth(FONT_SMB, row.value) + 58 > w;
+            s.r = Rect{col == 1 ? x2 : lx, y, w, s.two ? 35 : row.header ? 20 : 21};
+            y += s.r.h;
+            if (col == 2) yb = ya;
+        }
+        const int total = std::max(ya, yb), room = bottom - top;
+        if (cursor_ >= 0 && cursor_ < int(rows_.size()) && !freeScroll_ && at[size_t(cursor_)].r.w > 0) {
+            const Rect& q = at[size_t(cursor_)].r;
+            const int lead = cursor_ > 0 && rows_[size_t(cursor_ - 1)].header ? 20 : 0;  // (its heading too)
+            if (q.y - lead < scrollPx_) scrollPx_ = q.y - lead;
+            if (q.y + q.h > scrollPx_ + room) scrollPx_ = q.y + q.h - room;
+        }
+        scrollPx_ = std::max(0, std::min(std::max(0, total - room), scrollPx_));
+        const Rect clip = c.clip();
+        c.setClip(Rect{lx - 2, top, lw + 6, room});
+        for (size_t i = 0; i < rows_.size(); ++i) {
+            const DRow& row = rows_[i];
+            Rect q = at[i].r;
+            if (!q.w) continue;
+            q.y += top - scrollPx_;
+            if (q.y + q.h <= top || q.y >= bottom) continue;
+            if (row.header) {
+                int hx = q.x + 2;
+                if (row.player >= 0) drawFactionIcon(c, g_.players[size_t(row.player)].faction, hx, q.y + 2, 15), hx += 19;
+                const int used = holo::label(c, hx, q.y + 6, row.label);
+                if (row.key == "h.threat" || row.key == "h.none") c.fillRect(hx, q.y + 17, used, 1, row.color ? row.color : theme::border, 120);
+                if (!row.value.empty()) {
+                    const std::string note = row.key == "h.prom" ? "not binding - the game notes whether they are kept" : row.value;
+                    drawTextAligned(c, FONT_XS, q.x, q.y + 4, q.w - 6, Align::Right, fitText(FONT_XS, note, q.w - used - 40), theme::faint);
+                }
+                continue;
+            }
+            const bool sel = int(i) == cursor_;
+            const Rect hit{q.x, std::max(q.y, top), q.w - 2, std::min(q.y + q.h - 2, bottom) - std::max(q.y, top)};
+            if (sel) holo::row(c, Rect{q.x, q.y, q.w - 2, q.h - 2});
+            if (spaceSends())
+                hits::addAction(hit, [this, i]() {
+                    if (cursor_ == int(i)) clickStep_ = 1;
+                    cursor_ = int(i), freeScroll_ = true;
+                });
+            else hits::add(hit, [this, i]() { cursor_ = int(i), freeScroll_ = true; });
+            int x = q.x + 7 + row.indent * 14;
+            if (row.icon && icons::draw(c, row.icon, x - 2, q.y + 2, 15)) x += 18;
+            const uint32_t vc = row.color ? row.color : row.value == "0" || row.value == "None" || row.value == "-" || row.value == "No" ? theme::faint : holo::trim();
+            // the value: at the right (a column), or under the label; the promises keep theirs in the right half
+            const bool wide = q.w > colW;
+            const int vx = at[i].two ? q.x + 20 : wide ? q.x + 150 : q.x + 7 + (row.icon ? 18 : 0) + textWidth(FONT_SM, row.label) + 14, vw = q.x + q.w - 23 - vx, vy = q.y + (at[i].two ? 17 : 2);
+            drawText(c, FONT_SM, x, q.y + 2, fitText(FONT_SM, row.label, (at[i].two ? q.x + q.w - 6 : vx) - x), sel ? theme::text : rgb(200, 210, 222));
+            const std::string val = fitText(FONT_SMB, row.value, vw - 4);
+            const int tw = textWidth(FONT_SMB, val), tx = vx + vw - tw;
+            drawText(c, FONT_SMB, tx, vy, val, vc);
+            if (sel) {
+                const int ax = std::min(tx - 16, q.x + q.w - 60);
+                drawText(c, FONT_SM, ax, vy, "\xE2\x97\x80", holo::tintText());
+                drawText(c, FONT_SM, q.x + q.w - 17, vy, "\xE2\x96\xB6", holo::tintText());
+                hits::addButton(Rect{ax - 4, vy - 2, 17, 19}, Btn::Left);
+                hits::addButton(Rect{q.x + q.w - 21, vy - 2, 19, 19}, Btn::Right);
+            }
+        }
+        c.setClip(clip);
+        if (total > room)
+            drawScrollBar(c, Rect{lx + lw + 1, top, 4, room}, scrollPx_, room, total, [this, room](int dir) { scrollPx_ += dir * (room - 21), freeScroll_ = true; });
+        // ---- who they are
+        const Rect P{426, 62, 206, 90};
+        c.fillRect(P.x, P.y, P.w, P.h, rgb(5, 10, 18), 130);
+        c.frameRect(P.x, P.y, P.w, P.h, theme::border, 1);
+        const Player& tp = g_.players[size_t(them_)];
+        if (tp.faction >= 0) drawFactionIcon(c, tp.faction, P.x + 7, P.y + 7, 28);
+        drawText(c, FONT_SMB, P.x + 41, P.y + 5, fitText(FONT_SMB, playerName(g_, them_), P.w - 48), pcolours::readable(pcol(g_, them_)));
+        int ix = P.x + 41;
+        auto num = [&](const char* icon, const std::string& s, uint32_t cl) {
+            if (icon && icons::draw(c, icon, ix, P.y + 21, 14)) ix += 16;
+            ix += drawText(c, FONT_XS, ix, P.y + 22, s, cl) + 8;
+        };
+        num(nullptr, std::to_string(tp.vp) + " VP", holo::trim());
+        num("trade_good", std::to_string(tp.tradeGoods), theme::text);
+        num("commodity", std::to_string(tp.commodities) + "/" + std::to_string(commodityValue(g_, tp)), theme::text);
+        tags(P.x + 7, P.y + 41, P.w - 14, 3);
+        // ---- the deal so far
+        const Rect s{P.x, P.y + P.h + 6, P.w, foot - 6 - P.y - P.h - 6};
+        c.fillRect(s.x, s.y, s.w, s.h, rgb(5, 10, 18), 130);
+        c.frameRect(s.x, s.y, s.w, s.h, theme::border, 1);
+        holo::label(c, s.x + 9, s.y + 8, "The deal");
+        const Deal cur = current();
+        const int sx = s.x + 9, sw = s.w - 18, sb = s.y + s.h - 48;
+        int yy = s.y + 23;
+        auto block = [&](const std::string& title, const std::string& text, uint32_t cl) {
+            if (yy + 14 > sb) return;
+            drawText(c, FONT_XS, sx, yy, title, theme::dim);
+            yy += 13;
+            for (const std::string& l : wrapMax(FONT_XS, text, sw, 4)) {
+                if (yy + 13 > sb) break;
+                drawText(c, FONT_XS, sx + 4, yy, l, cl);
+                yy += 13;
+            }
+            yy += 3;
+        };
+        const uint32_t tc = pcolours::readable(pcol(g_, them_));
+        block("You give", sideText(g_, cur.give), theme::text);
+        block(playerName(g_, them_) + " gives", sideText(g_, cur.get), tc);
+        for (const Promise& p0 : cur.promises) {
+            Promise p = p0;
+            p.to = int8_t(p.by == me_ ? them_ : me_);
+            block(p.by == me_ ? "You promise" : playerName(g_, them_) + " promises", promiseText(g_, p, false), p.by == me_ ? theme::text : tc);
+        }
+        if (cur.threat >= 0) block("If they refuse", "you may attack " + sysLabel(g_, cur.threat), rgb(240, 110, 110));
+        if (cursor_ >= 0 && cursor_ < int(rows_.size()) && !rows_[size_t(cursor_)].cardText.empty()) {  // the highlighted card, read in full
+            const DRow& row = rows_[size_t(cursor_)];
+            const int boxTop = std::max(yy + 2, sb - 112);
+            if (boxTop + 30 < sb) {
+                holo::rule(c, sx, sx + sw, boxTop, 90);
+                int ty = boxTop + 4;
+                bool plain = row.value == "Yes" || row.value == "No" || row.value.empty();
+                if (!plain) plain = row.value.find_first_not_of("0123456789") == std::string::npos;
+                std::string head = plain ? row.label : row.value;
+                if (plain && !row.value.empty() && row.value != "No" && row.value != "Yes") head = row.value + " x " + row.label;
+                drawText(c, FONT_SMB, sx, ty, fitText(FONT_SMB, head, sw), holo::trim());
+                ty += 16;
+                for (const std::string& l : wrapMax(FONT_XS, row.cardText, sw, 7)) {
+                    if (ty + 13 > sb) break;
+                    drawText(c, FONT_XS, sx, ty, l, theme::text);
+                    ty += 13;
+                }
+            }
+        }
+        const bool ready = !cur.empty() && live_.empty();
+        if (ready) {  // will they take it?
+            const float m = aiDealMargin(g_, them_, cur);
+            const uint32_t cl = m >= 0.f ? theme::green : m >= -2.f ? rgb(240, 200, 90) : theme::red;
+            const int by = s.y + s.h - 45;
+            drawText(c, FONT_XS, sx, by, playerName(g_, them_) + "'s view", theme::dim);
+            c.fillRect(sx, by + 16, sw, 5, theme::border, 200);
+            c.fillRect(sx, by + 16, int(float(sw) * std::max(0.06f, std::min(1.f, 0.6f + m / 10.f))), 5, cl);
+            drawText(c, FONT_SMB, sx, by + 24, m >= 0.f ? "Likely to accept" : m >= -2.f ? "May ask for more" : "Likely to refuse", cl);
+        }
+        // ---- the foot
+        const Rect sug{lx, foot, holo::buttonWidth("Suggest a fair deal", "Y") + 10, 30}, can{sug.x + sug.w + 7, foot, holo::buttonWidth("Cancel", "B") + 12, 30},
+            send{P.x, foot - 1, P.w, 32};
+        holo::button(c, sug, "Suggest a fair deal", "Y");
+        hits::addButton(sug, Btn::Y);
+        holo::button(c, can, "Cancel", "B");
+        hits::addButton(can, Btn::B);
+        holo::button(c, send, counter_ ? "Send counter-offer" : "Send offer", sending || spaceSends() ? "A" : "START", ready ? holo::Btn_::Primary : holo::Btn_::Off, true);
+        if (sending) c.frameRect(send.x - 3, send.y - 3, send.w + 6, send.h + 6, holo::tint(), 1);
+        hits::addButton(send, Btn::Start);
+        if (!err.empty()) errorBox(c, err, lx, foot - 5, lw, error_.empty());
+    }
+    int scrollPx_ = 0, clickStep_ = 0;
+    bool freeScroll_ = false;  // (the wheel or the pointer moved the view: it no longer follows the highlight)
     // (0.64.0) the opponent's line as the screen opens
     bool opened_ = false, said_ = false;
     uint32_t openedAt_ = 0, talkSeed_ = 0;

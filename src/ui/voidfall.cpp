@@ -72,7 +72,7 @@ struct Style {
     uint32_t night = rgb(6, 0, 18);                                                   // added on the planets' night side
     uint32_t tendril[3] = {rgb(150, 50, 10), rgb(255, 170, 60), rgb(255, 120, 30)};  // the nebulae's tendrils: root, tip, glow
     int latticeK = 30;    // how strongly the lattice shows (0..255)
-    int sunBreath = 1;    // supernovae: a breathing light in the middle (Cosmic Hatred's are black suns: 0)
+    int sunBreath = 1;    // supernovae: a breathing light in the middle (Cosmic Hatred's are black suns: 0; Classic's a soft one: 2)
     int nebTendrils = 1;  // nebulae: tendrils reaching in from the edges
     int glitch = 0;       // tears: how many a minute on each tile (Cosmic Hatred)
     int scan = 0;         // sensor sweeps: how many a minute on each tile (Artificial)
@@ -641,6 +641,26 @@ uint64_t tileKey(const retro::Tile& t, int rq) {
     return h;
 }
 
+// An anomaly's red mark in the nearest corner of the tile (Classic): a bracket along both edges, its ends cut slanting, on a dark
+// seat so it stands off a bright nebula. e = the distance to the edge.
+uint32_t anomalyMark(uint32_t col, float dx, float dy, float e, float R) {
+    const float w = std::max(2.6f, R * 0.056f), in = std::max(1.2f, R * 0.026f), len = R * 0.27f;
+    const float ax = std::fabs(dx), ay = std::fabs(dy);
+    const float dc = std::min(std::hypot(ax - R, ay), std::hypot(ax - R * 0.5f, ay - R * 0.8660254f));  // to the nearest corner
+    if (dc > len * 1.4f || e > in + w * 1.8f) return col;
+    const float along = std::sqrt(std::max(0.f, dc * dc - e * e)) + e * 0.55f;
+    const float aa = 0.6f;
+    const float m = std::min(std::min(e - in, in + w - e), len - along) / aa;  // > 0 inside the bracket
+    const float seat = std::min(std::min(e - in, in + w - e), len - along) + std::max(1.2f, R * 0.018f);
+    if (seat > 0.f) col = mix(col, rgb(26, 2, 4), int(std::min(1.f, seat / aa) * 150.f));
+    if (m > 0.f) {
+        const float u = (e - in) / w;  // a lit outer half, a deeper inner one, as in print
+        const uint32_t red = mix(rgb(255, 86, 62), rgb(196, 22, 24), int(std::min(1.f, std::max(0.f, u)) * 255.f));
+        col = mix(col, red, int(std::min(1.f, m) * 240.f));
+    }
+    return col;
+}
+
 // Signed distance to a flat-top hex's edge (negative inside), corner radius R.
 inline float hexDist(float dx, float dy, float R) {
     const float ax = std::fabs(dx), ay = std::fabs(dy);
@@ -710,6 +730,8 @@ void buildBase(Built& b, const retro::Tile& t, float R, Pack& pk) {
     const float lw = std::max(0.55f, R / 220.f);              // its lines' half width
     const float band = std::max(2.f, R * 0.06f);              // the darker band inside the edge
     const float rule = R * 0.045f;                            // the inner rule
+    // (0.91.7x) Classic: the printed tiles' red marks in an anomaly's corners, drawn sharp at every size (GitHub #44)
+    const bool marked = curLook() == 3 && t.def >= 0 && t.def < ti::kSystemCount && ti::kSystems[t.def].anomalies != 0;
     const bool etched = pk.st.look == 1;                      // (0.88.1) Cosmic Hatred's own plate: no lattice, no print
     for (int y = 0; y < b.H; ++y) {
         const float dy = float(y) + 0.5f - b.cy;
@@ -759,6 +781,7 @@ void buildBase(Built& b, const retro::Tile& t, float R, Pack& pk) {
             const float rl = 1.f - std::fabs(e - rule) / std::max(0.6f, R / 200.f);
             if (rl > 0.f) col = mix(col, pk.st.rule, int(rl * 80.f));
             if (e < 1.8f) col = mix(col, pk.st.edgeHi, int((1.f - e / 1.8f) * 170.f));
+            if (marked) col = anomalyMark(col, dx, dy, e, R);
             b.base[i] = col;
         }
     }
@@ -937,7 +960,11 @@ void drawFlowOf(Built& b, const Sky& s, uint32_t now, uint32_t* px) {
         const VeilPlane* vp = veilPlane(s.flow, b.R);
         if (!vp) return;
         const float sp = s.speed * float(vp->n) / 64.f * 0.5f;  // pixels a second
-        const float ang = float(hash32(uint32_t(b.W) * 31u + (s.name.empty() ? 0u : uint32_t(s.name[s.name.size() - 1]))) % 628u) / 100.f;
+        // (each sky its own way - the same one at every size: it went by the tile's width too, and the clouds jumped at every step of
+        // the zoom; GitHub #44)
+        uint32_t nh = 17u;
+        for (char ch : s.name) nh = nh * 31u + uint8_t(ch);
+        const float ang = float(hash32(nh) % 628u) / 100.f;
         const int n = vp->n;
         auto wrapI = [n](float v) { int i = int(std::floor(v)) % n; return i < 0 ? i + n : i; };
         const int ox = wrapI(std::cos(ang) * sp * t), oy = wrapI(std::sin(ang) * sp * t);
@@ -1642,6 +1669,10 @@ void drawSpecial(Built& b, const retro::Tile& t, uint32_t now, Canvas& f) {
     const float tt = float(now % 1000000u) / 1000.f;
     if ((n == "43" || n == "80" || n == "81") && pack().st.sunBreath) {  // the star breathes
         const float k = 0.5f + 0.5f * std::sin(tt * 1.3f);
+        if (pack().st.sunBreath == 2) {  // (0.91.7x, Classic) the printed sun keeps its face: a soft light in it, no disc
+            for (int s = 0; s < 9; ++s) f.fillCircle(b.cx, b.cy, b.R * (0.5f - 0.05f * float(s)) * (0.92f + 0.08f * k), rgb(255, 214, 130), int(2.f + 7.f * k));
+            return;
+        }
         f.fillCircle(b.cx, b.cy, b.R * (0.22f + 0.05f * k), rgb(255, 210, 140), int(40.f + 50.f * k));
         f.fillCircle(b.cx, b.cy, b.R * 0.1f, rgb(255, 250, 230), 200);
     } else if (n == "54") {

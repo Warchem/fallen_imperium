@@ -11,6 +11,7 @@
 #include "core/input.h"
 #include "core/log.h"
 #include "ui/hits.h"
+#include "ui/holo.h"
 #include "ui/theme.h"
 
 namespace {
@@ -127,6 +128,11 @@ CentredView::~CentredView() {
 
 void drawHoverLight(Canvas& c, Rect r, bool round) {
     if (r.w <= 2 || r.h <= 2) return;
+    if (holo::on() && !round) {  // (the PC interface: the tint, square)
+        c.fillRect(r.x, r.y, r.w, r.h, holo::tint(), 34);
+        c.frameRect(r.x, r.y, r.w, r.h, holo::tint(), 1, 215);
+        return;
+    }
     if (round) {
         const float cx = float(r.x) + float(r.w) / 2.f, cy = float(r.y) + float(r.h) / 2.f;
         const float rad = float(std::min(r.w, r.h)) / 2.f - 0.5f;
@@ -142,11 +148,12 @@ void drawHoverLight(Canvas& c, Rect r, bool round) {
 void drawScrollBar(Canvas& c, Rect track, int first, int visible, int total, const std::function<void(int)>& page) {
     if (visible <= 0 || total <= visible || track.h < 16) return;
     const int w = std::max(3, track.w);
-    c.fillRoundRect(track.x, track.y, w, track.h, w / 2 + 1, rgb(70, 82, 120), 140);  // the groove
+    const bool pc = holo::on();
+    c.fillRoundRect(track.x, track.y, w, track.h, w / 2 + 1, pc ? rgb(26, 37, 51) : rgb(70, 82, 120), pc ? 255 : 140);  // the groove
     const int range = total - visible;
     const int th = std::max(16, track.h * visible / total);
     const int ty = track.y + (track.h - th) * std::max(0, std::min(first, range)) / range;
-    c.fillRoundRect(track.x, ty, w, th, w / 2 + 1, rgb(196, 204, 228), 235);  // the handle
+    c.fillRoundRect(track.x, ty, w, th, w / 2 + 1, pc ? holo::tint() : rgb(196, 204, 228), pc ? 185 : 235);  // the handle
     if (page) {
         if (ty > track.y) hits::addAction(Rect{track.x - 5, track.y, w + 10, ty - track.y}, [page]() { page(-1); }, hits::Light::None);
         if (ty + th < track.y + track.h)
@@ -155,6 +162,19 @@ void drawScrollBar(Canvas& c, Rect track, int first, int visible, int total, con
 }
 
 void drawPanel(Canvas& c, Rect r, uint32_t fill, uint32_t border, int radius, int alpha) {
+    if (holo::on()) {  // (the PC interface: hologram glass; a small one - a button, a tag - is a flat plate)
+        const uint32_t edge = border == theme::border ? 0u : border == theme::gold ? holo::trim() : border == theme::cyan ? holo::tint() : border;
+        if (r.h <= 44 || r.w <= 60) {
+            hits::addPanel(r);
+            c.fillRect(r.x, r.y, r.w, r.h, fill, alpha);
+            c.frameRect(r.x, r.y, r.w, r.h, border, 1);
+            return;
+        }
+        holo::glass(c, r, border == theme::gold || border == theme::cyan ? 1 : 0, edge, std::max(alpha, 150));
+        // a panel of its own colour (a fight's red, a deck's stripe): a breath of it over the glass
+        if (edge && edge != holo::trim() && edge != holo::tint()) c.fillRect(r.x, r.y, r.w, r.h, edge, 16);
+        return;
+    }
     hits::addPanel(r);  // (0.61.2: the map underneath a panel takes no pointing or clicks)
     c.fillRoundRect(r.x, r.y, r.w, r.h, radius, fill, alpha);
     c.frameRoundRect(r.x, r.y, r.w, r.h, radius, border, 1);
@@ -165,10 +185,12 @@ int g_badgePad = 10;  // (0.91.2, from the Spanish edition) 6 while a hint bar t
 }
 
 int buttonBadgeWidth(const std::string& label) {
+    if (holo::on()) return holo::keyWidth(label);
     return std::max(20, textWidth(FONT_SMB, keyLabel(label)) + g_badgePad);
 }
 
 int drawButtonBadge(Canvas& c, int x, int y, const std::string& label, bool lit) {
+    if (holo::on()) return holo::key(c, x, y + 2, label, lit);  // (a key cap)
     const FontData& f = FONT_SMB;
     const std::string key = keyLabel(label);
     int w = buttonBadgeWidth(label), h = 18;
@@ -179,8 +201,13 @@ int drawButtonBadge(Canvas& c, int x, int y, const std::string& label, bool lit)
 
 void drawHintBar(Canvas& c, const std::vector<std::pair<std::string, std::string>>& hints) {
     const int h = 28, y = c.height() - h;
-    c.fillRect(0, y, c.width(), h, rgb(5, 8, 16), 230);
-    c.hline(0, c.width() - 1, y, theme::border);
+    if (holo::on()) {  // (metal, its lit line along the top)
+        c.fillRect(0, y, c.width(), h, mix(holo::palette().metal, rgb(8, 11, 16), 175), 245);
+        c.hline(0, c.width() - 1, y, holo::tint(), 170);
+    } else {
+        c.fillRect(0, y, c.width(), h, rgb(5, 8, 16), 230);
+        c.hline(0, c.width() - 1, y, theme::border);
+    }
     // Keyboard key names are longer than the Miyoo's buttons: tighten the
     // spacing, then use the small font, if the hints wouldn't fit.
     auto width = [&](const FontData& f, int gap) {
@@ -209,7 +236,7 @@ void drawHintBar(Canvas& c, const std::vector<std::pair<std::string, std::string
         static const std::pair<const char*, Btn> kBtns[] = {{"A", Btn::A},         {"B", Btn::B},         {"X", Btn::X},
                                                             {"Y", Btn::Y},         {"L1", Btn::L1},       {"R1", Btn::R1},
                                                             {"L2", Btn::L2},       {"R2", Btn::R2},       {"START", Btn::Start},
-                                                            {"SELECT", Btn::Select}, {"MENU", Btn::Menu}};
+                                                            {"SELECT", Btn::Select}, {"MENU", Btn::Menu},     {"KEY-NEGO", Btn::Nego}};
         for (const auto& kb : kBtns)
             if (hint.first == kb.first) hits::addButton(Rect{x0 - 3, y + 2, x - x0 + 6, h - 3}, kb.second);
         x += gap;
@@ -234,7 +261,9 @@ void drawMenu(Canvas& c, Rect r, const std::vector<MenuItem>& items, int selecte
         const int boxH = rowH <= 30 ? rowH - 1 : rowH - 6;  // (0.69.0: twelve Options rows - the detail line stays inside)
         bool sel = int(i) == selected;
         if (pick) hits::add(Rect{r.x, y, r.w, rowH - 4}, [pick, i]() { *pick = int(i); });  // the mouse (0.27.0)
-        if (sel) {
+        if (sel && holo::on()) {
+            holo::row(c, Rect{r.x, y, r.w, boxH});
+        } else if (sel) {
             float pulse = 0.5f + 0.5f * std::sin(float(now % 2000) / 2000.f * 6.2831853f);
             c.fillRoundRect(r.x, y, r.w, boxH, 8, theme::panelHi, 240);
             c.frameRoundRect(r.x, y, r.w, boxH, 8, mix(theme::goldDim, theme::gold, int(pulse * 255)), 2);

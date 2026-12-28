@@ -33,8 +33,11 @@
 #include "game/profile.h"
 #include "app/league_ui.h"
 #include "gfx/font.h"
+#include "gfx/look.h"
 #include "engine/data.h"
 #include "ui/hits.h"
+#include "ui/holo.h"
+#include "ui/menu_page.h"
 #include "ui/icons.h"
 #include "ui/map_view.h"
 #include "ui/motion.h"
@@ -47,6 +50,9 @@
 #include "app/title_ui.h"
 
 std::unique_ptr<Scene> makeGameScene(std::unique_ptr<GameSession> session);
+
+// (the PC interface revamp, shown to the owner in steps: which step this is; empty in a release)
+#define TI4_UI_PREVIEW ""
 
 namespace {
 
@@ -78,6 +84,15 @@ void titleBackdrop(Canvas& c, uint32_t now) {
     else if (hatredTitle()) titlehate::draw(c, now, 1.f, 1.f);
     else if (synthTitle()) titlesynth::draw(c, now, 1.f, 1.f);
     else drawSpaceBackground(c, true);
+    if (holo::on()) {  // (the PC interface: the deck's frame, thin, round every title-side screen)
+        const int ox = c.viewX(), vw = c.width();
+        const Rect clip = c.clip();
+        c.setView(0, c.fullWidth());
+        c.resetClip();
+        holo::deck(c, 7, 33, 8);
+        c.setView(ox, vw);
+        c.setClip(clip);
+    }
 }
 struct TitlePal {
     uint32_t fill, glow, frame, top, selFill, selA, selB, marker, label, labelSel, detail, detailSel;
@@ -93,6 +108,18 @@ const TitlePal& titlePal() {
                                  rgb(255, 196, 110), rgb(255, 214, 120), rgb(228, 202, 238), rgb(255, 246, 236), rgb(152, 118, 170), rgb(255, 204, 172)};
     static const TitlePal plate{rgb(6, 12, 34),    rgb(236, 190, 92), rgb(236, 190, 92),  rgb(150, 205, 255), rgb(18, 70, 110), rgb(60, 140, 190),
                                 rgb(120, 220, 255), rgb(120, 220, 255), rgb(222, 218, 244), rgb(255, 236, 196), rgb(132, 144, 186), rgb(160, 208, 250)};
+    if (holo::on()) {  // (the PC interface: every title-side window in the tileset's hologram light)
+        static TitlePal p;
+        static uint32_t was = 0;
+        const uint32_t t = holo::tint();
+        if (was != t) {
+            was = t;
+            const uint32_t ink = rgb(6, 12, 22), white = rgb(255, 255, 255);
+            p = TitlePal{mix(ink, t, 24), t, mix(ink, t, 150), mix(t, white, 80), mix(ink, t, 70), mix(ink, t, 170), t, t,
+                         rgb(212, 226, 240), white, rgb(159, 176, 195), mix(t, white, 120)};
+        }
+        return p;
+    }
     return classicTitle() ? plate : hatredTitle() ? blood : voidTitle() ? ember : synthTitle() ? sunset : neon;
 }
 // a see-through panel with glowing edges (fade 0..255 for the intro)
@@ -104,11 +131,19 @@ void neonPanel(Canvas& c, Rect r, int radius, int fade = 255) {
     c.hline(r.x + radius, r.x + r.w - radius - 1, r.y + 1, p.top, 150 * fade / 255);  // a highlight along the top
 }
 void titlePanel(Canvas& c, Rect r, int radius, int fade = 255) {
+    if (holo::on()) {
+        holo::glass(c, r, 1, 0, 236 * fade / 255);
+        return;
+    }
     if (artTitle()) neonPanel(c, r, radius, fade);
     else drawPanel(c, r, theme::panel, theme::border, radius, 235 * fade / 255);
 }
 // a chosen row on the Modules / Galactic events lists
 void selectedRow(Canvas& c, Rect r, int radius) {
+    if (holo::on()) {
+        holo::row(c, r);
+        return;
+    }
     if (artTitle()) {
         c.fillRoundRect(r.x, r.y, r.w, r.h, radius, titlePal().selFill, 150);
         c.frameRoundRect(r.x, r.y, r.w, r.h, radius, titlePal().selB, 1);
@@ -214,6 +249,8 @@ void simplisticIntro(Canvas& c, float pan, float sky) {
 
 class TitleScene : public Scene {
 public:
+    // the PC interface's menu: a click on the empty sky does nothing (it still skips the opening and closes the Credits)
+    bool bareClickIsA(float, float) const override { return !look::pc() || introState_ == 1 || credits_ || tutMenu_ >= 0 || tutAsk_; }
     void update(App& app, const Input& in, uint32_t now) override {
         if (!creditsTest_) {  // screen tests: open the Credits straight away
             creditsTest_ = true;
@@ -255,6 +292,26 @@ public:
         tutOpened_ = app.settings().getInt(tutorial::kOpenedKey, 0) != 0;
         // (0.91.49) the Rules, under the black hole: the mouse, or X
         rulesHover_ = m.active && mx >= 8.f && mx < 104.f && m.y >= 326.f && m.y < 428.f && !credits_ && tutMenu_ < 0 && !tutAsk_;
+        if (holo::on()) {  // (the plates at the right: whole-screen units)
+            auto over = [&](const Rect& b) { return m.active && b.w > 0 && m.x >= float(b.x) && m.x < float(b.x + b.w) && m.y >= float(b.y) && m.y < float(b.y + b.h); };
+            const bool free = !credits_ && tutMenu_ < 0 && !tutAsk_;
+            tutHover_ = free && over(deckTile_[0]);
+            rulesHover_ = free && over(deckTile_[1]);
+            creditsHover_ = free && over(deckTile_[2]);
+            if (tilesetWanted_ >= 0) {
+                if (retro::tilesetAvailable(tilesetWanted_) && tilesetWanted_ != retro::tileset()) {
+                    retro::setTileset(tilesetWanted_);
+                    app.settings().setInt("tileset", retro::tileset());
+                    app.settings().save();
+                    items_.clear();
+                    const int keep = sel_;
+                    buildItems();
+                    sel_ = keep;
+                    audio::play(audio::Sfx::Toggle);
+                }
+                tilesetWanted_ = -1;
+            }
+        }
         if (credits_) {
             if (in.pressed(Btn::A) || in.pressed(Btn::B) || in.pressed(Btn::Menu) || in.pressed(Btn::Start)) credits_ = false;
             return;
@@ -351,9 +408,27 @@ public:
             drawMarquee(c, now);
         }
         framed_ = true;
-        if (fade > 0) drawBlackHole(c, now, fade);
-        if (fade > 0) drawTutorialStar(c, now, fade);  // (0.91.45)
-        if (fade > 0) drawRulesCodex(c, now, fade);    // (0.91.49)
+        if (holo::on()) {  // (the PC interface: the Command deck, board MainMenu)
+            if (opening) {
+                drawName(c, t, 255 - std::min(255, fade * 2));
+                if (t > 1500 && fade == 0)
+                    drawTextAligned(c, FONT_XS, 0, 456, c.width(), Align::Center, "Press any button to skip", rgb(150, 160, 180),
+                                    int(90.f * intro::span(uint32_t(t), 1500, 800)));
+            }
+            if (fade > 0) drawDeck(c, now, fade);
+            return;
+        }
+        {
+            // (0.91.71, the owner: "the rules, credits, and tutorial for all menus clip into the 4:3 ratio, with rules hiding
+            // behind the tileset examples") on a wider screen they go to the screen's own corners, outside the 4:3 middle
+            const int lm = c.viewX(), rm = std::max(0, c.fullWidth() - c.viewX() - c.width());
+            const Rect old = c.clip();
+            c.setClip(Rect{-lm, 0, c.fullWidth(), c.height()});
+            if (fade > 0) drawBlackHole(c, now, fade, -lm);
+            if (fade > 0) drawTutorialStar(c, now, fade, rm);  // (0.91.45)
+            if (fade > 0) drawRulesCodex(c, now, fade, -lm);   // (0.91.49)
+            c.setClip(old);
+        }
         drawName(c, opening ? t : -2);
         drawTextAligned(c, FONT_MD, 0, 88, c.width(), Align::Center, "Fourth Edition \xC2\xB7 Prophecy of Kings", theme::text, fade);
         drawTextAligned(c, FONT_SM, 0, 110, c.width(), Align::Center,
@@ -387,9 +462,12 @@ public:
                     if (!std::strcmp(ti::kSystems[i].key, key)) return i;
                 return -1;
             };
+            // (0.91.71) on a 4:3 screen, where the Rules share the left side, a little smaller and higher - clear of it
+            const bool narrow = c.viewX() < 40;
+            const float y0 = narrow ? 182.f : 196.f, step = narrow ? 56.f : 62.f, r = narrow ? 30.f : 34.f;
             for (int k = 0; k < 3; ++k) {
-                MapView::drawTile(c, defOf(left[k]), 68.f, 196.f + 62.f * float(k), 34.f, now);
-                MapView::drawTile(c, defOf(right[k]), 572.f, 196.f + 62.f * float(k), 34.f, now);
+                MapView::drawTile(c, defOf(left[k]), 68.f, y0 + step * float(k), r, now);
+                MapView::drawTile(c, defOf(right[k]), 572.f, y0 + step * float(k), r, now);
             }
         }
         if (!error_.empty()) {
@@ -499,20 +577,21 @@ private:
     }
     // The name: Lazaxian letters coming one by one from the left, each phasing into its English letter a moment later; when the last has turned, the name flares and its underline grows (t = ms into the opening, -2 = done).
 public:  // (0.89.90: the trailer draws the opening name too - drawTitleOpeningName)
-    static void drawName(Canvas& c, int t) {
+    static void drawName(Canvas& c, int t, int nameA = 255) {
         using namespace intro;
         const std::string name = kName;
         const int y = 34, x0 = (c.width() - textWidth(FONT_XL, name)) / 2;
         const bool neon = artTitle();
         const uint32_t glowC = classicTitle() ? rgb(90, 170, 255) : hatredTitle() ? rgb(255, 40, 30) : voidTitle() ? rgb(255, 110, 50) : synthTitle() ? rgb(255, 120, 90) : rgb(255, 60, 200);
         auto english = [&](int x, const std::string& s, uint32_t col, int a) {
+            a = a * nameA / 255;
             if (neon)  // a neon glow round the gold (magenta; embers in Voidfall)
                 for (int k = 0; k < 4; ++k) drawText(c, FONT_XL, x + (k == 0 ? -1 : k == 1 ? 1 : 0), y + (k == 2 ? -1 : k == 3 ? 1 : 0), s, glowC, 55 * a / 255);
             drawText(c, FONT_XL, x, y, s, col, a);
         };
         // the underline and the emblems either side (they come with the flare)
         const float deco = t == -2 ? 1.f : t < 0 ? 0.f : span(uint32_t(t), revealAt(), 700);
-        if (deco > 0.f) {
+        if (deco > 0.f && nameA >= 255) {
             const int half = int(150.f * deco);
             c.fillRect(320 - half, 80, 2 * half, 1, neon ? (classicTitle() ? rgb(236, 190, 92) : hatredTitle() ? rgb(255, 60, 40) : voidTitle() ? rgb(255, 140, 70) : synthTitle() ? rgb(255, 160, 110) : rgb(255, 90, 210)) : theme::goldDim);
             icons::draw(c, "pok", 140, 70, 22, int(255.f * deco), theme::gold);
@@ -605,7 +684,7 @@ private:
 #endif
         items_.push_back({"Modules", "Expansions and add-ons in your next game"});
         ids_.push_back("modules");
-        items_.push_back({tilesetLabel(), "\xE2\x97\x80 \xE2\x96\xB6 Classic, Retrowave, Voidfall, Artificial or Cosmic Hatred"});
+        items_.push_back({tilesetLabel(), "\xE2\x97\x80 \xE2\x96\xB6 The look of the map and this screen"});
         ids_.push_back("tileset");
 #if defined(_WIN32) || defined(TI4_SDL2)
         items_.push_back({"Options", "Music, sounds, controls and screen"});
@@ -662,24 +741,24 @@ private:
         c.setClip(clip);
     }
     // ---- (0.91.45, owner 2026-12-19, the "3-Player Tutorial" doc) the Tutorial
-    void drawTutorialStar(Canvas& c, uint32_t now, int fade) const {
-        const float cx = 584.f, cy = 50.f;  // (the black hole's mirror: 640 - 56)
+    void drawTutorialStar(Canvas& c, uint32_t now, int fade, int dx = 0) const {
+        const float cx = 584.f + float(dx), cy = 50.f;  // (the black hole's mirror: 640 - 56; dx: a wider screen's right margin)
         tutstar::draw(c, cx, cy, now, tutHover_, !tutOpened_, fade);
         const float glow = tutOpened_ ? 0.f : 0.5f + 0.5f * std::sin(float(now % 2400U) / 2400.f * 6.2831853f);
         const uint32_t col = tutHover_ ? rgb(140, 230, 255)
                                        : rgb(120 + int(40.f * glow), 110 + int(110.f * glow), 150 + int(90.f * glow));
         drawTextAligned(c, FONT_SMB, int(cx) - 40, int(cy) + 30, 80, Align::Center, "Tutorial", col, fade);
         if (fade >= 255 && tutMenu_ < 0 && !tutAsk_)
-            hits::addAction(Rect{536, 4, 96, 100}, [this]() { tutClick_ = true; }, hits::Light::None);  // (its own glow)
+            hits::addAction(Rect{536 + dx, 4, 96, 100}, [this]() { tutClick_ = true; }, hits::Light::None);  // (its own glow)
     }
     // ---- (0.91.49, owner 2026-12-20: version A of the draft) the Rules: the holo-codex in the bottom-left corner
-    void drawRulesCodex(Canvas& c, uint32_t now, int fade) const {
-        const float cx = 56.f, cy = 380.f;  // (under the black hole, opposite the star's corner)
+    void drawRulesCodex(Canvas& c, uint32_t now, int fade, int dx = 0) const {
+        const float cx = 56.f + float(dx), cy = 380.f;  // (under the black hole, opposite the star's corner; dx: the left margin)
         rulescodex::draw(c, cx, cy, now, rulesHover_, fade);
         drawTextAligned(c, FONT_SMB, int(cx) - 40, int(cy) + 28, 80, Align::Center, "Rules",
                         rulesHover_ ? rgb(250, 215, 120) : rgb(120, 110, 150), fade);
         if (fade >= 255 && tutMenu_ < 0 && !tutAsk_)
-            hits::addAction(Rect{8, 326, 96, 102}, [this]() { rulesClick_ = true; }, hits::Light::None);  // (its own glow)
+            hits::addAction(Rect{8 + dx, 326, 96, 102}, [this]() { rulesClick_ = true; }, hits::Light::None);  // (its own glow)
     }
     // the star's buttons and windows; true when they took this frame's input
     bool tutorialUpdate(App& app, const Input& in) {
@@ -777,7 +856,7 @@ private:
                 drawTextAligned(c, FONT_SM, r.x, yy, r.w, Align::Center, l, theme::text);
                 yy += FONT_SM.lineHeight;
             }
-            drawTextAligned(c, FONT_XS, r.x, yy + 6, r.w, Align::Center, keyText("You can start it any time: the star in the top-right corner, or Y."),
+            drawTextAligned(c, FONT_XS, r.x, yy + 6, r.w, Align::Center, keyText("Start it any time: click the star at the top right, or press Y."),
                             theme::dim);
             drawHintBar(c, {{"A", "Start the tutorial"}, {"B", "Not now"}});
             return;
@@ -798,13 +877,245 @@ private:
         drawHintBar(c, {{"A", "Choose"}, {"B", "Back"}});
     }
 
+    // ---- (the PC interface revamp, board "Main menu - Command deck with Imperial holograms", owner 2026-12-24) the metal deck round
+    // the backdrop, the menu a hologram at the left, the Tutorial star, the rules codex and the Credits' black hole in a row at the
+    // right, the tilesets along the bottom. in: 0..255 while the opening ends (the deck slides in)
+    void drawDeck(Canvas& c, uint32_t now, int in) {
+        const int ox = c.viewX(), vw = c.width();
+        const Rect oldClip = c.clip();
+        c.setView(0, c.fullWidth());
+        c.resetClip();
+        const int oldHits = hits::origin();
+        hits::origin() = 0;
+        const int W = c.width();
+        const float e = float(in) / 255.f, ease = 1.f - (1.f - e) * (1.f - e);
+        const int up = int((1.f - ease) * 80.f);
+        // the frame (it closes in from the edges)
+        holo::deck(c, 34 - up / 2, 74 - up, std::max(2, 12 - up / 6));
+        if (in >= 255) {
+            const uint32_t m = holo::palette().metal, white = rgb(255, 255, 255);
+            c.fillRect(0, 410, W, 17, mix(m, white, 22));
+            c.fillRect(0, 418, W, 9, mix(m, rgb(8, 11, 16), 70));
+            c.hline(0, W - 1, 410, mix(m, white, 60));
+            c.hline(0, W - 1, 427, mix(m, white, 40));
+            // the top bar: the name in its colours, where you are, the track playing
+            brand(c, 34, 6);
+            const char* crumb = "Main command";
+            drawCaps(c, FONT_CAPB, W >= 760 ? (W - capsWidth(FONT_CAPB, crumb, 3.f)) / 2 : W - 34 - capsWidth(FONT_CAPB, crumb, 3.f), 9, crumb, holo::tintText(), 3.f);
+            const bool roomy = W >= 760;
+            const std::string track = !roomy ? std::string() : audio::musicPlaying() && audio::musicTrack() >= 0
+                                          ? std::string("\xE2\x99\xAA ") + audio::trackTitle(audio::musicTrack()) + " \xC2\xB7 Michael Keane" : std::string();
+            if (!roomy) {
+            } else if (track.empty()) {
+                // (the short one where the long one would run into "Main command": the Deck's width)
+                const char* meta = "Unofficial TI4 fan game \xC2\xB7 Beta " TI4_VERSION TI4_UI_PREVIEW;
+                if (W - 34 - capsWidth(FONT_CAP, meta, 1.2f) < (W + capsWidth(FONT_CAPB, crumb, 3.f)) / 2 + 12) meta = "Beta " TI4_VERSION TI4_UI_PREVIEW;
+                drawCaps(c, FONT_CAP, W - 34 - capsWidth(FONT_CAP, meta, 1.2f), 10, meta, theme::dim, 1.2f);
+            } else {
+                drawTextAligned(c, FONT_XS, W / 2, 10, W / 2 - 34, Align::Right, fitText(FONT_XS, track, W / 2 - 130), theme::dim);
+            }
+        }
+        // the menu
+        const int n = int(items_.size()), rowH = n > 8 ? 29 : n > 7 ? 32 : 34;
+        const Rect r{34, std::max(48, 226 - (n * rowH + 74) / 2), 258, n * rowH + 74};
+        {  // its light, up from the console
+            const float x0 = float(r.x + 30), x1 = float(r.x + r.w - 30), y0 = float(r.y + r.h), y1 = 412.f;
+            for (int k = 0; k < 6; ++k) {
+                const float a = float(k) / 6.f, b = float(k + 1) / 6.f, in0 = a * 46.f, in1 = b * 46.f;
+                const float xs[4] = {x0 - 24 + in0, x1 + 24 - in0, x1 + 24 - in1, x0 - 24 + in1};
+                const float ya = y0 + (y1 - y0) * a, yb = y0 + (y1 - y0) * b;
+                const float ys[4] = {ya, ya, yb, yb};
+                if (y1 > y0 + 2) c.fillPolygon(xs, ys, 4, holo::tint(), (14 + 12 * k) * in / 255);
+            }
+            c.fillRect(int(x0) + 22, 412, int(x1 - x0) - 44, 3, mix(holo::tint(), rgb(255, 255, 255), 70), in);
+        }
+        holo::glass(c, r, 2, 0, 214 * in / 255);
+        drawCaps(c, FONT_CAP, r.x + 24, r.y + 10, "Imperial command", holo::tintText(), 1.8f, in);
+        {
+            const float dx = float(r.x + 15), dy = float(r.y + 17);
+            c.line(dx - 4, dy, dx, dy - 4, holo::tint(), 1.f, in), c.line(dx, dy - 4, dx + 4, dy, holo::tint(), 1.f, in);
+            c.line(dx + 4, dy, dx, dy + 4, holo::tint(), 1.f, in), c.line(dx, dy + 4, dx - 4, dy, holo::tint(), 1.f, in);
+        }
+        holo::rule(c, r.x + 12, r.x + r.w - 12, r.y + 27, 60 * in / 255);
+        for (int i = 0; i < n; ++i) {
+            const Rect row{r.x + 10, r.y + 32 + i * rowH, r.w - 20, rowH - 3};
+            const bool sel = i == sel_;
+            if (in >= 255) hits::add(row, [this, i]() { sel_ = i; });
+            if (sel) holo::row(c, row, true, in);
+            const bool tiles = ids_[size_t(i)] == "tileset";
+            const std::string label = tiles ? std::string("Tileset") : items_[size_t(i)].label;
+            const int ty = row.y + (row.h - FONT_MDB.lineHeight) / 2;
+            drawCaps(c, FONT_MDB, row.x + 12, ty, label, sel ? rgb(255, 255, 255) : mix(holo::tint(), rgb(255, 255, 255), 175), 1.4f, in);
+            if (tiles) {
+                const std::string name = retro::tilesetName(retro::tileset());
+                const int nw = textWidth(FONT_SM, name), x1 = row.x + row.w - 10;
+                drawText(c, FONT_SM, x1 - nw - (sel ? 14 : 0), row.y + (row.h - FONT_SM.lineHeight) / 2, name, holo::tintText(), in);
+                if (sel) {
+                    drawText(c, FONT_XS, x1 - 9, row.y + (row.h - FONT_XS.lineHeight) / 2, "\xE2\x96\xB6", holo::tint(), in);
+                    drawText(c, FONT_XS, x1 - nw - 27, row.y + (row.h - FONT_XS.lineHeight) / 2, "\xE2\x97\x80", holo::tint(), in);
+                    if (in >= 255) {
+                        hits::addButton(Rect{x1 - 14, row.y, 18, row.h}, Btn::Right);
+                        hits::addButton(Rect{x1 - nw - 32, row.y, 18, row.h}, Btn::Left);
+                    }
+                }
+            } else if (sel) {
+                drawText(c, FONT_SMB, row.x + row.w - 16, row.y + (row.h - FONT_SMB.lineHeight) / 2, "\xE2\x96\xB6", holo::trim(), in);
+            }
+        }
+        // what the chosen one is, and the keys
+        const int fy = r.y + 32 + n * rowH + 2;
+        holo::rule(c, r.x + 12, r.x + r.w - 12, fy, 60 * in / 255);
+        std::string about = sel_ >= 0 && sel_ < n ? items_[size_t(sel_)].detail : "";
+        if (about.compare(0, 8, "\xE2\x97\x80 \xE2\x96\xB6 ") == 0) about = about.substr(8);
+        drawText(c, FONT_XS, r.x + 22, fy + 5, fitText(FONT_XS, about, r.w - 36), theme::text, in);
+        {
+            int x = r.x + 22;
+            const int ky = fy + 21;
+            if (in >= 255)
+                for (const auto& k : {std::pair<const char*, const char*>{"A", "open"}, {"MENU", "quit"}}) {
+                    const int kx = x;
+                    x += holo::key(c, x, ky, k.first) + 5;
+                    x += drawText(c, FONT_XS, x, ky, k.second, theme::dim) + 14;
+                    hits::addButton(Rect{kx - 2, ky - 2, x - kx - 8, 18}, k.first[0] == 'A' ? Btn::A : Btn::Menu);
+                }
+        }
+        if (in < 255) {
+            c.setView(ox, vw);
+            c.setClip(oldClip);
+            hits::origin() = oldHits;
+            return;
+        }
+        // the Tutorial, the Rules, the Credits: their own moving pictures
+        // (owner 2026-12-24: "moved to the top right of the screen with no bordered background" - the scene is free below them)
+        const int tw = std::min(92, (W - 366) / 3), th = 100, tx = W - 28 - 3 * tw, tyy = 40;  // (wide enough for the whole star)
+        const bool open = tutMenu_ < 0 && !tutAsk_ && !credits_;
+        for (int k = 0; k < 3; ++k) {
+            const Rect b{tx + k * tw, tyy, tw, th};
+            const bool hot = k == 0 ? tutHover_ : k == 1 ? rulesHover_ : creditsHover_;
+            const float cx = float(b.x) + float(b.w) / 2.f, cy = float(b.y) + (k == 1 ? 50.f : 43.f);
+            if (k == 0) tutstar::draw(c, cx, cy, now, tutHover_, !tutOpened_, 255);
+            else if (k == 1) rulescodex::draw(c, cx, cy, now, rulesHover_, 255);
+            else blackHoleAt(c, cx, cy, now, 255);
+            c.setClip(Rect{0, 0, W, c.height()});
+            static const char* const kName[3] = {"Tutorial", "Rules", "Credits"};
+            {
+                TextHalo halo;
+                const int nw = capsWidth(FONT_CAPB, kName[k], 1.4f), nx = b.x + (b.w - nw) / 2, ny = b.y + b.h - 17;
+                drawCaps(c, FONT_CAPB, nx, ny, kName[k], hot ? rgb(255, 255, 255) : mix(holo::tint(), rgb(255, 255, 255), 175), 1.4f);
+                if (hot) c.fillRect(nx, ny + 15, nw, 2, holo::trim());
+            }
+            deckTile_[k] = b;
+            if (open) hits::addAction(b, [this, k]() {
+                if (k == 0) tutClick_ = true;
+                else if (k == 1) rulesClick_ = true;
+                else credits_ = true;
+            }, hits::Light::None);  // (the icon lights up itself: no box)
+        }
+        // the medals earned in the Career, low over the planet
+        const std::vector<std::pair<std::string, uint32_t>> medals = profile::earnedEmblems();
+        if (!medals.empty()) {
+            c.setView((r.x + r.w + W - 20) / 2 - 320, 640);
+            leagueui::drawEmblemRow(c, 366, medals, now);
+            c.setView(0, W);
+        }
+        // the tilesets along the bottom: a click changes it; a few of its tiles while the row is chosen
+        {
+            int need = capsWidth(FONT_CAP, "Tileset", 1.6f) + 14;
+            for (int k = 0; k < kCycle; ++k) need += textWidth(FONT_XS, retro::tilesetName(kTilesetOrder[k])) + 20 + 6;
+            int x = (W - need) / 2;
+            const int y = 433;
+            x += drawCaps(c, FONT_CAP, x, y + 2, "Tileset", theme::dim, 1.6f) + 14;
+            for (int k = 0; k < kCycle; ++k) {
+                const int t = kTilesetOrder[k];
+                const Rect b{x, y, textWidth(FONT_XS, retro::tilesetName(t)) + 20, 17};
+                const bool on = retro::tileset() == t, there = retro::tilesetAvailable(t);
+                c.fillRect(b.x, b.y, b.w, b.h, on ? mix(rgb(12, 22, 34), holo::tint(), 72) : rgb(18, 24, 32));
+                c.frameRect(b.x, b.y, b.w, b.h, on ? holo::tint() : rgb(51, 64, 79), 1);
+                drawTextAligned(c, FONT_XS, b.x, b.y + 1, b.w, Align::Center, retro::tilesetName(t), on ? rgb(255, 255, 255) : there ? rgb(185, 196, 210) : theme::faint);
+                if (there && open) hits::addAction(b, [this, t]() { tilesetWanted_ = t; });
+                x += b.w + 6;
+            }
+        }
+        if (sel_ < int(ids_.size()) && ids_[size_t(sel_)] == "tileset") {
+            static const char* const keys[] = {"18", "42", "36", "39", "43", "26", "41"};
+            // (owner 2026-12-27: they covered the Tutorial, the Rules and the Credits - between those and the medals now)
+            const float R = 40.f, cx = float(r.x + r.w + W - 20) / 2.f, cy = 249.f;
+            static const float kx[7] = {0.f, 1.5f, 1.5f, 0.f, -1.5f, -1.5f, 0.f}, ky[7] = {0.f, -0.866f, 0.866f, 1.732f, 0.866f, -0.866f, -1.732f};
+            for (int k = 0; k < 7; ++k)
+                for (int i = 0; i < ti::kSystemCount; ++i)
+                    if (!std::strcmp(ti::kSystems[i].key, keys[k])) {
+                        MapView::drawTile(c, i, cx + kx[k] * R, cy + ky[k] * R, R, now);
+                        break;
+                    }
+        }
+        // the words that must be there
+        if (W < 700) {  // (4:3: one under the other)
+            drawTextAligned(c, FONT_XS, 0, 451, W, Align::Center, "Version " TI4_VERSION TI4_UI_PREVIEW " \xC2\xB7 Unofficial Fan Project of Twilight Imperium", theme::dim);
+            drawTextAligned(c, FONT_XS, 0, 464, W, Align::Center, "Not affiliated with or endorsed by Asmodee or Fantasy Flight Games", theme::dim);
+        } else {
+            drawText(c, FONT_XS, 34, 456, "Version " TI4_VERSION TI4_UI_PREVIEW " \xC2\xB7 Unofficial Fan Project of Twilight Imperium", theme::dim);
+            drawTextAligned(c, FONT_XS, 0, 456, W - 34, Align::Right, "Not affiliated with or endorsed by Asmodee or Fantasy Flight Games", theme::dim);
+        }
+        // messages: an error, the profile brought over, a crash report
+        std::string msg = error_;
+        uint32_t col = theme::red;
+        static uint32_t importShownFrom = 0;
+        if (!importShownFrom) importShownFrom = now ? now : 1;
+        if (!bugreport::crashFolder().empty())
+            msg = "The game closed unexpectedly last time. A crash report was saved in the folder " + bugreport::crashFolder() + " (next to the game) - please send it.";
+        else if (msg.empty() && paths::importedCount() > 0 && now - importShownFrom < 60000)
+            msg = "Your profile, settings and saved game were brought over from " + paths::importedFrom() + ". They now live in " + paths::shownDir() +
+                  " - every new version finds them there.", col = theme::gold;
+        if (!msg.empty()) {
+            const int mw = std::min(420, W - r.x - r.w - 60);
+            const std::vector<std::string> lines = wrapText(FONT_SM, msg, mw - 24);
+            const Rect mr{W - 34 - mw, 144, mw, int(lines.size()) * 15 + 16};
+            holo::glass(c, mr, 1, col, 244);
+            int y = mr.y + 8;
+            for (const std::string& l : lines) {
+                drawText(c, FONT_SM, mr.x + 12, y, l, col);
+                y += 15;
+            }
+        }
+        c.setView(ox, vw);
+        c.setClip(oldClip);
+        hits::origin() = oldHits;
+        if (credits_) drawCredits(c, now);
+        if (tutMenu_ >= 0 || tutAsk_) drawTutorialWindow(c, now);
+    }
+    // FALLEN IMPERIUM, #ee5011 at the top of the letters blending to #fad41f at the bottom (owner: "A smooth")
+    static void brand(Canvas& c, int x, int y) {
+        const std::string name = "Fallen Imperium";
+        const Rect clip = c.clip();
+        const int w = capsWidth(FONT_LG, name, 2.6f) + 4;
+        const float top = float(y) + 4.f, span = 16.f;
+        const int bands = 16;
+        for (int k = 0; k < bands; ++k) {
+            const int y0 = int(top + span * float(k) / bands), y1 = int(top + span * float(k + 1) / bands);
+            const Rect band{x - 2, k == 0 ? y : y0, w, k == 0 ? y1 - y : k == bands - 1 ? 30 - y0 + y : y1 - y0};
+            if (band.h <= 0) continue;
+            c.setClip(band);
+            drawCaps(c, FONT_LG, x, y, name, mix(rgb(238, 80, 17), rgb(250, 212, 31), 255 * k / (bands - 1)), 2.6f);
+        }
+        c.setClip(clip);
+    }
+    Rect deckTile_[3] = {};
+    mutable int tilesetWanted_ = -1;
+
     // The Credits black hole (0.28.0): a dark heart, a turning ring of neon dust, a glow when the mouse is on it.
     // (0.59.70: fade < 255 while the opening's menu fades in)
-    void drawBlackHole(Canvas& c, uint32_t now, int fade = 255) const {
-        const float cx = 56.f, cy = 50.f;
+    void drawBlackHole(Canvas& c, uint32_t now, int fade = 255, int dx = 0) const {
+        const float cx = 56.f + float(dx), cy = 50.f;  // (dx: a wider screen's left margin)
+        blackHoleAt(c, cx, cy, now, fade);
+        drawTextAligned(c, FONT_SMB, int(cx) - 40, int(cy) + 30, 80, Align::Center, "Credits",
+                        creditsHover_ ? rgb(255, 140, 230) : rgb(120, 110, 150), fade);
+        if (fade >= 255) hits::addAction(Rect{8 + dx, 4, 96, 100}, [this]() { credits_ = true; }, hits::Light::None);  // (its own glow)
+    }
+    void blackHoleAt(Canvas& c, float cx, float cy, uint32_t now, int fade) const {
         const float t = float(now % 12000u) / 12000.f * 6.2831853f;
         auto f = [fade](int a) { return a * fade / 255; };
-        if (creditsHover_) c.fillCircle(cx, cy, 46.f, rgb(255, 60, 200), f(40));
+        if (creditsHover_)  // (a soft light, not a disc)
+            for (int k = 0; k < 8; ++k) c.fillCircle(cx, cy, 46.f - 4.f * float(k), rgb(255, 60, 200), f(9));
         for (int i = 0; i < 90; ++i) {  // the accretion disc, flattened, two colours
             const float a = t * (i % 3 == 0 ? 1.4f : 1.f) + float(i) * 0.0698f * 1.0f;
             const float rr = 22.f + float((i * 37) % 17);
@@ -822,14 +1133,14 @@ private:
             const float rr = 22.f + float((i * 37) % 17);
             c.fillRect(int(cx + std::cos(a) * rr), int(cy + std::sin(a) * rr * 0.42f), 2, 2, i % 2 ? rgb(255, 70, 210) : rgb(70, 220, 255), f(230));
         }
-        drawTextAligned(c, FONT_SMB, int(cx) - 40, int(cy) + 30, 80, Align::Center, "Credits",
-                        creditsHover_ ? rgb(255, 140, 230) : rgb(120, 110, 150), fade);
-        if (fade >= 255) hits::addAction(Rect{8, 4, 96, 100}, [this]() { credits_ = true; }, hits::Light::None);  // (its own glow)
     }
     static void drawCredits(Canvas& c, uint32_t now) {
         backdrops::drawCredits(c, now);  // 0.30.0 (owner): darker, a starscape rolling left, ships in hyperspace
-        drawTextAligned(c, FONT_XL, 0, 28, 640, Align::Center, "Credits", theme::gold);
-        c.fillRect(220, 70, 200, 1, theme::goldDim);
+        const bool pc = holo::on();
+        if (!pc) {
+            drawTextAligned(c, FONT_XL, 0, 28, 640, Align::Center, "Credits", theme::gold);
+            c.fillRect(220, 70, 200, 1, theme::goldDim);
+        }
         // (0.89.93, owner 2026-11-28: Mobius and Caco "under 'Card Art Design'. Credits seems to be crowded as well, so go ahead and
         // rearrange it as you see fit") grouped under headings, two columns. Earlier notes kept: 0.81.0 Absol's Agendas; 0.82.0 / 0.82.4
         // Monuments+ as its rulebook credits it (design Cacotopos, after Blarknob's original Monuments); 0.83.0 Blue Reverie (its
@@ -861,10 +1172,11 @@ private:
              {{"Fantasy Flight Games", "Classic tileset art \xC2\xA9 Fantasy Flight Games \xC2\xB7 supplied by Async \xC2\xB7 redesigned by Warchem"}}},
         };
         auto column = [&](const Section* secs, int n, int x, int w) {
-            int y = 84;
+            int y = pc ? 58 : 84;
             for (int i = 0; i < n; ++i) {
-                drawText(c, FONT_SMB, x, y, secs[i].head, theme::gold);
-                c.fillRect(x, y + 17, std::min(w, textWidth(FONT_SMB, secs[i].head) + 30), 1, theme::goldDim, 160);
+                if (pc) holo::label(c, x, y + 1, secs[i].head);
+                else drawText(c, FONT_SMB, x, y, secs[i].head, theme::gold);
+                if (!pc) c.fillRect(x, y + 17, std::min(w, textWidth(FONT_SMB, secs[i].head) + 30), 1, theme::goldDim, 160);
                 y += 23;
                 for (const Entry& e : secs[i].who) {
                     const FontData& nf = textWidth(FONT_MDB, e.name) <= w ? FONT_MDB : FONT_SMB;  // (a long name: a size smaller)
@@ -880,6 +1192,21 @@ private:
             }
             return y;
         };
+        if (pc) {  // (the PC interface, board Credits)
+            menupage::Page pg(c, "Credits");
+            const Rect in = pg.panel(700);
+            const int cw = (in.w - 28) / 2;
+            column(left, int(sizeof left / sizeof left[0]), in.x + 4, cw);
+            column(right, int(sizeof right / sizeof right[0]), in.x + 28 + cw, cw);
+            int fy = in.y + in.h - 46;
+            holo::rule(c, in.x, in.x + in.w, fy - 6);
+            fy = menupage::words(c, FONT_XS, in.x + 4, fy, in.w - 8,
+                                 "Fallen Imperium is an unofficial fan project. It is not affiliated with, endorsed or sponsored by Asmodee or Fantasy "
+                                 "Flight Games. Twilight Imperium is a trademark of Fantasy Flight Games.", theme::dim, 0, 14);
+            drawText(c, FONT_XS, in.x + 4, fy + 3, "Letters: Oxanium and Barlow Semi Condensed, SIL Open Font License", theme::faint);
+            pg.hints({{"B", "Close"}});
+            return;
+        }
         const int yl = column(left, int(sizeof left / sizeof left[0]), 44, 268);
         const int yr = column(right, int(sizeof right / sizeof right[0]), 340, 262);
         const int y = std::max({yl, yr, 380});
@@ -888,6 +1215,8 @@ private:
                         "Fallen Imperium is an unofficial fan project. It is not affiliated with, endorsed or sponsored by", theme::dim);
         drawTextAligned(c, FONT_XS, 0, y + 13, 640, Align::Center,
                         "Asmodee or Fantasy Flight Games. Twilight Imperium is a trademark of Fantasy Flight Games.", theme::dim);
+        if (look::pc() && y + 26 <= 432)
+            drawTextAligned(c, FONT_XS, 0, y + 28, 640, Align::Center, "Letters: Oxanium and Barlow Semi Condensed, SIL Open Font License", theme::faint);
         drawTextAligned(c, FONT_XS, 0, 446, 640, Align::Center, "Click or press any button to close", theme::faint);
     }
 
@@ -952,9 +1281,78 @@ public:
         apply(app, tabs_[size_t(tab_)].rows[size_t(sel_)].id, dir);
     }
     bool animating() const override { return true; }
+    // (the PC interface, board Options) the tabs, a row for each setting, the chosen one's words at the foot
+    void drawPc(Canvas& c) {
+        menupage::Page pg(c, "Options", "Back to menu");
+        const Rect r = pg.panel(600);
+        const Tab& T = tabs_[size_t(tab_)];
+        std::vector<std::string> names;
+        for (const Tab& t : tabs_) names.push_back(t.name);
+        menupage::tabs(c, r.x, r.y, names, tab_, [this](int i) { pickTab_ = i; }, sel_ == -1);
+        drawText(c, FONT_SM, r.x, r.y + 30, fitText(FONT_SM, T.about, r.w), theme::dim);
+        const int n = int(T.rows.size()), rh = 36;
+        for (int i = 0; i < n; ++i) {
+            const Row& row = T.rows[size_t(i)];
+            const Rect rr{r.x, r.y + 54 + i * (rh + 3), r.w, rh};
+            const bool sel = sel_ == i;
+            hits::add(rr, [this, i] { sel_ = i; });
+            if (sel) holo::row(c, rr);
+            else holo::rule(c, rr.x, rr.x + rr.w, rr.y + rr.h + 1, 34);
+            glyph(c, row.id, float(rr.x + 20), float(rr.y + rr.h / 2), sel ? holo::tint() : theme::dim);
+            drawText(c, FONT_MDB, rr.x + 42, rr.y + (rr.h - FONT_MDB.lineHeight) / 2, row.label, sel ? theme::text : rgb(205, 214, 226));
+            const int vy = rr.y + (rr.h - 22) / 2;
+            if (row.kind == kVolume) {
+                const int bx = rr.x + rr.w - 24 - 100;
+                drawTextAligned(c, FONT_SMB, bx - 44, vy + 3, 34, Align::Right, row.vol ? std::to_string(row.vol) : std::string("Off"), theme::text);
+                for (int k = 0; k < 10; ++k) c.fillRect(bx + k * 10, vy + 6, 8, 11, k < row.vol ? holo::tint() : theme::border, k < row.vol ? 255 : 150);
+                if (sel) {
+                    drawText(c, FONT_SM, bx - 62, vy + 3, "\xE2\x97\x80", holo::tint());
+                    drawText(c, FONT_SM, rr.x + rr.w - 16, vy + 3, "\xE2\x96\xB6", holo::tint());
+                    hits::addButton(Rect{bx - 70, rr.y, 26, rr.h}, Btn::Left);
+                    hits::addButton(Rect{rr.x + rr.w - 24, rr.y, 24, rr.h}, Btn::Right);
+                }
+                continue;
+            }
+            const bool cyc = row.kind == kCycle;
+            const int vw = textWidth(FONT_SMB, row.value) + (cyc && sel ? 52 : 24), vx = rr.x + rr.w - 8 - vw;
+            holo::button(c, Rect{vx, vy, vw, 22}, "", "", sel ? holo::Btn_::On : holo::Btn_::Plain);
+            drawTextAligned(c, FONT_SMB, vx, vy + (22 - FONT_SMB.lineHeight) / 2, vw, Align::Center, row.value, cyc ? holo::tintText() : theme::text);
+            if (cyc && sel) {
+                drawText(c, FONT_SM, vx + 7, vy + 3, "\xE2\x97\x80", holo::tint());
+                drawText(c, FONT_SM, vx + vw - 16, vy + 3, "\xE2\x96\xB6", holo::tint());
+                hits::addButton(Rect{vx, rr.y, 24, rr.h}, Btn::Left);
+                hits::addButton(Rect{vx + vw - 24, rr.y, 24, rr.h}, Btn::Right);
+            }
+        }
+        // the chosen one explained, and Done
+        const Rect box{r.x, r.y + r.h - 96, r.w - 132, 96};
+        const bool made = !report_.empty() && sel_ >= 0 && sel_ < n && T.rows[size_t(sel_)].id == "report";
+        c.fillRect(box.x, box.y, box.w, box.h, rgb(6, 12, 20), 190);
+        c.frameRect(box.x, box.y, box.w, box.h, made ? theme::green : theme::border, 1, 200);
+        std::string head = T.name, text = T.about;
+        if (sel_ >= 0 && sel_ < n) head = T.rows[size_t(sel_)].label, text = T.rows[size_t(sel_)].explain;
+        else if (sel_ == n) head = "Done", text = "Back to the title screen. Every setting is saved as you change it.";
+        drawText(c, FONT_SMB, box.x + 12, box.y + 7, head, made ? theme::green : holo::tintText());
+        const bool longText = wrapText(FONT_SM, text, box.w - 24).size() > 4;
+        menupage::words(c, longText ? FONT_XS : FONT_SM, box.x + 12, box.y + 26, box.w - 24, text, rgb(200, 212, 226), longText ? 5 : 4, longText ? 13 : 16);
+        const Rect d{r.x + r.w - 120, r.y + r.h - 34, 120, 34};
+        hits::add(d, [this, n] { sel_ = n; });
+        holo::button(c, d, "Done", sel_ == n ? "A" : "", holo::Btn_::Primary, true);
+        if (sel_ == n) c.frameRect(d.x - 3, d.y - 3, d.w + 6, d.h + 6, holo::tint(), 1);
+        std::string what = "Change";
+        if (sel_ == -1) what = "Choose";
+        else if (sel_ == n) what = "Done";
+        else if (T.rows[size_t(sel_)].kind == kOpens) what = "Open";
+        else if (T.rows[size_t(sel_)].kind == kAction) what = T.rows[size_t(sel_)].value;
+        pg.hints({{"L1/R1", "Tabs"}, {"\xE2\x86\x91\xE2\x86\x93", "Choose"}, {"\xE2\x97\x80\xE2\x96\xB6", sel_ == -1 ? "Tab" : "Change"}, {"A", what}, {"B", "Back"}});
+    }
     void draw(App& app, Canvas& c, uint32_t now) override {
         build(app);
         titleBackdrop(c, now);
+        if (holo::on()) {
+            drawPc(c);
+            return;
+        }
         const bool neon = artTitle();
         const TitlePal& pal = titlePal();
         const uint32_t acc = neon ? pal.marker : theme::gold, accDim = neon ? pal.selA : theme::goldDim;
@@ -1299,9 +1697,9 @@ private:
             Tab t{"Game", "Your turns, how the computer players treat you, and the testing switch.", {}};
             const bool et = st.getInt("end_turn_step", 1) != 0;  // 0.91.0 (owner's plan, Step 1): on by default
             t.rows.push_back(row("endturn", "End-of-turn step", et ? "On" : "Off",
-                                 et ? "On: your turn ends when you choose End turn - first you can still negotiate, or take back your "
-                                      "last step (B). (Games started before 0.91.0 end turns as they did.)"
-                                    : "Off: your turn ends as soon as your action is done, as before 0.91.0."));
+                                 et ? keyText("On: your turn ends when you choose End turn - first you can still negotiate, or take back your "
+                                              "last step (press B). (Games started before 0.91.0 end turns as they did.)")
+                                    : std::string("Off: your turn ends as soon as your action is done, as before 0.91.0.")));
             {  // (0.91.47, owner 2026-12-19: "Since your last turn" - off unless you continue a game, adjustable here)
                 static const char* const kVal[4] = {"Never", "When you continue", "When it concerns you", "Every turn"};
                 static const char* const kWhy[4] = {
@@ -1419,9 +1817,81 @@ public:
     // while waiting for a key, nothing else reads the buttons (the key may be Space or Backspace)
     bool wantsAllButtons() const override { return capture_ >= 0; }
     bool animating() const override { return true; }
+    // (the PC interface, board Key bindings) every action with its keys drawn as keys; the mouse beside them (under them at 4:3)
+    void drawPc(Canvas& c, uint32_t now) {
+        menupage::Page pg(c, "Options \xC2\xB7 Key bindings");
+        const Rect r = pg.panel(812);
+        const bool wide = r.w >= 700;
+        const int lw = wide ? r.w - 236 : r.w, c1 = r.x + 8, c2 = r.x + (wide ? 196 : 206), c3 = r.x + lw - (wide ? 132 : 128);
+        holo::label(c, c1, r.y, "Action", true);
+        holo::label(c, c2, r.y, "Keyboard", true);
+        holo::label(c, c3, r.y, "Controller", true);
+        const int top = r.y + 17, rowH = wide ? 14 : 13;
+        int y = top;
+        for (int i = 0; i <= kRows; ++i) {
+            if (i == 5 || i == 9 || i == 20 || i == kRows) y += wide ? 5 : 3;
+            const bool sel = i == sel_;
+            if (i == kRows) {
+                const Rect b = wide ? Rect{r.x + lw + 20, r.y + r.h - 28, r.w - lw - 20, 28} : Rect{r.x + r.w - 130, r.y + r.h - 26, 130, 26};
+                holo::button(c, b, "Back to the defaults", "", sel ? holo::Btn_::On : holo::Btn_::Plain);
+                if (sel) c.frameRect(b.x - 2, b.y - 2, b.w + 4, b.h + 4, holo::trim(), 1);
+                if (capture_ < 0) hits::add(b, [this, i]() { sel_ = i; });
+                if (wide && !keymap::isDefault()) drawText(c, FONT_XS, b.x, b.y - 17, "Some keys are changed.", theme::dim);
+                continue;
+            }
+            const Rect row{r.x, y, lw, rowH};
+            if (sel) holo::row(c, row);
+            if (capture_ < 0) hits::add(row, [this, i]() { sel_ = i; });
+            const int act = kOrder[i], ty = y + (rowH - FONT_SM.lineHeight) / 2;
+            drawText(c, FONT_SM, c1, ty, keymap::actName(act), sel ? theme::text : rgb(200, 212, 226));
+            if (capture_ == i) {
+                const bool on = ((now - captureSince_) / 450U) % 2U == 0U;
+                drawText(c, FONT_SMB, c2, ty, on ? "Press a key..." : "", holo::trim());
+                drawText(c, FONT_XS, c2 + 100, ty + 2, act == keymap::Menu ? "(right click: keep it)" : "(Esc: keep it)", theme::dim);
+            } else {
+                drawText(c, FONT_SMB, c2, ty, fitText(FONT_SMB, keymap::allKeys(act), c3 - c2 - 10), holo::tintText());
+            }
+            drawText(c, FONT_SM, c3, ty, fitText(FONT_SM, kPad[i], r.x + lw - c3), theme::dim);
+            y += rowH;
+        }
+        // the mouse, which isn't bound
+        static const char* const kMouse[6][2] = {{"Left click", "choose, open"}, {"Right click", "back"}, {"Right drag", "move the map"},
+                                                 {"Wheel", "zoom, scroll lists"}, {"Number keys", "type numbers"}, {"F11, Alt+Enter", "full screen"}};
+        if (wide) {
+            const int mx = r.x + lw + 20, mw = r.x + r.w - mx;
+            c.vline(r.x + lw + 9, r.y, r.y + r.h, theme::border, 160);
+            holo::label(c, mx, r.y, "Mouse", true);
+            int my = r.y + 20;
+            for (const auto& m : kMouse) {
+                drawText(c, FONT_SM, mx, my, m[0], rgb(200, 212, 226));
+                drawTextAligned(c, FONT_SM, mx, my, mw, Align::Right, m[1], theme::dim);
+                holo::rule(c, mx, mx + mw, my + 19, 34);
+                my += 24;
+            }
+            my = menupage::words(c, FONT_XS, mx, my + 4, mw, "Edge scrolling is in Options > Controls.", theme::dim, 0, 13);
+            holo::label(c, mx, my + 12, "How to change a key");
+            menupage::words(c, FONT_SM, mx, my + 30, mw, keyText("Choose a row, press A or click it, then press the key you want. An action that had the key gets this one's old key."), theme::dim, 0, 16);
+        } else {
+            menupage::words(c, FONT_XS, r.x, r.y + r.h - 27, r.w - 144, "Mouse: left click = choose, right click = back, right drag = move the map, wheel = zoom and scroll. F11 or Alt+Enter: full screen. "
+                                                                        "Number keys type numbers.", theme::dim, 2, 13);
+        }
+        if (!note_.empty() && int32_t(noteUntil_ - now) > 0) {
+            const std::string s = fitText(FONT_SMB, note_, r.w - 40);
+            const int w = textWidth(FONT_SMB, s) + 28;
+            const Rect n{(pg.W - w) / 2, r.y + r.h - 28, w, 26};
+            holo::glass(c, n, 2, noteBad_ ? theme::red : theme::green, 250);
+            drawTextAligned(c, FONT_SMB, n.x, n.y + 6, n.w, Align::Center, s, noteBad_ ? rgb(255, 150, 140) : rgb(150, 236, 170));
+        }
+        if (capture_ >= 0) drawTextAligned(c, FONT_SM, 0, c.height() - 27, pg.W, Align::Center, "Press the key you want for " + std::string(keymap::actName(kOrder[capture_])), theme::text);
+        else pg.hints({{"\xE2\x86\x91\xE2\x86\x93", "Choose"}, {"A", "Change key"}, {"B", "Back"}});
+    }
     void draw(App&, Canvas& c, uint32_t now) override {
         now_ = now;
         titleBackdrop(c, now);
+        if (holo::on()) {
+            drawPc(c, now);
+            return;
+        }
         drawTextAligned(c, FONT_LG, 0, 8, c.width(), Align::Center, "Controls and key bindings", theme::gold);
         const Rect r{12, 36, 616, 412};
         titlePanel(c, r, 12);
@@ -1433,9 +1903,9 @@ public:
         drawText(c, FONT_SMB, c1, r.y + 6, "Action", gold);
         drawText(c, FONT_SMB, c2, r.y + 6, "Keyboard (choose to change)", gold);
         drawText(c, FONT_SMB, c3, r.y + 6, "Controller", gold);
-        const int rowH = 15, top = r.y + 26;
+        const int rowH = 14, top = r.y + 23;
         for (int i = 0; i <= kRows; ++i) {
-            const int y = top + i * rowH + (i == kRows ? 6 : 0) + (i >= 5 ? 4 : 0) + (i >= 9 ? 4 : 0);
+            const int y = top + i * rowH + (i == kRows ? 3 : 0) + (i >= 5 ? 3 : 0) + (i >= 9 ? 3 : 0) + (i >= 20 ? 3 : 0);
             const Rect row{r.x + 6, y - 1, r.w - 12, rowH};
             const bool sel = i == sel_;
             if (sel) {
@@ -1465,12 +1935,12 @@ public:
             drawText(c, FONT_SM, c3, y, kPad[i], padCol);
         }
         // the mouse, which isn't bound
-        const int fy = r.y + r.h - 44;
+        const int fy = r.y + r.h - 38;
         c.fillRect(r.x + 10, fy - 6, r.w - 20, 1, neon ? pal.frame : theme::border, 160);
         drawText(c, FONT_XS, c1, fy, "Mouse: point at a tile or row, left click = choose (A), right click = back (B), right drag moves the map,", dim);
         drawText(c, FONT_XS, c1, fy + 12, "the wheel zooms. Edge scrolling is in Options. F11 or Alt+Enter: full screen. Number keys type numbers.", dim);
         if (!note_.empty() && int32_t(noteUntil_ - now) > 0)
-            drawTextAligned(c, FONT_SMB, r.x, r.y + r.h - 18, r.w, Align::Center, fitText(FONT_SMB, note_, r.w - 20),
+            drawTextAligned(c, FONT_SMB, r.x, r.y + r.h - 14, r.w, Align::Center, fitText(FONT_SMB, note_, r.w - 20),
                             noteBad_ ? rgb(255, 120, 110) : rgb(140, 230, 160));
         if (capture_ >= 0) {
             drawHintBar(c, {});
@@ -1481,16 +1951,17 @@ public:
     }
 
 private:
-    static constexpr int kRows = 20;
+    static constexpr int kRows = 23;
     // the rows' order: the camera, the cursor, then the buttons
     static constexpr int kOrder[kRows] = {keymap::CamUp,  keymap::CamDown, keymap::CamLeft, keymap::CamRight, keymap::CamFast,
                                          keymap::Up,     keymap::Down,    keymap::Left,    keymap::Right,    keymap::A,
                                          keymap::B,      keymap::L1,      keymap::R1,      keymap::Start,    keymap::Menu,
-                                         keymap::R2,     keymap::L2,      keymap::X,       keymap::Y,        keymap::Select};
+                                         keymap::R2,     keymap::L2,      keymap::X,       keymap::Y,        keymap::Select,
+                                         keymap::Nego,   keymap::Sheet,   keymap::Rules};
     static constexpr const char* kPad[kRows] = {"Right stick", "Right stick", "Right stick", "Right stick", "-",
                                                 "D-pad / left stick", "D-pad / left stick", "D-pad / left stick", "D-pad / left stick", "A",
                                                 "B", "L1 (LB)", "R1 (RB)", "View (Start)", "Menu",
-                                                "Right trigger", "Left trigger", "X", "Y", "Click a stick"};
+                                                "Right trigger", "Left trigger", "X", "Y", "Click a stick", "-", "-", "-"};
     void note(const std::string& s, bool bad) {
         note_ = s;
         noteBad_ = bad;
@@ -1573,9 +2044,16 @@ public:
     void draw(App&, Canvas& c, uint32_t now) override {
         now_ = now;
         titleBackdrop(c, now);
-        drawTextAligned(c, FONT_LG, 0, 10, c.width(), Align::Center, "Music player", theme::gold);
-        const Rect r{12, 40, 616, 404};
-        titlePanel(c, r, 12);
+        std::unique_ptr<menupage::Page> pg;
+        Rect r{12, 40, 616, 404};
+        if (holo::on()) {
+            pg.reset(new menupage::Page(c, "Options \xC2\xB7 Music player"));
+            const Rect in = pg->panel(700);
+            r = Rect{in.x - 10, in.y - 8, in.w + 20, in.h + 16};
+        } else {
+            drawTextAligned(c, FONT_LG, 0, 10, c.width(), Align::Center, "Music player", theme::gold);
+            titlePanel(c, r, 12);
+        }
         const TitlePal& pal = titlePal();
         const bool neon = artTitle();
         const uint32_t ink = neon ? pal.label : theme::text, inkSel = neon ? pal.labelSel : theme::text;
@@ -1639,8 +2117,11 @@ public:
             const bool on = audio::trackOn(t);
             const bool counts = std::find(list.begin(), list.end(), t) != list.end();
             const Rect box{rr.x + 8, y + 3, 12, 12};
-            c.frameRect(box.x, box.y, box.w, box.h, sel ? gold : dim, 1);
-            if (on) c.fillRect(box.x + 3, box.y + 3, 6, 6, counts ? theme::green : dim);
+            if (holo::on()) menupage::tick(c, rr.x + 7, y + 2, on, counts);
+            else {
+                c.frameRect(box.x, box.y, box.w, box.h, sel ? gold : dim, 1);
+                if (on) c.fillRect(box.x + 3, box.y + 3, 6, 6, counts ? theme::green : dim);
+            }
             const bool here = playing == t;
             std::string title = (here ? "\xE2\x99\xAA " : "") + audio::trackTitle(t);
             const std::string by = audio::trackAlbum(t);
@@ -1649,8 +2130,9 @@ public:
             drawText(c, FONT_SM, tx, y + 3, fitText(FONT_SM, title, titleW), here ? gold : on ? (sel ? inkSel : ink) : dim);
             if (!by.empty()) drawText(c, FONT_XS, tx + titleW + 10, y + 5, fitText(FONT_XS, by, lw - titleW - 10), dim);
             const Rect play{rr.x + rr.w - 44, y + 1, 40, rowH - 3};
-            drawPanel(c, play, here ? rgb(60, 48, 20) : rgb(20, 26, 46), here ? theme::gold : theme::border, 4, 220);
-            drawTextAligned(c, FONT_XS, play.x, play.y + 2, play.w, Align::Center, here ? "Stop" : "Listen", here ? theme::gold : theme::text);
+            if (holo::on()) holo::button(c, play, "", "", here ? holo::Btn_::On : holo::Btn_::Plain);
+            else drawPanel(c, play, here ? rgb(60, 48, 20) : rgb(20, 26, 46), here ? theme::gold : theme::border, 4, 220);
+            drawTextAligned(c, FONT_XS, play.x, play.y + (holo::on() ? (play.h - FONT_XS.lineHeight) / 2 : 2), play.w, Align::Center, here ? "Stop" : "Listen", here ? theme::gold : theme::text);
             hits::addAction(play, [this, idx] { listen_ = idx; });
         }
         if (scroll_ > 0) drawTextAligned(c, FONT_XS, r.x, top - 11, r.w - 16, Align::Right, "\xE2\x96\xB2 more", dim);
@@ -1659,23 +2141,26 @@ public:
             sel_ = std::max(0, std::min(n - 1, sel_ + dir * std::max(1, vis - 1)));
         });
         // the folder
-        const int fy = r.y + r.h - 44;
+        const int fy = r.y + r.h - 38;
         c.fillRect(r.x + 10, fy - 4, r.w - 20, 1, neon ? pal.frame : theme::border);
         if (!note_.empty() && int32_t(noteUntil_ - now) > 0) drawText(c, FONT_SMB, r.x + 14, fy - 2, note_, noteBad_ ? theme::gold : theme::green);
         else drawText(c, FONT_XS, r.x + 14, fy, fitText(FONT_XS, "Your own music goes in this folder (MP3 files; folders inside it too):", r.w - 240), dim);
         const bool explorer = audio::canShowFolder();  // (Windows: a button opens the folder in File Explorer)
         drawText(c, FONT_XS, r.x + 14, fy + 13, fitText(FONT_XS, folder_, r.w - (explorer ? 236 : 150)), ink);
         const Rect again{r.x + r.w - 128, fy + 2, 114, 20};
-        drawPanel(c, again, rgb(20, 26, 46), theme::border, 4, 220);
+        if (holo::on()) holo::button(c, again, "", "");
+        else drawPanel(c, again, rgb(20, 26, 46), theme::border, 4, 220);
         drawTextAligned(c, FONT_XS, again.x, again.y + 4, again.w, Align::Center, "Look for new songs", theme::text);
         hits::addAction(again, [this] { rescanClick_ = true; });
         if (explorer) {
             const Rect open{again.x - 86, fy + 2, 80, 20};
-            drawPanel(c, open, rgb(20, 26, 46), theme::border, 4, 220);
+            if (holo::on()) holo::button(c, open, "", "");
+            else drawPanel(c, open, rgb(20, 26, 46), theme::border, 4, 220);
             drawTextAligned(c, FONT_XS, open.x, open.y + 4, open.w, Align::Center, "Open folder", theme::text);
             hits::addAction(open, [this] { openClick_ = true; });
         }
-        drawHintBar(c, {{"A", "Tick / change"}, {"X", "Listen"}, {"Y", "Look for new songs"}, {"B", "Back"}});
+        if (pg) pg->hints({{"\xE2\x86\x91\xE2\x86\x93", "Choose"}, {"A", "Tick / change"}, {"X", "Listen"}, {"Y", "Look for new songs"}, {"B", "Back"}});
+        else drawHintBar(c, {{"A", "Tick / change"}, {"X", "Listen"}, {"Y", "Look for new songs"}, {"B", "Back"}});
     }
 
 private:
@@ -1696,7 +2181,7 @@ private:
         int mine = 0;
         for (int t = audio::kTracks; t < audio::trackCount(); ++t) ++mine;
         rows_.push_back({Row::Header, 1, "MY MUSIC  \xC2\xB7  " + std::to_string(mine) + (mine == 1 ? " song" : " songs")});
-        if (mine == 0) rows_.push_back({Row::Empty, -1, "No songs yet: put MP3 files in the folder below, then press Y (or click Look for new songs)."});
+        if (mine == 0) rows_.push_back({Row::Empty, -1, keyText("No songs yet: put MP3 files in the folder below, then press Y (or click Look for new songs).")});
         if (const int skipped = audio::musicSkippedFiles())  // (FLAC, M4A, WAV ... aren't played)
             rows_.push_back({Row::Empty, -1, std::to_string(skipped) + (skipped == 1 ? " other music file is" : " other music files are") +
                                                  " not MP3 - only MP3 files play (convert them to MP3 to hear them)."});
@@ -1764,15 +2249,18 @@ public:
     bool animating() const override { return true; }
     void draw(App&, Canvas& c, uint32_t now) override {
         titleBackdrop(c, now);
-        drawTextAligned(c, FONT_LG, 0, 40, c.width(), Align::Center, "Device tests", theme::gold);
+        std::unique_ptr<menupage::Page> pg;
+        if (holo::on()) pg.reset(new menupage::Page(c, "Options \xC2\xB7 Device tests"));
+        else drawTextAligned(c, FONT_LG, 0, 40, c.width(), Align::Center, "Device tests", theme::gold);
         std::vector<MenuItem> items = {{"Button test", "Check that every button is detected"},
                                        {"Screen test", "Colours, orientation and screen edges"},
                                        {"System info", "Device details and speed benchmark"},
                                        {"Back", ""}};
-        Rect menu{150, 110, 340, 4 * 40};
+        Rect menu{(c.width() - 340) / 2, holo::on() ? 150 : 110, 340, 4 * 40};
         titlePanel(c, Rect{menu.x - 14, menu.y - 12, menu.w + 28, menu.h + 18}, 12);
         titleMenu(c, menu, items, sel_, now, &sel_);
-        drawHintBar(c, {{"A", "Open"}, {"B", "Back"}});
+        if (pg) pg->hints({{"\xE2\x86\x91\xE2\x86\x93", "Choose"}, {"A", "Open"}, {"B", "Back"}});
+        else drawHintBar(c, {{"A", "Open"}, {"B", "Back"}});
     }
 
 private:
@@ -1889,7 +2377,99 @@ public:
         if (in.pressed(Btn::B) || in.pressed(Btn::Menu)) app.pop();
     }
     bool animating() const override { return true; }
+    // (the PC interface, board Campaigns) the picture fills the opening; the list and the chosen one's story over it
+    void drawPc(Canvas& c, uint32_t now) {
+        drawSpaceBackground(c, true);
+        const int ox = c.viewX(), vw = c.width();
+        c.setView(0, c.fullWidth());
+        c.resetClip();
+        const float fade = fadeAt_ ? std::min(1.f, float(now - fadeAt_) / 900.f) : 1.f;
+        if (fade < 1.f && from_ >= 0) backdropPc(c, from_, 255);
+        backdropPc(c, sel_, fade < 1.f && from_ >= 0 ? int(fade * fade * (3.f - 2.f * fade) * 255.f) : 255);
+        for (int k = 0; k < 90; ++k) c.fillRect(0, 34 + k, c.width(), 1, rgb(4, 6, 14), (90 - k) * 3 / 2);  // (dark where the words are)
+        c.setView(ox, vw);
+        menupage::Page pg(c, "Campaigns", "Back to menu");
+        const Entry& e = entries_[size_t(sel_)];
+        const int x0 = pg.in.x + 14;
+        holo::gradient(c, FONT_XL, x0, 50, e.name, 1.5f, 5, 22);
+        {
+            const std::string s = e.playable ? (saved_ ? "Game mode \xC2\xB7 a game in progress" : "Game mode \xC2\xB7 playable now") : e.open ? "Campaign \xC2\xB7 coming soon" : "Not available yet";
+            c.fillRect(x0 - 6, 88, textWidth(FONT_SMB, s) + 12, 20, rgb(4, 8, 14), 190);
+            drawText(c, FONT_SMB, x0, 90, s, e.playable ? holo::trim() : rgb(205, 214, 226));
+        }
+        const int n = int(entries_.size()), rh = 36;
+        const Rect list{x0, 424 - n * rh - 16, std::min(290, (pg.W - 80) * 42 / 100), n * rh + 14};
+        holo::glass(c, list, 1, 0, 236);
+        for (int i = 0; i < n; ++i) {
+            const Rect r{list.x + 7, list.y + 7 + i * rh, list.w - 14, rh - 3};
+            const bool sel = i == sel_, play = entries_[size_t(i)].playable;
+            hits::add(r, [this, i, now]() {
+                if (sel_ != i) from_ = sel_, fadeAt_ = now, sel_ = i;
+            });
+            if (sel) holo::row(c, r);
+            const std::string note = play ? "game mode" : "coming soon";
+            const float gap = capsWidth(FONT_CAPB, entries_[size_t(i)].name, 1.4f) + textWidth(FONT_XS, note) + 30 > r.w ? 0.4f : 1.4f;
+            drawCaps(c, FONT_CAPB, r.x + 10, r.y + (r.h - FONT_CAPB.lineHeight) / 2, entries_[size_t(i)].name, play ? (sel ? rgb(255, 255, 255) : holo::trim()) : sel ? theme::text : theme::dim, gap);
+            drawTextAligned(c, FONT_XS, r.x, r.y + (r.h - FONT_XS.lineHeight) / 2, r.w - 9, Align::Right, note, play ? holo::tintText() : theme::faint);
+        }
+        const int px = list.x + list.w + 14;
+        const Rect box{px, list.y, std::min(430, pg.in.x + pg.in.w - 14 - px), list.h};
+        holo::glass(c, box, 1, 0, 236);
+        std::string blurb = e.blurb;
+        const size_t k = blurb.find(" Press A to set up a game.");
+        if (k != std::string::npos) blurb.erase(k);
+        int y = menupage::words(c, FONT_SM, box.x + 14, box.y + 11, box.w - 28, blurb, theme::text, 6, 17) + 4;
+        if (toast_ && now - toast_ < 1800) drawText(c, FONT_SMB, box.x + 14, box.y + box.h - 27, "This campaign isn't playable yet.", holo::trim());
+        else if (e.playable && saved_) {
+            drawText(c, FONT_XS, box.x + 14, y, "You have a game in progress.", holo::trim());
+            const Rect a{box.x + 12, box.y + box.h - 38, (box.w - 32) * 58 / 100, 28}, b{a.x + a.w + 8, a.y, box.w - 32 - a.w, 28};
+            holo::button(c, a, "Continue", "A", holo::Btn_::Primary, true);
+            holo::button(c, b, "New game", "X");
+            hits::addButton(a, Btn::A);
+            hits::addButton(b, Btn::X);
+        } else if (e.playable) {
+            const Rect a{box.x + 12, box.y + box.h - 38, box.w - 24, 28};
+            holo::button(c, a, "Set up a game", "A", holo::Btn_::Primary, true);
+            hits::addButton(a, Btn::A);
+        } else {
+            drawText(c, FONT_XS, box.x + 14, box.y + box.h - 24, "Twilight's Fall can be played now.", theme::dim);
+        }
+        if (!error_.empty() && now - errorAt_ < 4000) {
+            c.fillRect(x0 - 6, list.y - 26, textWidth(FONT_SMB, error_) + 12, 20, rgb(20, 4, 4), 220);
+            drawText(c, FONT_SMB, x0, list.y - 24, error_, theme::red);
+        }
+        if (e.playable && saved_) pg.hints({{"\xE2\x86\x91\xE2\x86\x93", "Choose"}, {"A", "Continue"}, {"X", "New game"}, {"B", "Back"}});
+        else if (e.playable) pg.hints({{"\xE2\x86\x91\xE2\x86\x93", "Choose"}, {"A", "Set up a game"}, {"B", "Back"}});
+        else pg.hints({{"\xE2\x86\x91\xE2\x86\x93", "Choose"}, {"B", "Back"}});
+    }
+    // the picture over the whole opening (cropped to its shape, its middle kept)
+    void backdropPc(Canvas& c, int i, int alpha) {
+        const Entry& e = entries_[size_t(i)];
+        const int w = c.pw(), h = c.Y(c.height() - 40) - c.Y(30);
+        Image& pic = full_[size_t(i)];
+        if (pic.w != w && !(tried_[size_t(i)] && pic.empty())) {
+            tried_[size_t(i)] = true;
+            Image src;
+            if (loadPicture(e.pic, src) && src.w > 0 && src.h > 0) {
+                const float s = std::max(float(w) / float(src.w), float(h) / float(src.h));
+                const Image big = resizeImage(src, std::max(w, int(float(src.w) * s + 0.5f)), std::max(h, int(float(src.h) * s + 0.5f)));
+                pic.w = w, pic.h = h;
+                pic.px.resize(size_t(w) * size_t(h));
+                const int sx = (big.w - w) / 2, sy = (big.h - h) / 5;
+                for (int y = 0; y < h; ++y) std::copy_n(big.px.begin() + long(size_t(y + sy) * size_t(big.w) + size_t(sx)), size_t(w), pic.px.begin() + long(size_t(y) * size_t(w)));
+            } else {
+                LOG("campaigns: no picture %s", e.pic);
+            }
+        }
+        if (!pic.empty()) c.pxBlit(pic, 0, c.Y(30), alpha);
+        else c.fillRect(0, 30, c.width(), c.height() - 70, rgb(20, 14, 30), alpha * 3 / 4);
+    }
+    std::vector<Image> full_ = std::vector<Image>(8);
     void draw(App&, Canvas& c, uint32_t now) override {
+        if (holo::on()) {
+            drawPc(c, now);
+            return;
+        }
         drawSpaceBackground(c, false);
         const int bannerH = 300;
         const float fade = fadeAt_ ? std::min(1.f, float(now - fadeAt_) / 900.f) : 1.f;
@@ -1931,7 +2511,7 @@ public:
             const size_t k = blurb.find(" Press A to set up a game.");
             if (k != std::string::npos) blurb.erase(k);
         }
-        for (const std::string& l : wrapText(FONT_SM, blurb, 350)) {
+        for (const std::string& l : wrapText(FONT_SM, keyText(blurb), 350)) {
             drawText(c, FONT_SM, 262, ty, l, theme::text);
             ty += 17;
         }
@@ -2105,9 +2685,17 @@ public:
         }
         events_ = app.settings().getInt("events", 0);  // (the events list may have changed it)
         const int n = int(mods_.size());
-        if (in.pressed(Btn::Up)) sel_ = (sel_ + n - 1) % n;
-        if (in.pressed(Btn::Down)) sel_ = (sel_ + 1) % n;
-        if (in.pressed(Btn::A) || in.pressed(Btn::Left) || in.pressed(Btn::Right)) {
+        const bool cards = holo::on();  // (two across: the arrows move over them)
+        if (cards) {
+            if (in.pressed(Btn::Up) && sel_ >= 2) sel_ -= 2;
+            if (in.pressed(Btn::Down)) sel_ = std::min(n - 1, sel_ + 2 < n + (sel_ % 2) ? sel_ + 2 : sel_);
+            if (in.pressed(Btn::Left) && sel_ % 2) --sel_;
+            if (in.pressed(Btn::Right) && !(sel_ % 2) && sel_ + 1 < n) ++sel_;
+        } else {
+            if (in.pressed(Btn::Up)) sel_ = (sel_ + n - 1) % n;
+            if (in.pressed(Btn::Down)) sel_ = (sel_ + 1) % n;
+        }
+        if (in.pressed(Btn::A) || (!cards && (in.pressed(Btn::Left) || in.pressed(Btn::Right)))) {
             const Mod& m = mods_[size_t(sel_)];
             if (m.bit < 0) {  // galactic events: their own list
                 if (on_ & ti::kModThundersEdge) {
@@ -2129,8 +2717,35 @@ public:
         if (in.pressed(Btn::B) || in.pressed(Btn::Menu)) app.pop();
     }
     bool animating() const override { return artTitle(); }  // (0.59.70: the Retrowave / Voidfall backdrop moves)
+    // (the PC interface) the expansions as cards, two across
+    void drawPc(Canvas& c) {
+        menupage::Page pg(c, "Modules", "Back to menu");
+        const Rect r = pg.panel(760);
+        holo::label(c, r.x, r.y, "Expansions and add-ons for your next new game", true);
+        const int n = int(mods_.size()), gap = 10, w = (r.w - gap) / 2, rows = (n + 1) / 2, h = std::min(112, (r.h - 20 - 56 - (rows - 1) * gap) / rows);
+        for (int i = 0; i < n; ++i) {
+            const Mod& m = mods_[size_t(i)];
+            const Rect b{r.x + (i % 2) * (w + gap), r.y + 20 + (i / 2) * (h + gap), w, h};
+            const bool sel = i == sel_, ticked = m.bit == 0 || (on_ & m.bit);
+            hits::add(b, [this, i]() { sel_ = i; });
+            holo::glass(c, b, ticked ? 2 : 0, ticked ? holo::tint() : theme::border, 236, false);
+            if (sel) holo::row(c, b), c.frameRect(b.x - 2, b.y - 2, b.w + 4, b.h + 4, holo::trim(), 1);
+            menupage::tick(c, b.x + 12, b.y + 12, ticked, m.bit != 0 && m.ready);
+            drawText(c, FONT_MDB, b.x + 36, b.y + 9, fitText(FONT_MDB, m.name, b.w - 44), !m.ready ? theme::faint : theme::text);
+            menupage::words(c, FONT_XS, b.x + 36, b.y + 31, b.w - 48, m.about, theme::dim, std::max(1, (b.h - 36) / 14), 14);
+        }
+        const int fy = r.y + r.h - 46;  // (the chosen one's words in full)
+        if (!note_.empty()) menupage::words(c, FONT_SMB, r.x, fy + 6, r.w, note_, holo::trim(), 2);
+        else menupage::words(c, FONT_XS, r.x, fy, r.w, mods_[size_t(sel_)].about, theme::text, 2, 14);
+        drawText(c, FONT_XS, r.x, r.y + r.h - 13, fitText(FONT_XS, "Games already started keep the modules they began with. Codex updates and galactic events: New game > Game options.", r.w), theme::dim);
+        pg.hints({{"D-PAD", "Choose"}, {"A", "Tick / untick"}, {"B", "Back"}});
+    }
     void draw(App&, Canvas& c, uint32_t now) override {
         titleBackdrop(c, now);
+        if (holo::on()) {
+            drawPc(c);
+            return;
+        }
         const int n = int(mods_.size());
         // (0.82.0: eight rows with Monuments+ - the title moves up so each row keeps room for two lines of description)
         const int top = n > 8 ? -22 : n > 7 ? -18 : 0;  // (0.83.0: nine with Blue Reverie)
@@ -2160,7 +2775,7 @@ public:
                     }
                 evAbout = !(on_ & ti::kModThundersEdge) ? "Part of Thunder's Edge: tick it first."
                           : k ? std::to_string(k) + " on: " + evAbout
-                              : "None on. Press A to choose optional rules that change the whole game.";
+                              : keyText("None on. Press A to choose optional rules that change the whole game.");
                 m.about = evAbout.c_str();
                 m.ready = (on_ & ti::kModThundersEdge) != 0;
                 if (m.ready) {  // an arrow instead of a box
@@ -2233,8 +2848,47 @@ public:
         if (in.pressed(Btn::B) || in.pressed(Btn::Menu)) app.pop();
     }
     bool animating() const override { return artTitle(); }  // (0.59.70: the Retrowave / Voidfall backdrop moves)
+    // (the PC interface) the list at the left, the chosen one's words beside it
+    void drawPc(Canvas& c) {
+        menupage::Page pg(c, "Galactic events");
+        const Rect r = pg.panel(780);
+        const int n = ti::kEventCount, lw = r.w * 44 / 100, rowH = 24, rows = std::min(n, (r.h - 20) / rowH);
+        if (sel_ < top_) top_ = sel_;
+        if (sel_ >= top_ + rows) top_ = sel_ - rows + 1;
+        int ticked = 0;
+        for (int i = 0; i < n; ++i) ticked += ((on_ >> i) & 1) && ti::galacticEvent(i).done;
+        holo::label(c, r.x, r.y, "Optional rules \xC2\xB7 " + std::to_string(ticked) + " on", true);
+        for (int k = 0; k < rows && top_ + k < n; ++k) {
+            const int i = top_ + k;
+            const ti::GalacticEventDef& e = ti::galacticEvent(i);
+            const Rect b{r.x, r.y + 20 + k * rowH, lw, rowH - 2};
+            const bool sel = i == sel_;
+            hits::add(b, [this, i]() { sel_ = i; });
+            if (sel) holo::row(c, b);
+            menupage::tick(c, b.x + 7, b.y + 4, ((on_ >> i) & 1) && e.done, e.done);
+            drawText(c, FONT_SMB, b.x + 30, b.y + (b.h - FONT_SMB.lineHeight) / 2, fitText(FONT_SMB, e.name, b.w - (e.done ? 40 : 100)), !e.done ? theme::faint : sel ? theme::text : rgb(200, 212, 226));
+            if (!e.done) drawTextAligned(c, FONT_XS, b.x, b.y + 4, b.w - 8, Align::Right, "coming later", theme::faint);
+        }
+        if (n > rows)
+            drawScrollBar(c, Rect{r.x + lw + 4, r.y + 20, 4, rows * rowH - 2}, top_, rows, n, [this, rows, n](int dir) { sel_ = std::max(0, std::min(n - 1, sel_ + dir * std::max(1, rows - 1))); });
+        const ti::GalacticEventDef& e = ti::galacticEvent(sel_);
+        const int x = r.x + lw + 24, w = r.x + r.w - x;
+        c.vline(x - 10, r.y, r.y + r.h, theme::border, 160);
+        int y = menupage::words(c, FONT_LG, x, r.y, w, e.name, holo::trim(), 2) + 6;
+        const bool small = int(wrapText(FONT_SM, e.text, w).size()) * 17 > r.y + r.h - 52 - y;
+        menupage::words(c, small ? FONT_XS : FONT_SM, x, y, w, e.text, theme::text, 0, small ? 14 : 17);
+        const int fy = r.y + r.h - 32;
+        if (!note_.empty()) menupage::words(c, FONT_SMB, x, fy, w, note_, holo::trim(), 2);
+        else if (ticked > 2) menupage::words(c, FONT_SMB, x, fy, w, std::to_string(ticked) + " events ticked: more than 2 at once can make for a chaotic game.", theme::red, 2);
+        else menupage::words(c, FONT_XS, x, fy, w, "Thunder's Edge's optional rules, for your next new game.", theme::dim, 2);
+        pg.hints({{"\xE2\x86\x91\xE2\x86\x93", "Choose"}, {"A", "Tick / untick"}, {"B", "Back"}});
+    }
     void draw(App&, Canvas& c, uint32_t now) override {
         titleBackdrop(c, now);
+        if (holo::on()) {
+            drawPc(c);
+            return;
+        }
         drawTextAligned(c, FONT_XL, 0, 14, c.width(), Align::Center, "Galactic events", theme::gold);
         drawTextAligned(c, FONT_SM, 0, 52, c.width(), Align::Center, "Thunder's Edge's optional rules for your next new game", theme::dim);
         const int n = ti::kEventCount, rows = 7, rowH = 21;  // (0.61.0: 7 rows - the cards' own texts are long)

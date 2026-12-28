@@ -116,6 +116,7 @@ linux-package: build/linux/ti4
 	mkdir -p "build/linuxpkg/TwilightImperium/My Music" && cp "package/My Music/Put your MP3 files here.txt" "build/linuxpkg/TwilightImperium/My Music/"  # (0.68.0: the music player)
 	cp package/linux/README-SteamDeck.txt build/linuxpkg/TwilightImperium/README.txt
 	cp package/README.txt build/linuxpkg/TwilightImperium/GUIDE.txt
+	mkdir -p "build/linuxpkg/TwilightImperium/Font licences" && cp assets/fonts/OFL-*.txt "build/linuxpkg/TwilightImperium/Font licences/"  # (the PC interface's letters: SIL Open Font License)
 	chmod +x build/linuxpkg/TwilightImperium/ti4 build/linuxpkg/TwilightImperium/TwilightImperium.sh
 	rm -f dist/TI4-SteamDeck-$(VERSION).tar.gz && tar -czf dist/TI4-SteamDeck-$(VERSION).tar.gz -C build/linuxpkg TwilightImperium
 	cp build/linux/ti4.map dist/TI4-SteamDeck-$(VERSION).map
@@ -147,6 +148,7 @@ windows-package: build/win/TwilightImperium.exe
 	mkdir -p "build/winpkg/TwilightImperium/My Music" && cp "package/My Music/Put your MP3 files here.txt" "build/winpkg/TwilightImperium/My Music/"  # (0.68.0: the music player)
 	cp package/windows/README-Windows.txt build/winpkg/TwilightImperium/README.txt
 	cp package/README.txt build/winpkg/TwilightImperium/GUIDE.txt
+	mkdir -p "build/winpkg/TwilightImperium/Font licences" && cp assets/fonts/OFL-*.txt "build/winpkg/TwilightImperium/Font licences/"  # (the PC interface's letters: SIL Open Font License)
 	cd build/winpkg/TwilightImperium && for f in README.txt GUIDE.txt "My Music/Put your MP3 files here.txt"; do sed -i 's/$$/\r/' "$$f"; done
 	rm -f dist/TI4-Windows-$(VERSION).zip && cd build/winpkg && python3 -c "import shutil; shutil.make_archive('../../dist/TI4-Windows-$(VERSION)', 'zip', '.')"
 	cp build/win/TwilightImperium.map dist/TI4-Windows-$(VERSION).map  # (0.43.3: names the addresses in a crash report)

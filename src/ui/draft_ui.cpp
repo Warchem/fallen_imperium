@@ -7,6 +7,8 @@
 //   Confirm: A places it, B goes back to the map.
 #include "ui/draft_ui.h"
 #include "ui/hits.h"
+#include "ui/holo.h"
+#include "ui/pcolors.h"
 
 #include <algorithm>
 #include <cmath>
@@ -26,7 +28,10 @@ constexpr Rect kHandRect0{6, 300, 408, 84};
 // (0.91.0, the interface size: the hand stays above the feed and the information panel runs down the right edge)
 int layW() { return gameLayoutW() > 0 ? gameLayoutW() : theme::screenW(); }
 int layDy() { return std::max(0, gameLayoutH() - 480); }
-Rect handRect() { return Rect{kHandRect0.x, kHandRect0.y + layDy(), kHandRect0.w, kHandRect0.h}; }
+Rect handRect() {
+    const int more = holo::on() ? 18 : 0;  // (the PC interface: a caption over the tiles)
+    return Rect{kHandRect0.x, kHandRect0.y + layDy() - more, kHandRect0.w, kHandRect0.h + more};
+}
 // (widescreen, 0.46.0: the tile's panel stays at the right edge of the screen)
 Rect infoRect() { return Rect{layW() - 216, 26, 212, 422 + layDy()}; }
 
@@ -85,8 +90,11 @@ public:
         v.h = handRect().y - v.y - 2;  // the hand sits below the map
         map_.setViewport(v);
         savedArea_ = map_.drawArea();
-        map_.setDrawArea(Rect{savedArea_.x, v.y, savedArea_.w, v.h});  // not under the hand strip
-        map_.setZoom(0);  // the whole galaxy in view
+        // (2026-12-24, the owner: "part of the game map disappears during the galaxy setup" - zoomed in, the map ended in a straight
+        // line at the tray's height, beside it too. The PC interface: it runs on behind the tray, which is solid)
+        if (!holo::on()) map_.setDrawArea(Rect{savedArea_.x, v.y, savedArea_.w, v.h});  // not under the hand strip
+        if (holo::on()) map_.fitDraft(g, galaxyDraftArea());
+        else map_.setZoom(0);  // the whole galaxy in view
         if (p >= 0 && g.players[p].homeSystem >= 0) map_.setCursor(g, g.players[p].homeSystem);
         showSpots();
     }
@@ -94,7 +102,8 @@ public:
         map_.clearDraft();
         map_.setViewport(savedView_);
         map_.setDrawArea(savedArea_);
-        map_.setZoom(savedZoom_);
+        if (holo::on()) map_.refitDraft();  // (the same picture while the others place theirs)
+        else map_.setZoom(savedZoom_);
     }
 
     bool mapMode() const override { return true; }
@@ -188,6 +197,7 @@ public:
     }
 
     void draw(Canvas& c, uint32_t now) override {
+        if (holo::on()) drawHomes(c);
         drawHand(c, now);
         drawInfo(c);
         if (mode_ == Mode::Confirm) drawConfirm(c);
@@ -236,6 +246,21 @@ private:
         if (best >= 0) spot_ = best;
     }
 
+    // (the PC interface, board Galaxy setup) who sits where: a name under each home system
+    void drawHomes(Canvas& c) {
+        const Rect a = map_.drawArea();
+        for (int p = 0; p < g_.numPlayers; ++p) {
+            const int sys = g_.players[size_t(p)].homeSystem;
+            float x, y, s;
+            if (sys < 0 || !map_.systemAt(g_, sys, x, y, s)) continue;
+            const std::string n = (p == d_.player ? std::string("You") : playerName(g_, p)) + (p == g_.speaker ? " \xE2\x98\x85" : "");
+            const int tw = textWidth(FONT_XS, n), w = tw + 24, bx = int(x) - w / 2, by = int(y + s * 0.87f) + 2;
+            if (by + 16 > a.y + a.h + 14 || by + 16 > handRect().y || bx + w > infoRect().x) continue;
+            c.fillRect(bx, by, w, 15, rgb(4, 8, 14), 205);
+            drawFactionIcon(c, g_.players[size_t(p)].faction, bx + 3, by + 1, 13);
+            drawText(c, FONT_XS, bx + 19, by, n, pcolours::readable(pcolours::base(g_.players[size_t(p)].color)));
+        }
+    }
     // The question, at the top of the right-hand panel (the map keeps its height).
     int drawPrompt(Canvas& c) {
         std::string title, sub;
@@ -249,8 +274,12 @@ private:
         }
         const int x = infoRect().x + 8, w = infoRect().w - 16;
         int y = infoRect().y + 6;
+        if (holo::on()) {
+            y = infoRect().y + holo::kCapH + 7;
+            title = mode_ == Mode::Hand ? "Choose a tile to place" : title;
+        }
         for (const std::string& l : wrapText(FONT_MDB, title, w)) {
-            drawText(c, FONT_MDB, x, y, l, theme::cyan);
+            drawText(c, FONT_MDB, x, y, l, holo::on() ? theme::text : theme::cyan);
             y += 18;
         }
         for (const std::string& l : wrapText(FONT_XS, sub, w)) {
@@ -263,8 +292,20 @@ private:
     }
 
     void drawHand(Canvas& c, uint32_t now) {
-        drawPanel(c, handRect(), rgb(10, 14, 26), mode_ == Mode::Hand ? theme::gold : theme::border, 8);
-        drawText(c, FONT_XS, handRect().x + 8, handRect().y + 3, "YOUR TILES", theme::faint);
+        const bool pc = holo::on();
+        if (pc) {
+            const int p = d_.player, held = p >= 0 && p < int(g_.draft.hands.size()) ? int(g_.draft.hands[size_t(p)].size()) : int(tiles_.size());
+            const Rect t = handRect();
+            c.fillRect(t.x + 4, t.y + 5, t.w, t.h, rgb(0, 0, 0), 130);
+            for (int y = holo::kCapH; y < t.h; ++y)  // (a metal tray, not glass: the map is behind it)
+                c.fillRect(t.x, t.y + y, t.w, 1, mix(rgb(17, 22, 30), holo::palette().metal, 150 - 120 * (y - holo::kCapH) / std::max(1, t.h - holo::kCapH)));
+            holo::caption(c, Rect{t.x, t.y, t.w, holo::kCapH}, "Your tiles \xC2\xB7 " + std::to_string(held) + " to place", mode_ == Mode::Hand ? keyText("Left / Right, or click one") : "");
+            c.frameRect(t.x, t.y, t.w, t.h, mix(holo::palette().metal, rgb(255, 255, 255), 60), 1);
+            hits::addPanel(t);
+        } else {
+            drawPanel(c, handRect(), rgb(10, 14, 26), mode_ == Mode::Hand ? theme::gold : theme::border, 8);
+            drawText(c, FONT_XS, handRect().x + 8, handRect().y + 3, "YOUR TILES", theme::faint);
+        }
         const int n = int(tiles_.size());
         if (!n) return;
         const float pulse = 0.5f + 0.5f * std::sin(float(now % 1000) / 1000.f * 6.2831853f);
@@ -272,10 +313,15 @@ private:
         const int x0 = handRect().x + (handRect().w - slotW * n) / 2;
         for (int i = 0; i < n; ++i) {
             const bool sel = i == sel_, can = !cells_[size_t(i)].empty();
-            const float cx = float(x0 + slotW * i + slotW / 2), cy = float(handRect().y + 36 - (sel ? 3 : 0));
+            const float cx = float(x0 + slotW * i + slotW / 2), cy = float(handRect().y + (pc ? 54 : 36 - (sel ? 3 : 0)));
             // the mouse: a click chooses the tile (0.44.1 - pointing at the tiles used to choose them, so the pointer's
             // way up to the map could change the tile, and pointing at the chosen one dropped the preview)
-            const Rect slot{x0 + slotW * i, handRect().y + 4, slotW, handRect().h - 8};
+            const Rect slot{x0 + slotW * i, handRect().y + (pc ? 24 : 4), slotW, handRect().h - (pc ? 27 : 8)};
+            if (pc) {  // (each tile lies in a well of the tray)
+                c.fillRect(slot.x + 2, slot.y, slot.w - 4, slot.h, rgb(5, 8, 13), sel ? 235 : 170);
+                c.frameRect(slot.x + 2, slot.y, slot.w - 4, slot.h, sel ? holo::trim() : rgb(8, 11, 16), 1);
+                if (sel) c.fillRect(slot.x + 3, slot.y + 1, slot.w - 6, slot.h - 2, holo::trim(), 30);
+            }
             if (mode_ != Mode::Confirm)
                 hits::addAction(slot, [this, i]() {
                     if (sel_ == i) return;
@@ -298,7 +344,7 @@ private:
                 }
                 c.fillPolygon(xs, ys, 6, rgb(0, 0, 0), 150);
             }
-            if (sel) {
+            if (sel && !pc) {
                 float xs[6], ys[6];
                 for (int k = 0; k < 6; ++k) {
                     xs[k] = cx + (size + 2.f) * std::cos(1.0471976f * k);
@@ -314,7 +360,9 @@ private:
     }
 
     void drawInfo(Canvas& c) {
-        drawPanel(c, infoRect(), theme::panel, theme::border, 8);
+        const bool pc = holo::on();
+        if (pc) holo::window(c, infoRect(), "Galaxy setup", "tile " + std::to_string(g_.draft.placed + 1) + " of " + std::to_string(g_.draft.total), 0, false);
+        else drawPanel(c, infoRect(), theme::panel, theme::border, 8);
         if (tiles_.empty()) return;
         const int def = tiles_[size_t(sel_)];
         const SystemDef& d = kSystems[def];
@@ -327,7 +375,7 @@ private:
         y += 70;
         auto para = [&](const std::string& s, uint32_t col, const FontData& f = FONT_SM) {
             for (const std::string& l : wrapText(f, s, w)) {
-                if (y > infoRect().y + infoRect().h - 60) return;
+                if (y > infoRect().y + infoRect().h - (pc ? 112 : 60)) return;
                 drawText(c, f, x, y, l, col);
                 y += f.lineHeight + 1;
             }
@@ -335,8 +383,14 @@ private:
         for (int i = 0; i < d.planetCount; ++i) {
             const PlanetDef& pd = kPlanets[d.planets[i]];
             drawText(c, FONT_SMB, x, y, pd.name, pd.legendary ? theme::gold : theme::text);
-            const std::string ri = std::to_string(pd.res) + " / " + std::to_string(pd.inf);
-            drawTextAligned(c, FONT_SMB, x, y, w, Align::Right, ri, theme::gold);
+            if (pc && icons::available()) {
+                drawResourceIcon(c, x + w - 34, y + 8, 20, pd.res, FONT_XS, false);
+                drawResourceIcon(c, x + w - 11, y + 8, 20, pd.inf, FONT_XS, true);
+                y += 2;
+            } else {
+                const std::string ri = std::to_string(pd.res) + " / " + std::to_string(pd.inf);
+                drawTextAligned(c, FONT_SMB, x, y, w, Align::Right, ri, theme::gold);
+            }
             y += 15;
             // (0.91.15, GitHub #21: Olergodt said "Hazardous - red specialty") Thunder's Edge planets with two traits / specialties
             std::string line = traitName(pd.trait);
@@ -349,7 +403,20 @@ private:
                     line += " specialty";
             }
             if (pd.legendary) line += std::string(line.empty() ? "" : " \xC2\xB7 ") + "legendary";
-            if (!line.empty()) para(line, theme::dim, FONT_XS);
+            if (pc) {  // (its signs, as on the map's panel)
+                int ix = x;
+                auto sign = [&](const char* key) {
+                    if (key && icons::draw(c, key, ix, y, 14)) ix += 17;
+                };
+                auto trait = [&](Trait tr) { sign(tr == Trait::Cultural ? "cultural" : tr == Trait::Hazardous ? "hazardous" : tr == Trait::Industrial ? "industrial" : nullptr); };
+                trait(pd.trait);
+                if (pd.trait2 != pd.trait) trait(pd.trait2);
+                for (TechColor tc : {pd.skip, pd.skip2})
+                    if (tc != TechColor::None) drawSkipIcon(c, tc, ix, y, 14), ix += 17;
+                if (pd.legendary) sign("legendary_complete");
+                drawText(c, FONT_XS, ix + (ix > x ? 2 : 0), y, fitText(FONT_XS, line, x + w - ix - 4), theme::dim);
+                y += line.empty() && ix == x ? 0 : 17;
+            } else if (!line.empty()) para(line, theme::dim, FONT_XS);
             y += 2;
         }
         if (d.anomalies & kAsteroid) para("Asteroid field: ships can't move into or through it (Antimass Deflectors allows it).", theme::text);
@@ -371,7 +438,13 @@ private:
             ++shown;
         }
         const int left = g_.draft.total - g_.draft.placed;
-        const int by = infoRect().y + infoRect().h - 56;
+        const int by = infoRect().y + infoRect().h - (pc ? 96 : 56);
+        if (pc) {
+            const bool can = !cells_[size_t(sel_)].empty();
+            const Rect b{x, infoRect().y + infoRect().h - 38, w, 30};
+            holo::button(c, b, mode_ == Mode::Hand ? "Choose a space" : "Place here", "A", can ? holo::Btn_::Primary : holo::Btn_::Off, true);
+            if (can && mode_ != Mode::Confirm) hits::addButton(b, Btn::A);
+        }
         c.hline(x, x + w, by - 4, theme::border);
         drawText(c, FONT_XS, x, by, fitText(FONT_XS, std::to_string(left) + " tiles left to place" + (next.empty() || left <= 1 ? "" : "; then " + next), w),
                  theme::dim);
@@ -394,6 +467,18 @@ private:
             const int above = int(ty - ts) - 8 - r.h, below = int(ty + ts) + 8;
             r.y = above >= v.y + 2 ? above : below + r.h <= v.y + v.h - 2 ? below : r.y;
             r.x = std::max(v.x + 6, std::min(int(tx) - r.w / 2, std::min(v.x + v.w, infoRect().x) - 6 - r.w));
+        }
+        if (holo::on()) {
+            const int cell = cells_[size_t(sel_)].empty() ? -1 : cells_[size_t(sel_)][size_t(spot_)];
+            const int ring = cell >= 0 ? g_.draft.cells[size_t(cell)].ring : 0;
+            const Rect in = holo::window(c, r, "Place it here?", "ring " + std::to_string(ring), 0, false);
+            drawTextAligned(c, FONT_MDB, in.x, in.y + 10, in.w, Align::Center, fitText(FONT_MDB, tileName(tiles_[size_t(sel_)]), in.w - 16), theme::text);
+            const Rect no{in.x + 10, r.y + r.h - 38, 78, 28}, yes{no.x + no.w + 8, no.y, in.w - 28 - no.w, 28};
+            holo::button(c, no, "No", "B");
+            holo::button(c, yes, "Place it", "A", holo::Btn_::Primary, true);
+            hits::addButton(yes, Btn::A);
+            hits::addButton(no, Btn::B);
+            return;
         }
         c.fillRoundRect(r.x, r.y, r.w, r.h, 10, rgb(12, 17, 32), 240);
         c.frameRoundRect(r.x, r.y, r.w, r.h, 10, theme::gold, 2);
@@ -426,6 +511,12 @@ private:
 };
 
 }  // namespace
+
+// (under the row of screen buttons, which shows as soon as the mouse moves; over the hand)
+Rect galaxyDraftArea() {
+    const int top = gameLayoutH() >= 540 ? 62 : 52;
+    return Rect{8, top, infoRect().x - 16, handRect().y - top - 16};
+}
 
 std::unique_ptr<DecisionUI> makeGalaxyDraftUI(const Game& g, const Decision& d, MapView& map) {
     return std::unique_ptr<DecisionUI>(new GalaxyDraftUI(g, d, map));

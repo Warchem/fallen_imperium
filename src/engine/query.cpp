@@ -2131,7 +2131,7 @@ bool riftRollsLeaving(const Game& g, int p, int s) {
     return s >= 0 && s < int(g.systems.size()) && (anomaliesFor(g, p, s) & kRift) && riftRolls(g, p, s);
 }
 
-namespace { thread_local int g_noRiftBonus = 0, g_noMyru = 0; }  // shipReachNoRift (also without the Wraith Engine), shipReachNoMyru
+namespace { thread_local int g_noRiftBonus = 0, g_noMyru = 0, g_noVogul = 0; }  // shipReachNoRift (also without the Wraith Engine), shipReachNoMyru
 // Hil Colish (Creuss flagship, fixes 24 - owner's faction debug pass: "this ship may move before or after your other
 // ships"): while a reach is worked out for one of p's other ships, the active system it heads for (when the flagship
 // can get there itself) - its delta wormhole is there once it has moved first; -1 = no such link
@@ -2785,6 +2785,13 @@ Reach shipReachNoRift(const Game& g, int p, int from, int to, UnitType t, int bo
     g_noRiftBonus = was;
     return r;
 }
+int unitPickStep(const Game& g) { return g.fixes >= 66 ? 128 : 64; }  // (13 unit types x 8: 64 was too few from the mech on)
+Reach shipReachNoVogul(const Game& g, int p, int from, int to, UnitType t, int bonus) {
+    ++g_noVogul;
+    const Reach r = shipReach(g, p, from, to, t, bonus);
+    --g_noVogul;
+    return r;
+}
 Reach shipReachNoMyru(const Game& g, int p, int from, int to, UnitType t, int bonus) {
     const int was = g_noMyru;
     g_noMyru = 1;
@@ -2824,11 +2831,15 @@ Reach shipReachViaNoColish(const Game& g, int p, int from, const std::vector<int
 }
 // Star Dragon I / II (Kjalengard carriers, Discordant Stars): they may ignore the movement effects of anomalies
 // (Star Dragon I: not supernovas) - the better of the two routes.
-Reach mendosaReach(const Game& g, int p, int from, int to, UnitType t) {
-    if (!g.fx.mendosa || p != g.activePlayer || t == UnitType::Fighter) return Reach{};
+int mendosaGain(const Game& g, int p, int from, UnitType t) {
+    if (!g.fx.mendosa || p != g.activePlayer || t == UnitType::Fighter) return 0;
     const int top = maxShipMove(g), mv = moveValue(g, p, from, t);
-    if (!((mv > 0 || zeroMoveShip(g, p, t)) && mv < top)) return Reach{};
-    Reach r = shipReach(g, p, from, to, t, top - mv + moveBonusMax(g, p));
+    return (mv > 0 || zeroMoveShip(g, p, t)) && mv < top ? top - mv : 0;
+}
+Reach mendosaReach(const Game& g, int p, int from, int to, UnitType t) {
+    const int gain = mendosaGain(g, p, from, t);
+    if (gain <= 0) return Reach{};
+    Reach r = shipReach(g, p, from, to, t, gain + moveBonusMax(g, p));
     r.needsBonus = false;
     return r;
 }
@@ -2914,6 +2925,13 @@ Reach shipReachCore(const Game& g, int p, int from, int to, UnitType t, int bonu
                                  (rift.exits > 0 || fromRift)
                              ? 1
                              : 0;  // (0.89.0: Twilight's Fall's Crucible card - always)
+    // (fixes 66, GitHub #43) the Eye of Vogul's ships are next to the active system: they need no +move (each took one of the boosts - the
+    // Ionian Fuel Refinery's was gone before another ship could use it) and no way through a rift
+    if (g.fixes >= 66 && !g_noVogul && to == g.activeSystem && safe.cost > mv && vogulShips(g, p, from, t) > 0) {
+        r.ok = true;
+        r.vogul = true;
+        return r;
+    }
     // (fixes 63, GitHub #28) a rift the ship would roll for, when a rift-free route is in range with the +move: that route
     const bool rollsInRift = rift.rolls > 0 || (fromRift && riftRolls(g, p, from));
     if (g.fixes >= 63 && !g_riftOldWay && bonus > 0 && safe.cost > mv && safe.cost <= mv + bonus && rift.cost <= mv + crucible &&
@@ -2965,7 +2983,7 @@ Reach shipReachCore(const Game& g, int p, int from, int to, UnitType t, int bonu
         }
     }
     // Eye of Vogul (Uncharted Space relic): the ships picked are adjacent to the active system
-    if (to == g.activeSystem && vogulShips(g, p, from, t) > 0) {
+    if (!g_noVogul && to == g.activeSystem && vogulShips(g, p, from, t) > 0) {
         r = Reach();
         r.ok = true;
         r.vogul = true;

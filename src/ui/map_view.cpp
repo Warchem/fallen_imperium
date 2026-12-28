@@ -1,4 +1,6 @@
 #include "ui/superweapon_ui.h"
+
+#include "gfx/look.h"
 #include "ui/pharadn_ui.h"
 #include "ui/map_view.h"
 #include "ui/tear.h"
@@ -206,6 +208,38 @@ void MapView::fitTo(const Game& g, Rect area) {
     setDrawArea(area);
 }
 
+void MapView::fitDraft(const Game& g, Rect area) {
+    float minx = 1e9f, maxx = -1e9f, miny = 1e9f, maxy = -1e9f;
+    auto extend = [&](Hex h) {
+        float x, y;
+        hexToPixel(h, 1.f, x, y);
+        minx = std::min(minx, x - 1.f), maxx = std::max(maxx, x + 1.f);
+        miny = std::min(miny, y - 0.8660254f), maxy = std::max(maxy, y + 0.8660254f);
+    };
+    for (const SystemState& s : g.systems) extend(s.pos);
+    for (const DraftCell& d : g.draft.cells) extend(d.pos);
+    if (maxx <= minx) return;
+    fitS_ = std::max(12.f, std::min(levelSize(2), std::min((float(area.w) - 12.f) / (maxx - minx), (float(area.h) - 12.f) / (maxy - miny))));
+    // (the camera looks at the viewport's centre: moved so that the galaxy sits in the middle of the area)
+    fitAx_ = float(area.x) + float(area.w) / 2.f, fitAy_ = float(area.y) + float(area.h) / 2.f;
+    fitCx_ = (minx + maxx) / 2.f, fitCy_ = (miny + maxy) / 2.f;
+    refitDraft();
+}
+
+void MapView::refitDraft() {
+    if (fitS_ <= 0.f) return;
+    const float vx = float(view_.x) + float(view_.w) / 2.f, vy = float(view_.y) + float(view_.h) / 2.f;
+    setCamera(fitCx_ + (vx - fitAx_) / fitS_, fitCy_ + (vy - fitAy_) / fitS_, fitS_);
+}
+
+void MapView::endDraftView(int zoom) {
+    free_ = false;
+    fitS_ = 0.f;
+    size_ = sizeTarget_ = 0.f;
+    zoom_ = std::max(0, std::min(kZoomLevels - 1, zoom));
+    snapCam_ = true;
+}
+
 void MapView::zoomBy(const Game& g, float notches, float ax, float ay) {
     if (notches == 0.f) return;
     startFree(g);
@@ -329,7 +363,7 @@ void MapView::drawFreeSpots(Canvas& c, float ox, float oy, float size, uint32_t 
         hexCorners(x, y, size - 2.f, xs, ys);
         const bool sel = int(i) == freeSel_;
         c.fillPolygon(xs, ys, 6, sel ? rgb(40, 34, 14) : rgb(10, 14, 26), 200);
-        const uint32_t col = sel ? theme::gold : theme::cyan;
+        const uint32_t col = sel ? theme::gold : theme::old::cyan;
         const int a = sel ? 200 + int(pulse * 55) : 110 + int(pulse * 110);
         hexCorners(x, y, size - 3.f, xs, ys);
         for (int k = 0; k < 6; ++k) c.line(xs[k], ys[k], xs[(k + 1) % 6], ys[(k + 1) % 6], col, sel ? 3.f : 2.f, a);
@@ -1019,6 +1053,7 @@ static void homeRim(Canvas& c, int pc, uint32_t col, float cx, float cy, float r
 }
 
 void MapView::draw(Canvas& c, const Game& g, uint32_t now) const {
+    const look::Classic classic;  // (our own design, whatever the interface looks like)
     const float size = tileSize();
     float ox, oy;
     camera(g, size, ox, oy);
@@ -1116,7 +1151,7 @@ void MapView::draw(Canvas& c, const Game& g, uint32_t now) const {
         for (int i = 0; i < 6; ++i) c.line(xs[i], ys[i], xs[(i + 1) % 6], ys[(i + 1) % 6], col, thick, alpha);
     };
     for (int s : highlights_)
-        if (s >= 0 && s < int(g.systems.size())) outline(s, theme::cyan, 2.f, 120 + int(pulse * 100), 3.f);
+        if (s >= 0 && s < int(g.systems.size())) outline(s, theme::old::cyan, 2.f, 120 + int(pulse * 100), 3.f);
     if (active_ >= 0 && active_ < int(g.systems.size())) outline(active_, rgb(255, 120, 60), 2.5f, 230, 2.f);
 
     // flashes and movement arrows
@@ -1438,7 +1473,7 @@ void MapView::drawInfoTiles(Canvas& c, const Game& g, float ox, float oy, float 
                 c.fillPolygon(xs, ys, 6, shade(col, 0.35f), alpha * 200 / 255);
                 hexCorners(x, y, size - 3.f, xs, ys);
                 c.fillPolygon(xs, ys, 6, rgb(18, 14, 30), alpha * 235 / 255);
-                if (size >= 50) drawTextAligned(c, FONT_XS, int(x - size), int(y - size * 0.86f) + 2, int(2 * size), Align::Center, "IN PLAY", theme::faint, alpha);
+                if (size >= 50) drawTextAligned(c, FONT_XS, int(x - size), int(y - size * 0.86f) + 2, int(2 * size), Align::Center, "IN PLAY", theme::old::faint, alpha);
                 playarea::drawCell(c, items, x, y + (size >= 50 ? size * 0.06f : 0.f), size, alpha, now);
             }
         }
@@ -1510,7 +1545,7 @@ void MapView::drawInfoTiles(Canvas& c, const Game& g, float ox, float oy, float 
                     for (int t = 0; t < 3; ++t) {
                         const int ry = int(y + rows[t] * size);
                         if (!icons::draw(c, names[t], int(x - size * 0.45f) - is / 2, ry - is / 2, is, alpha, t == 2 ? rgb(240, 160, 140) : theme::text))
-                            c.fillCircle(x - size * 0.45f, float(ry), float(is) / 3.f, t == 0 ? theme::gold : theme::dim, alpha);
+                            c.fillCircle(x - size * 0.45f, float(ry), float(is) / 3.f, t == 0 ? theme::gold : theme::old::dim, alpha);
                         drawText(c, f, int(x - size * 0.2f), ry - f.lineHeight / 2, vals[t], t == 0 ? theme::gold : theme::text, alpha);
                     }
                 } else {
@@ -1588,7 +1623,7 @@ void MapView::drawDraft(Canvas& c, const Game& g, float ox, float oy, float size
         if (s < 0 || s >= int(g.draft.cells.size()) || g.draft.cells[size_t(s)].system >= 0) continue;
         float x, y;
         at(s, x, y);
-        ring(x, y, theme::cyan, 2.f, 110 + int(pulse * 110), 3.f);
+        ring(x, y, theme::old::cyan, 2.f, 110 + int(pulse * 110), 3.f);
     }
     if (draftCell_ >= 0 && draftCell_ < int(g.draft.cells.size()) && g.draft.cells[size_t(draftCell_)].system < 0) {
         float x, y;
@@ -2346,7 +2381,7 @@ void MapView::drawSystem(Canvas& c, const Game& g, int sys, float cx, float cy, 
         drawTextAligned(c, FONT_XS, int(cx - size), int(cy + size * 0.55f), int(2 * size), Align::Center,
                         s.nexusActive ? "NEXUS" : "NEXUS (inactive)", rgb(220, 150, 230));
     else if (size >= 50 && s.home < 0 && std::strcmp(d.key, "18") != 0)  // (0.52.0: lower, under the ships along the bottom)
-        drawText(c, FONT_XS, int(cx - size * 0.15f), int(cy + size * 0.866f) - FONT_XS.lineHeight - 1, d.key, theme::faint);
+        drawText(c, FONT_XS, int(cx - size * 0.15f), int(cy + size * 0.866f) - FONT_XS.lineHeight - 1, d.key, theme::old::faint);
 }
 
 // (0.91.7, Step 4: fleets that fly across the map) Each leg of a move flies from the ships' row on the tile they left, through

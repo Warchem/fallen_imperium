@@ -487,6 +487,7 @@ struct Decision {
     int amount2 = 0;         // second amount (influence) for "spend both" objectives
     bool allowTradeGoods = true;
     std::vector<int> planets;  // Pay: planets that may be exhausted; Land: target planets (empty = all)
+    std::vector<int> commits;  // Land: planet, infantry, ... - so many infantry must land there (Impactor I, fixes 66)
 
     // Hits / Land / Move / Produce context
     int system = -1;

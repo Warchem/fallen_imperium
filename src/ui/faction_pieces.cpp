@@ -315,7 +315,7 @@ std::vector<Group> of(const Game& g, int p, int viewer) {
             pc.letter = L;
             pc.value = t;
             pc.dim = t < 0;
-            pc.col = t >= 0 ? techColor(t) : theme::dim;
+            pc.col = t >= 0 ? techColor(t) : theme::old::dim;
             pc.label = t >= 0 ? std::string(kTechs[size_t(t)].name) : std::string("free");
             pc.name = std::string("Valefar Assimilator ") + L + (t >= 0 ? std::string(": ") + kTechs[size_t(t)].name : std::string(" - not placed"));
             pc.detail = t >= 0 ? std::string(techSummary(t)) : std::string("Placed the next time you copy a faction technology.");
@@ -340,7 +340,7 @@ std::vector<Group> of(const Game& g, int p, int viewer) {
                 pc.kind = Kind::Assim;
                 pc.letter = 'Z';
                 pc.dim = true;
-                pc.col = theme::dim;
+                pc.col = theme::old::dim;
                 pc.label = "free";
                 pc.name = "Valefar Assimilator Z - not placed";
                 pc.detail = "When you would gain another player's technology with a faction ability, you may place it on that player's "
@@ -690,7 +690,7 @@ void drawPiece(Canvas& c, const Piece& pc, float cx, float cy, float s, uint32_t
                 }
             c.ring(cx, cy, r, std::max(1.f, s / 14.f), wc, a);
             drawTextAligned(c, s >= 34 ? FONT_LG : FONT_SMB, int(cx - r), int(cy - (s >= 34 ? 10 : 7)), int(s), Align::Center, kSym[std::max(0, std::min(2, pc.value))],
-                            pc.dim ? theme::dim : theme::text);
+                            pc.dim ? theme::old::dim : theme::text);
             break;
         }
         case Kind::Zero: {
@@ -840,19 +840,19 @@ void drawPiece(Canvas& c, const Piece& pc, float cx, float cy, float s, uint32_t
 void drawTray(Canvas& c, const std::vector<Group>& gs, Rect r, uint32_t now, bool hover, const char* hint) {
     if (gs.empty()) return;
     c.fillRoundRect(r.x, r.y, r.w, r.h, 8, hover ? rgb(26, 34, 58) : rgb(18, 24, 42), 235);
-    c.frameRoundRect(r.x, r.y, r.w, r.h, 8, hover ? theme::gold : theme::border, 1);
+    c.frameRoundRect(r.x, r.y, r.w, r.h, 8, hover ? theme::gold : theme::old::border, 1);
     std::string title;
     for (const Group& g : gs) title += (title.empty() ? "" : " \xC2\xB7 ") + g.title;
     const std::string h = hint ? std::string(hint) : hover ? std::string("click to open") : keyLabel("Y") + ": open";
     drawText(c, FONT_SMB, r.x + 8, r.y + 4, fitText(FONT_SMB, title, r.w - 16 - (h.empty() ? 0 : textWidth(FONT_XS, h) + 10)), theme::gold);
-    if (!h.empty()) drawTextAligned(c, FONT_XS, r.x, r.y + 6, r.w - 8, Align::Right, h, theme::faint);
+    if (!h.empty()) drawTextAligned(c, FONT_XS, r.x, r.y + 6, r.w - 8, Align::Right, h, theme::old::faint);
     // every piece in one row, as large as fits
     std::vector<const Piece*> all;
     for (const Group& g : gs)
         for (const Piece& p : g.pieces) all.push_back(&p);
     const int top = r.y + 22, room = r.h - 22 - (r.h >= 58 ? 12 : 2);
     if (all.empty()) {
-        drawText(c, FONT_XS, r.x + 10, top + 4, fitText(FONT_XS, gs[0].empty.empty() ? "None yet." : gs[0].empty, r.w - 20), theme::dim);
+        drawText(c, FONT_XS, r.x + 10, top + 4, fitText(FONT_XS, gs[0].empty.empty() ? "None yet." : gs[0].empty, r.w - 20), theme::old::dim);
         return;
     }
     const int n = int(all.size());
@@ -864,7 +864,7 @@ void drawTray(Canvas& c, const std::vector<Group>& gs, Rect r, uint32_t now, boo
         drawPiece(c, *all[size_t(i)], cx, cy, size, now);
         if (r.h >= 58 && slot >= 26)
             drawTextAligned(c, FONT_XS, int(cx - slot / 2), r.y + r.h - 12, int(slot), Align::Center, fitText(FONT_XS, all[size_t(i)]->label, int(slot) - 2),
-                            all[size_t(i)]->dim ? theme::faint : theme::dim);
+                            all[size_t(i)]->dim ? theme::old::faint : theme::old::dim);
     }
 }
 
@@ -880,13 +880,13 @@ int drawDetail(Canvas& c, const Game& g, int p, const std::vector<Group>& gs, Re
         y += 20;
         if (!gr.note.empty()) {
             for (const std::string& l : wrapText(FONT_XS, gr.note, area.w - 8)) {
-                drawText(c, FONT_XS, area.x + 4, y, l, theme::dim);
+                drawText(c, FONT_XS, area.x + 4, y, l, theme::old::dim);
                 y += FONT_XS.lineHeight + 1;
             }
             y += 4;
         }
         if (gr.pieces.empty()) {
-            drawText(c, FONT_SM, area.x + 8, y, fitText(FONT_SM, gr.empty.empty() ? "None yet." : gr.empty, area.w - 16), theme::faint);
+            drawText(c, FONT_SM, area.x + 8, y, fitText(FONT_SM, gr.empty.empty() ? "None yet." : gr.empty, area.w - 16), theme::old::faint);
             y += 22;
         }
         const int tw = colW - 66;
@@ -901,10 +901,10 @@ int drawDetail(Canvas& c, const Game& g, int p, const std::vector<Group>& gs, Re
                 c.fillRoundRect(x, y, colW, rowH - 4, 8, rgb(18, 24, 42), 230);
                 drawPiece(c, pc, float(x + 30), float(y + std::min(rowH - 4, 64) / 2), 44.f, now);
                 const int tx = x + 60;
-                drawText(c, FONT_SMB, tx, y + 4, fitText(FONT_SMB, pc.name, tw), pc.dim ? theme::dim : theme::text);
+                drawText(c, FONT_SMB, tx, y + 4, fitText(FONT_SMB, pc.name, tw), pc.dim ? theme::old::dim : theme::text);
                 int ly = y + 21;
                 for (const std::string& l : wrapText(FONT_XS, pc.detail, tw)) {
-                    drawText(c, FONT_XS, tx, ly, l, theme::dim);
+                    drawText(c, FONT_XS, tx, ly, l, theme::old::dim);
                     ly += FONT_XS.lineHeight + 1;
                 }
             }

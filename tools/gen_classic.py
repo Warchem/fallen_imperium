@@ -31,6 +31,13 @@ PW, PH = 512, 256  # a planet's surface map (the 4K pack's size)
 
 # ---------------------------------------------------------------- the printed tile and its planets
 def tile_file(tid):
+    # the picture AsyncTI4 names for the system (92, 93 and 94 are also the numbers of the Keleres' older home tiles)
+    sysf = os.path.join(RES, "systems", "%s.json" % tid)
+    if os.path.exists(sysf):
+        name = json.load(open(sysf)).get("imagePath") or "-"
+        f = os.path.join(TILES, name)
+        if name.startswith(tid + "_") and os.path.exists(f):
+            return f
     fs = sorted(glob.glob(os.path.join(TILES, "%s_*.png" % tid))) + sorted(glob.glob(os.path.join(TILES, "%s.png" % tid)))
     fs = [f for f in fs if "_xmas" not in f]
     return fs[0] if fs else None

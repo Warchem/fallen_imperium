@@ -571,19 +571,20 @@ void Rules::foresightPickup(int q, int from, int to) {
     const int used = src.groundForces() + (fightersFree(G, q) ? 0 : src.count(UnitType::Fighter));
     const int room = forceCapacity(G, q, src) - used;
     if (room <= 0) return;
+    const int step = unitPickStep(G);  // (fixes 66, GitHub #48: a mech picked here was looked for on the next planet, and stayed)
     std::vector<Option> opts;
     for (int16_t x : G.systems[size_t(from)].planets) {
         const Force& f = G.planets[size_t(x)].units[size_t(q)];
         for (UnitType t : {UnitType::Infantry, UnitType::Mech})
-            for (int i = 0; i < f.count(t); ++i) opts.push_back({int(x) * 64 + int(t) * 8 + std::min(i, 7), std::string(unitTypeName(t)) + " on " + planetName(x), ""});
+            for (int i = 0; i < f.count(t); ++i) opts.push_back({int(x) * step + int(t) * 8 + std::min(i, 7), std::string(unitTypeName(t)) + " on " + planetName(x), ""});
     }
     if (opts.empty()) return;
     const std::vector<int> picks = fpickMany(q, Ab::Foresight, "Foresight: take which ground forces along?", opts, 0,
                                              std::min<int>(room, int(opts.size())), "Up to " + std::to_string(room) + " (the ships' free capacity).");
     int moved = 0;
     for (int id : picks) {
-        const int x = id / 64;
-        const UnitType t = UnitType((id % 64) / 8);
+        const int x = id / step;
+        const UnitType t = UnitType((id % step) / 8);
         Force& f = G.planets[size_t(x)].units[size_t(q)];
         if (f.count(t) <= 0) continue;
         const bool dmg = f.dmg[int(t)] > 0 && f.dmg[int(t)] >= f.count(t);
