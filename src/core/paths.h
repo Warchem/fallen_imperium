@@ -5,6 +5,8 @@
 // finds them:
 //   Windows             <Saved Games>\Fallen Imperium   (C:\Users\<you>\Saved Games\Fallen Imperium)
 //   Linux / Steam Deck  $XDG_DATA_HOME/Fallen Imperium, else ~/.local/share/Fallen Imperium
+//   macOS               ~/Library/Application Support/Fallen Imperium - with the log, bug reports and My Music too, as
+//                       the app itself is read-only (see local())
 //   the Miyoo, or a file named portable.txt next to the game: the game's own folder, as before 0.85.1
 // The first start that finds that folder without a profile or settings brings them in from the old place: the game's own
 // folder, or the newest copy in the folders beside it (an older version unzipped next to this one) - see init().
@@ -19,6 +21,10 @@ std::string user(const std::string& file);  // where that file of the player's l
 std::string shownDir();                   // the folder for the screen ("the game's folder" when it is that)
 const std::string& importedFrom();        // the folder the first start brought old files in from ("" = none)
 int importedCount();                      // how many files
-bool openFolder();                        // Windows: opens the folder in Explorer (elsewhere: false)
+bool openFolder();                        // Windows / macOS: opens the folder in Explorer / the Finder (elsewhere: false)
+bool openPath(const std::string& path);   // macOS: opens that folder in the Finder (elsewhere: false)
+// The player's other files - the log, bug reports, the "My Music" folder: next to the game (in the working folder), except on
+// macOS, where the game's folder is inside the app (read-only, signed): there they are in the player's folder too (after init())
+std::string local(const std::string& file);
 
 }  // namespace paths

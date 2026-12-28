@@ -8,6 +8,10 @@
 #include <sys/utsname.h>
 #include <unistd.h>
 #endif
+#ifdef __APPLE__
+#include <mach/mach.h>
+#include <sys/sysctl.h>
+#endif
 
 #include <algorithm>
 #include <cstdio>
@@ -26,7 +30,7 @@
 
 namespace {
 
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(__APPLE__)
 std::string readField(const char* path, const char* key) {
     std::ifstream in(path);
     std::string line;
@@ -71,6 +75,25 @@ public:
         char cwd[MAX_PATH] = "?";
         GetCurrentDirectoryA(sizeof cwd, cwd);
         lines_.push_back({"App folder", cwd});
+#elif defined(__APPLE__)
+        {  // (macOS has no /proc: the same from sysctl and the kernel's page counts)
+            char brand[128] = "";
+            size_t len = sizeof brand;
+            if (sysctlbyname("machdep.cpu.brand_string", brand, &len, nullptr, 0) != 0) brand[0] = 0;
+            lines_.push_back({"CPU", std::string(brand[0] ? brand : "?") + " (" + std::to_string(sysconf(_SC_NPROCESSORS_ONLN)) + " cores)"});
+            uint64_t mem = 0;
+            len = sizeof mem;
+            std::string memory = sysctlbyname("hw.memsize", &mem, &len, nullptr, 0) == 0 ? std::to_string(mem >> 20) + " MB total" : "?";
+            vm_statistics64_data_t vm{};
+            mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
+            if (host_statistics64(mach_host_self(), HOST_VM_INFO64, reinterpret_cast<host_info64_t>(&vm), &count) == KERN_SUCCESS)
+                memory += ", " + std::to_string((uint64_t(vm.free_count + vm.inactive_count) * uint64_t(vm_page_size)) >> 20) + " MB free";
+            lines_.push_back({"Memory", memory});
+            utsname u{};
+            if (uname(&u) == 0) lines_.push_back({"Kernel", std::string(u.sysname) + " " + u.release + " " + u.machine});
+            char cwd[1024] = "?";
+            if (getcwd(cwd, sizeof cwd)) lines_.push_back({"App folder", cwd});
+        }
 #else
         std::string cpu = readField("/proc/cpuinfo", "Hardware");
         if (cpu.empty()) cpu = readField("/proc/cpuinfo", "model name");
@@ -136,7 +159,11 @@ public:
             drawText(c, FONT_SM, 24, y, "Screen method for next launch: " + pref + "   (X to change)", theme::dim);
             y += 18;
         }
+#ifdef __APPLE__
+        drawText(c, FONT_SM, 24, y, "A log is written to ti4.log in your profile folder.", theme::dim);
+#else
         drawText(c, FONT_SM, 24, y, "A log is written to ti4.log in the app folder.", theme::dim);
+#endif
         if (app.platform().screenRescue()) drawHintBar(c, {{"X", "Screen method"}, {"B", "Back"}});
         else drawHintBar(c, {{"B", "Back"}});
     }
