@@ -1,7 +1,44 @@
 FALLEN IMPERIUM - for Windows, the Steam Deck and the Miyoo Mini Plus
 (an unofficial fan project of Twilight Imperium)
 Not affiliated with or endorsed by Asmodee or Fantasy Flight Games.
-Version 0.91.75 - Beta
+Version 0.92.0 - Beta
+
+NEW IN 0.92.0 - saved games by name, and the Firmament's other side
+  (0.92.0 also brings everything of 0.91.73 - 0.91.77 below: the new look
+  of every screen, the fixes from the GitHub reports and the mouse fixes.)
+  - Saved games: MENU > Saved games keeps the game you are in under a name
+    of your own. Load one there or with Load game on the title screen;
+    rename, save over and delete them in the same place. The list shows
+    who you play, the round, everyone's points and when it was saved. A
+    named save stays as it was when you play on from it.
+  - Your game still saves itself after every answer, as always, and
+    Continue game goes on from there - the title now says which game that
+    is. When a new or a loaded game takes its place, it is kept in the
+    list by itself (the last three; rename one to keep it for good). So
+    starting a new game no longer loses the old one.
+  - Casual games and Twilight's Fall have named saves. Leagues, the
+    tutorial and online games keep their own save, as before.
+  - The files are in the folder "saves" beside your profile (Windows:
+    Saved Games\Fallen Imperium\saves).
+  - The Firmament (Thunder's Edge): their faction overview has two sides.
+    Tab, or a click at the lower left, turns the table to the Obsidian:
+    leaders, flagship and mech, abilities, technologies, home planets,
+    promissory note and plots. The other way round once they have turned.
+    Another player's face-down plots stay face down there.
+
+NEW IN 0.91.77 - mouse fixes
+  - Faction overview: a click opens the Faction Pieces corner. The game's
+    own buttons under the screen caught it. No screen over the game lets
+    clicks through to them any more.
+  - Your turn: the list of component actions stays open when the mouse
+    moves away from its button. A click on another button of the row
+    closes it and does that action.
+  - Looking at the map with Tab, on your turn or someone else's: the
+    pinned objectives stay on screen, and X opens all of them.
+  - Rules Reference: the mouse wheel scrolls the side the pointer is on,
+    the list of topics or the page. A click on a topic opens it, and the
+    sections, the books and the search can be clicked while you read. A
+    click on the page's words no longer jumps to a related topic.
 
 NEW IN 0.91.75 - a new look, and fixes from the GitHub reports
   THE NEW LOOK (Windows and the Steam Deck; the Miyoo Mini Plus keeps

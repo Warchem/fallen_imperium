@@ -15,6 +15,9 @@ void clear();
 // (0.91.0, the interface size) everything registered so far, from one canvas's units into another's (k = old scale / new
 // scale): the game screen's rows and buttons kept under a screen laid out for 480 units drawn over it
 void rescale(float k);
+// (0.91.77, owner: "In the faction sheets menu, I can't click my mouse to the faction pieces section") a screen comes over what was drawn so
+// far: the rows and buttons under it don't take the mouse any more. A click where one was does nothing, as on a panel.
+void cover();
 // Widescreen (0.46.0): added to every rect from here on - a screen laid out for 640
 // units drawn centred on a wider one says where its rows are (set by CentredView).
 int& origin();
@@ -37,6 +40,13 @@ void addBlock(Rect r);
 // (0.61.2) the same for a whole-screen catcher under a window or a question ("a click elsewhere does nothing / closes it"): it takes
 // the click, but the map under it still follows the pointer and the wheel (overUi ignores it)
 void addBackdrop(Rect r, std::function<void()> act);
+
+// (0.91.77, owner: "it should be easier to use if the mouse hovered over the lists that scroll") a part of the screen that scrolls by
+// itself: the wheel over it runs `turn` (-1 up, 1 down) for every notch, whatever the keys move at the time.
+void addWheel(Rect r, std::function<void(int)> turn);
+// is there one at (x, y)? / turn it
+bool onWheel(float x, float y);
+void turnWheel(float x, float y, int dir);
 
 // The app's side. hover: runs the select of what is under (x, y); true if anything is.
 bool hover(float x, float y);

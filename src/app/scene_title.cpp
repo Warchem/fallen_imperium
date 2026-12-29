@@ -30,6 +30,7 @@
 #include "ui/tutorial_star.h"
 #include "ui/rules_codex.h"
 #include "app/rules_ref.h"
+#include "app/saves_ui.h"
 #include "game/profile.h"
 #include "app/league_ui.h"
 #include "gfx/font.h"
@@ -363,6 +364,8 @@ public:
                 std::string err;
                 if (s->loadSaved(&err)) app.push(makeGameScene(std::move(s)));
                 else error_ = "Couldn't load the saved game: " + err;
+            } else if (id == "load") {
+                app.push(makeSavesScene());
             } else if (id == "new") {
                 app.push(makeNewGameScene());
             } else if (id == "online") {
@@ -662,13 +665,27 @@ private:
         // check for a saved game now and then, not every frame
         if (!items_.empty() && ++checkTimer_ % 90 != 0) return;
         bool save = GameSession::saveExists();
-        if (save == hadSave_ && !items_.empty()) return;
+        const bool named = holo::on() && saves::any();  // (0.92) the list of saved games
+        std::string cont = "Your casual game, where you left off";
+        saves::Info live;
+        if (save && holo::on() && saves::read(GameSession::savePath(), live) && live.round > 0 && live.you() && !live.you()->faction.empty())
+            cont = std::string(ti::factionShortName(ti::findFaction(live.you()->faction.c_str()))) + ", round " + std::to_string(live.round) + " \xC2\xB7 " +
+                   std::to_string(live.you()->vp) + " of " + std::to_string(live.goal) + " points";
+        if (save == hadSave_ && named == hadNamed_ && cont == contText_ && !items_.empty()) return;
+        contText_ = cont;
+        const std::string was = sel_ >= 0 && sel_ < int(ids_.size()) ? ids_[size_t(sel_)] : std::string();
+        const bool sameSave = save == hadSave_;
         hadSave_ = save;
+        hadNamed_ = named;
         items_.clear();
         ids_.clear();
         if (save) {
-            items_.push_back({"Continue game", "Your casual game, where you left off"});  // (0.89.91: leagues and Twilight's Fall keep their own)
+            items_.push_back({"Continue game", cont});  // (0.89.91: leagues and Twilight's Fall keep their own)
             ids_.push_back("continue");
+        }
+        if (named) {
+            items_.push_back({"Load game", "Your saved games, by name"});
+            ids_.push_back("load");
         }
         // 0.80.0 (the owner's League Designer page: "Campaign", "Tournament", "Casual Game"); Device tests moved into Options
         items_.push_back({"Campaigns", "Eve of the Fall, Fated Expedition, Trade Wars \xC2\xB7 coming soon"});
@@ -701,6 +718,10 @@ private:
         // (0.80.0) the cursor starts on Continue game when there is one, else on Casual game (Campaigns, first in the list,
         // is still "coming soon")
         sel_ = int(std::find(ids_.begin(), ids_.end(), save ? "continue" : "new") - ids_.begin());
+        if (sameSave && !was.empty()) {  // (only the list of saved games came or went: the cursor stays where it was)
+            const int at = int(std::find(ids_.begin(), ids_.end(), was) - ids_.begin());
+            if (at < int(ids_.size())) sel_ = at;
+        }
     }
 
     static std::string tilesetLabel() { return std::string("Tilesets: ") + retro::tilesetName(retro::tileset()); }
@@ -916,7 +937,7 @@ private:
             }
         }
         // the menu
-        const int n = int(items_.size()), rowH = n > 8 ? 29 : n > 7 ? 32 : 34;
+        const int n = int(items_.size()), rowH = n > 9 ? 27 : n > 8 ? 29 : n > 7 ? 32 : 34;
         const Rect r{34, std::max(48, 226 - (n * rowH + 74) / 2), 258, n * rowH + 74};
         {  // its light, up from the console
             const float x0 = float(r.x + 30), x1 = float(r.x + r.w - 30), y0 = float(r.y + r.h), y1 = 412.f;
@@ -1221,7 +1242,8 @@ private:
     }
 
     int sel_ = 0, checkTimer_ = 0;
-    bool hadSave_ = false, tilesetRead_ = false;
+    bool hadSave_ = false, hadNamed_ = false, tilesetRead_ = false;
+    std::string contText_;  // (0.92) what Continue game goes back to
     int introState_ = -1;                    // 0.59.70: -1 not decided yet, 1 the opening runs, 0 the menu
     uint32_t introBegin_ = 0, introT0_ = 0;  // when the title came up; when the opening's clock started
     int glyphs_ = 0;                         // the letters whose chimes have played

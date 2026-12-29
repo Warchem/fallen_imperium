@@ -22,6 +22,7 @@
 #include "engine/map.h"
 #include "engine/personality.h"
 #include "game/session.h"
+#include "game/saves.h"
 #include "gfx/font.h"
 #include "gfx/image.h"
 #include "ui/icons.h"
@@ -505,6 +506,7 @@ public:
             }
         }
         std::unique_ptr<GameSession> session(new GameSession());
+        if (!online_) saves::keepLive(twilight_);  // (0.92) the game it replaces stays in the list of saved games
         if (twilight_) session->setSavePath(GameSession::twilightPath());  // (0.89.91) its own save, continued from Campaigns
         if (!session->startNew(s)) {
             LOG("newgame: engine failed to start: %s", session->engine().crashMessage().c_str());
@@ -1456,7 +1458,7 @@ public:
         pg.hints(h, rw + 30);
         // (words that mustn't be missed: replacing a saved game)
         if (twilight_ && twilightSaved_) {
-            const std::string s = "Starting replaces your saved Twilight's Fall game";
+            const std::string s = "Your saved Twilight's Fall game stays under Load game";  // (0.92: it is kept in the list)
             const int tw = textWidth(FONT_XS, s) + 16;
             c.fillRect(M.x + (M.w - tw) / 2, M.y + 1, tw, 16, rgb(40, 26, 4), 220);
             drawTextAligned(c, FONT_XS, M.x, M.y + 2, M.w, Align::Center, s, rgb(240, 190, 110));

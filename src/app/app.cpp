@@ -342,6 +342,14 @@ int App::run() {
             }
             input_.setPan(px, py);
         }
+        // (0.91.77) a part of the screen that scrolls by itself takes the wheel over it
+        if (input_.mouse().wheel != 0.f && !stack_.empty() && !stack_.back()->wantsAllButtons() && hits::onWheel(input_.mouse().x, input_.mouse().y)) {
+            wheelAcc_ += input_.mouse().wheel;
+            input_.mouseState().wheel = 0.f;
+            for (; wheelAcc_ >= 1.f; wheelAcc_ -= 1.f) hits::turnWheel(input_.mouse().x, input_.mouse().y, -1);
+            for (; wheelAcc_ <= -1.f; wheelAcc_ += 1.f) hits::turnWheel(input_.mouse().x, input_.mouse().y, 1);
+            wheelTurned_ = dirty_ = true;
+        }
         // the wheel on screens without a map: up and down through the lists
         if (input_.mouse().wheel != 0.f && !stack_.empty() && stack_.back()->wheelScrolls(input_.mouse().x, input_.mouse().y) &&
             !stack_.back()->wantsAllButtons()) {
@@ -408,6 +416,12 @@ int App::run() {
                 drawPointerLight(*top);
             };
             drawFrame();
+            if (wheelTurned_) {  // (0.91.77) another row lies under the pointer now: it lights up
+                wheelTurned_ = false;
+                if (hits::hover(input_.mouse().x, input_.mouse().y)) {
+                    drawFrame();
+                }
+            }
             if (mapUsed_ && mapList_.tainted) {  // (0.91.5) something drew on a recorded canvas's own pixels: this frame the old way
                 static uint32_t logged = 0;
                 if (!logged || frameStart - logged > 10000) {

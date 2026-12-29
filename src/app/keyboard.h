@@ -36,12 +36,14 @@ struct Keyboard {
     std::string text, before;
     int row = 0, col = 0;
     bool shift = false;  // the next letter the other case
+    size_t most = 0;     // (0.92) how long it may be (0: the kind's own)
+    bool fresh = false;  // (0.92) the text is a suggestion: the first letter typed takes its place, Delete clears it
     static constexpr int kShift = -1, kSpace = -2, kDel = -3, kDone = -4;  // (the keys that aren't a character)
 
     bool words() const { return kind != Code; }  // (a name or a message: letters, Shift, Space)
     int cols() const { return words() ? 10 : 3; }
     int rows() const { return kind == Chat ? 6 : kind == Name ? 5 : 4; }
-    size_t maxLen() const { return kind == Chat ? 120 : kind == Name ? 16 : 22; }
+    size_t maxLen() const { return most ? most : kind == Chat ? 120 : kind == Name ? 16 : 22; }
     int charRows() const { return kind == Chat ? 5 : 4; }
     // the key in that cell: a character, or a Special
     int key(int r, int c) const {
@@ -64,6 +66,8 @@ struct Keyboard {
     }
     void begin(Kind k, const std::string& t) {
         kind = k;
+        most = 0;
+        fresh = false;
         open = true;
         text = before = t;
         row = kind == Name ? 0 : 0;
@@ -72,6 +76,7 @@ struct Keyboard {
     }
     // (the on-screen keys) a name's words start with a capital; a message's sentences
     bool capitalNext() const {
+        if (fresh) return true;
         if (kind == Chat) {
             size_t i = text.size();
             while (i > 0 && text[i - 1] == ' ') --i;
@@ -83,14 +88,20 @@ struct Keyboard {
     // character of a message
     void typeRaw(char ch) {
         const unsigned char u = static_cast<unsigned char>(ch);
-        if (u < 32 || u > 126 || text.size() >= maxLen()) return;
+        if (u < 32 || u > 126 || (text.size() >= maxLen() && !fresh)) return;
         if (kind == Code && !std::isdigit(u)) return;
         if (kind == Name && !std::isalnum(u) && !std::strchr(" -'.!", ch)) return;
         if (ch == ' ' && (text.empty() || text.back() == ' ')) return;
+        if (fresh) text.clear(), fresh = false;
         text += ch;
         shift = false;
     }
     void type(int k) {
+        if (fresh && (k > 0 || k == kDel)) {
+            text.clear();
+            fresh = false;
+            if (k == kDel) return;
+        }
         if (k > 0) {
             if (text.size() >= maxLen()) return;
             char ch = char(k);
@@ -129,7 +140,8 @@ struct Keyboard {
         if (in.pressed(Btn::Y) && words()) type(kSpace);
         if (in.pressed(Btn::B)) {
             if (text.empty()) return close(-1);
-            text.pop_back();
+            if (fresh) text.clear(), fresh = false;
+            else text.pop_back();
         }
         if (in.pressed(Btn::A)) {
             const int k = key(row, col);
@@ -163,6 +175,7 @@ struct Keyboard {
         while (vis.size() > 1 && textWidth(tf, vis) > f.w - 16) vis.erase(0, 1);
         const int tw = textWidth(tf, vis);
         const int tx = kind == Chat ? f.x + 8 : f.x + (f.w - tw) / 2;
+        if (fresh && tw > 0) c.fillRect(tx - 3, f.y + 5, tw + 6, 24, theme::gold, 70);  // (marked, as a text about to be replaced)
         drawText(c, tf, tx, f.y + (kind == Chat ? 10 : 6), vis, theme::text);
         if ((now / 500) % 2 == 0) c.fillRect(tx + tw + 2, f.y + 7, 2, 22, theme::gold);
         if (words() && shift) drawText(c, FONT_XS, f.x + 6, f.y + 2, "Shift", theme::gold);

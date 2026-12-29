@@ -10,6 +10,7 @@
 // folder, or the newest copy in the folders beside it (an older version unzipped next to this one) - see init().
 #pragma once
 #include <string>
+#include <vector>
 
 namespace paths {
 
@@ -19,6 +20,8 @@ std::string user(const std::string& file);  // where that file of the player's l
 std::string shownDir();                   // the folder for the screen ("the game's folder" when it is that)
 const std::string& importedFrom();        // the folder the first start brought old files in from ("" = none)
 int importedCount();                      // how many files
+bool ensure(const std::string& dir);        // (0.92) that folder is there (made if need be)
+std::vector<std::string> files(const std::string& dir, const std::string& ending);  // (0.92) the files in it with that ending (names)
 bool openFolder();                        // Windows: opens the folder in Explorer (elsewhere: false)
 
 }  // namespace paths

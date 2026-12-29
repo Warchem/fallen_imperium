@@ -52,6 +52,15 @@ public:
             if (in.pressed(Btn::B)) confirmPass_ = false;
             return false;
         }
+        if (clicked_ >= 0) {  // (another button of the row, clicked while the component actions are open)
+            const int i = clicked_;
+            clicked_ = -1;
+            if (open_ && i < int(bar_.size())) {
+                open_ = false;
+                cur_ = i;
+                return bar_[size_t(i)] == kComponents ? false : choose(bar_[size_t(i)]);
+            }
+        }
         if (open_) return updateWindow(in);
         const int n = int(bar_.size());
         if (n == 0) return false;
@@ -146,7 +155,7 @@ private:
     CardHook card_;
     std::vector<int> bar_, ends_;
     std::vector<Row> rows_;
-    int nego_ = -1, cur_ = 0, sel_ = 0, scroll_ = 0, passIdx_ = -1, shown_ = 1;
+    int nego_ = -1, cur_ = 0, sel_ = 0, scroll_ = 0, passIdx_ = -1, shown_ = 1, clicked_ = -1;
     bool open_ = false, confirmPass_ = false;
 
     bool enabled(int b) const { return b == kComponents || (b >= 0 && d_.options[size_t(b)].enabled); }
@@ -231,10 +240,10 @@ private:
         if (iw) x += iw + 5;
         drawText(c, FONT_SM, x, r.y + (r.h - FONT_SM.lineHeight) / 2, s, off ? theme::faint : rgb(226, 236, 246));
         if (kw) holo::key(c, x + textWidth(FONT_SM, s) + 7, cy - 7, key);
-        hits::add(r, [this, i]() {
-            cur_ = i;
-            open_ = false;
-        });
+        // (0.91.77, owner: "component actions, when clicked on, closes immediately when I move the mouse away from the component action button":
+        // pointing at a button of the row closed the window) with the window open only a click on one does something
+        if (open_) hits::addAction(r, [this, i]() { clicked_ = i; });
+        else hits::add(r, [this, i]() { cur_ = i; });
     }
 
     // over the console: what the button under the cursor does

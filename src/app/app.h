@@ -14,7 +14,7 @@
 #include "gfx/drawlist.h"
 #include "platform/platform.h"
 
-#define TI4_VERSION "0.91.75"
+#define TI4_VERSION "0.92.0"
 #if defined(_WIN32) || defined(TI4_SDL2)
 #define TI4_STAGE "Stage 12: PC edition \xC2\xB7 Beta"
 #else
@@ -144,6 +144,7 @@ private:
     std::vector<Btn> injected_;
     Btn leftBtn_ = Btn::None;
     float dragDist_ = 0, wheelAcc_ = 0;
+    bool wheelTurned_ = false;  // (0.91.77) a scrolling part moved: what is under the pointer is looked up again after the draw
     bool panHeld_[4] = {}, panAsDpad_[4] = {};
     bool panFast_ = false;                       // (0.72.0) Shift held: the camera goes faster
     bool edging_ = false;                        // (0.72.0) the pointer is at an edge (edge scrolling)

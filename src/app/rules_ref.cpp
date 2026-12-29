@@ -221,6 +221,7 @@ void Reader::openTopic(int t, bool remember) {
     topic_ = t;
     textScroll_ = 0;
     link_ = 0;
+    listFree_ = false;
     buildRows();
 }
 
@@ -310,6 +311,8 @@ bool Reader::update(App& app, const Input& in, uint32_t now) {
                 query_ = keys_.text;
                 found_ = search(query_);
                 if (query_.empty()) found_.clear();
+                if (view_ == kTopic) view_ = kIndex, history_.clear(), direct_ = false;  // (0.91.77: a search from an open topic)
+                listFree_ = false;
                 tab_ = query_.empty() ? 0 : int(sections().size()) - 1;  // (the results: the last section)
                 sel_ = scroll_ = 0;
             }
@@ -320,6 +323,19 @@ bool Reader::update(App& app, const Input& in, uint32_t now) {
     clickTab_ = clickLink_ = -1;
     const int cT = clickTopic_;
     clickTopic_ = -1;
+    // (0.91.77, owner) everything of the page takes the mouse while a topic is read too: the search, a section, a book
+    if (clickSearch_) {
+        clickSearch_ = false;
+        keys_.begin(kbd::Keyboard::Name, query_);
+        keys_.text.clear();
+        return true;
+    }
+    if (view_ == kTopic && ((ct >= 0 && ct != tab_) || (clickBook_ >= 0 && clickBook_ != book_))) view_ = kIndex, history_.clear(), direct_ = false;
+    if (view_ == kTopic) clickBook_ = -1;  // (the open book's own button)
+    if (view_ == kIndex && cl >= 0 && topic_ >= 0 && cl < kRuleTopics[topic_].relCount) {  // (a related topic of the page shown beside the list)
+        openTopic(related(kRuleTopics[topic_], cl), false);
+        return true;
+    }
     if (view_ == kTopic && cT >= 0) {  // (the PC interface: a click on another topic of the list)
         const std::vector<int> l = list();
         if (cT < int(l.size())) sel_ = cT, openTopic(l[size_t(cT)], true), audio::play(audio::Sfx::Toggle);
@@ -420,17 +436,23 @@ bool Reader::update(App& app, const Input& in, uint32_t now) {
     }
     const std::vector<int> l = list();
     const int m = int(l.size());
+    for (Btn b : {Btn::Up, Btn::Down, Btn::Left, Btn::Right, Btn::L1, Btn::R1, Btn::L2, Btn::R2})
+        if (in.pressed(b)) listFree_ = false;
     if (m > 0) {
         if (in.pressed(Btn::Up)) sel_ = (sel_ + m - 1) % m;
         if (in.pressed(Btn::Down)) sel_ = (sel_ + 1) % m;
         if (in.pressed(Btn::L2)) sel_ = std::max(0, sel_ - listShown_);
         if (in.pressed(Btn::R2)) sel_ = std::min(m - 1, sel_ + listShown_);
         sel_ = std::max(0, std::min(m - 1, sel_));
-        if (sel_ < scroll_) scroll_ = sel_;
-        if (sel_ >= scroll_ + listShown_) scroll_ = sel_ - listShown_ + 1;
+        if (!listFree_) {
+            if (sel_ < scroll_) scroll_ = sel_;
+            if (sel_ >= scroll_ + listShown_) scroll_ = sel_ - listShown_ + 1;
+        }
         if (in.pressed(Btn::A)) {
             history_.clear();
+            const int keep = holo::on() && rowsTopic_ == l[size_t(sel_)] ? textScroll_ : 0;  // (its page beside the list may be scrolled already)
             openTopic(l[size_t(sel_)], false);
+            textScroll_ = keep;
             return true;
         }
     }
@@ -605,10 +627,15 @@ void Reader::drawPage(Canvas& c, int x0, int w, int top, int bottom, int barX) {
     }
     textShown_ = shown;
     if (shown < int(rows_.size())) {
-        drawScrollBar(c, Rect{barX, top, 4, bottom - top}, textScroll_, shown, int(rows_.size()));
+        drawScrollBar(c, Rect{barX, top, 4, bottom - top}, textScroll_, shown, int(rows_.size()), [this](int dir) { scrollText(dir * std::max(1, textShown_ - 2)); });
         if (!holo::on() && textScroll_ + shown < int(rows_.size()))
             drawTextAligned(c, FONT_XS, x0, bottom - 2, barX - 10 - x0, Align::Right, "\xE2\x96\xBC more", theme::faint);
     }
+}
+void Reader::scrollText(int d) { textScroll_ = std::max(0, std::min(std::max(0, int(rows_.size()) - textShown_), textScroll_ + d)); }
+void Reader::scrollList(int d) {
+    scroll_ = std::max(0, std::min(std::max(0, int(list().size()) - listShown_), scroll_ + d));
+    listFree_ = true;
 }
 void Reader::drawRelated(Canvas& c, const RuleTopic& t, int x, int right, int ry, bool active) {
         drawText(c, FONT_XS, x, ry + 6, "RELATED", theme::faint);
@@ -655,14 +682,20 @@ void Reader::drawPc(Canvas& c, uint32_t now) {
     const Rect r = pg.panel(824);
     const bool wide = r.w >= 700, reading = view_ == kTopic;
     const int lw = wide ? 238 : 196;
+    if (reading) hits::addBlock(r);  // (0.91.77: a click on the page's words is no A - it opened the first related topic)
     // ---- the search, and the sections
     rulescodex::draw(c, float(r.x + 15), float(r.y + 12), now, false, 255, true);
     const Rect q{r.x + 34, r.y, lw - 34, 24};
     c.fillRect(q.x, q.y, q.w, q.h, rgb(5, 10, 18), 235);
     c.frameRect(q.x, q.y, q.w, q.h, section() == -2 ? holo::tint() : theme::border, 1);
     drawText(c, FONT_SM, q.x + 9, q.y + (q.h - FONT_SM.lineHeight) / 2, fitText(FONT_SM, query_.empty() ? "Search the rules" : query_, q.w - 40), query_.empty() ? theme::dim : theme::text);
-    holo::key(c, q.x + q.w - holo::keyWidth("Y") - 6, q.y + 5, "Y");
-    if (!reading && !keys_.open) hits::addButton(q, Btn::Y);
+    if (!reading) holo::key(c, q.x + q.w - holo::keyWidth("Y") - 6, q.y + 5, "Y");
+    if (!keys_.open) {
+        hits::addAction(q, [this]() { clickSearch_ = true; });
+        // (0.91.77, owner: "I have to click V in order to switch between scrolls") the wheel turns the part under the pointer
+        hits::addWheel(Rect{r.x - 8, r.y, lw + 14, r.h}, [this](int dir) { scrollList(dir * 3); });
+        hits::addWheel(Rect{r.x + lw + 6, r.y, r.w - lw + 2, r.h}, [this](int dir) { scrollText(dir * 3); });
+    }
     const std::vector<int> secs = sections();
     int x = r.x, y = r.y + 31;
     for (int k = 0; k < int(secs.size()); ++k) {
@@ -673,7 +706,7 @@ void Reader::drawPc(Canvas& c, uint32_t now) {
         const bool on = k == tab_;
         holo::button(c, b, "", "", on ? holo::Btn_::On : holo::Btn_::Plain);
         drawCaps(c, FONT_CAP, b.x + 7, b.y + (b.h - FONT_CAP.lineHeight) / 2, nm, on ? theme::text : secs[size_t(k)] == -2 ? holo::tintText() : theme::dim, 0.8f);
-        if (!reading) hits::addAction(b, [this, k]() { clickTab_ = k; });
+        hits::addAction(b, [this, k]() { clickTab_ = k; });
         x += w + 4;
     }
     y += 25;
@@ -690,8 +723,10 @@ void Reader::drawPc(Canvas& c, uint32_t now) {
     if (reading) {
         const int at = int(std::find(l.begin(), l.end(), topic_) - l.begin());
         cur = at < int(l.size()) ? at : -1;
-        if (cur >= 0 && cur < scroll_) scroll_ = cur;
-        if (cur >= scroll_ + listShown_) scroll_ = cur - listShown_ + 1;
+        if (!listFree_) {
+            if (cur >= 0 && cur < scroll_) scroll_ = cur;
+            if (cur >= scroll_ + listShown_) scroll_ = cur - listShown_ + 1;
+        }
     }
     scroll_ = std::max(0, std::min(scroll_, std::max(0, int(l.size()) - listShown_)));
     for (int k = scroll_; k < int(l.size()) && k < scroll_ + listShown_; ++k) {
@@ -707,9 +742,7 @@ void Reader::drawPc(Canvas& c, uint32_t now) {
     }
     if (l.empty()) menupage::words(c, FONT_SM, r.x, y + 6, lw - 10, query_.empty() ? "Nothing here." : "Nothing in the rules mentions \"" + query_ + "\".", theme::dim);
     if (int(l.size()) > listShown_)
-        drawScrollBar(c, Rect{r.x + lw - 5, y, 4, listShown_ * rowH}, scroll_, listShown_, int(l.size()), [this](int dir) {
-            if (view_ == kIndex) sel_ = std::max(0, std::min(int(list().size()) - 1, sel_ + dir * std::max(1, listShown_ - 1)));
-        });
+        drawScrollBar(c, Rect{r.x + lw - 5, y, 4, listShown_ * rowH}, scroll_, listShown_, int(l.size()), [this](int dir) { scrollList(dir * std::max(1, listShown_ - 1)); });
     // ---- the books
     const int px = r.x + lw + 16, pw = r.x + r.w - px;
     c.vline(px - 9, r.y, r.y + r.h, theme::border, 160);
@@ -725,7 +758,7 @@ void Reader::drawPc(Canvas& c, uint32_t now) {
             const bool on = b == book_;
             holo::button(c, rr, "", "", on ? holo::Btn_::On : holo::Btn_::Plain);
             drawTextAligned(c, FONT_XS, rr.x, rr.y + (rr.h - FONT_XS.lineHeight) / 2, rr.w, Align::Center, fitText(FONT_XS, kPill[b], rr.w - 4), on ? theme::text : theme::dim);
-            if (!reading) hits::addAction(rr, [this, b]() { clickBook_ = b; });
+            hits::addAction(rr, [this, b]() { clickBook_ = b; });
             bx += w + 5;
         }
     }
@@ -739,7 +772,6 @@ void Reader::drawPc(Canvas& c, uint32_t now) {
             buildRows();
             textScroll_ = std::min(keep, std::max(0, int(rows_.size()) - 1));
         }
-        if (!reading) textScroll_ = 0;
         const RuleTopic& t = kRuleTopics[want];
         const bool numbered = std::isdigit(static_cast<unsigned char>(t.id[0])) && std::strcmp(t.id, "0") != 0;
         holo::label(c, px, r.y + 31, std::string(kBookShort[bookOf(t.group)]) + " \xC2\xB7 " + kGroupNames[t.group], true);

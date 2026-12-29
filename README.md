@@ -4,7 +4,7 @@ An unofficial fan-made digital version of **Twilight Imperium 4th Edition** for 
 (Linux), played against computer opponents (3 to 8 players, or hot-seat with friends). It began on the Miyoo Mini
 Plus handheld, which still gets a build now and then (the latest: **0.91.69**).
 
-**Current version: 0.91.75 (Beta).** Downloads are on the [Releases](../../releases) page.
+**Current version: 0.92.0 (Beta).** Downloads are on the [Releases](../../releases) page.
 
 > Unofficial fan project. Twilight Imperium is a trademark of Fantasy Flight Games; this project is not
 > affiliated with or endorsed by Fantasy Flight Games or Asmodee. It is free and not for sale.
@@ -63,6 +63,11 @@ Plus handheld, which still gets a build now and then (the latest: **0.91.69**).
 The full list, version by version, is in `GUIDE.txt` (in the download, and `package/README.txt` here). Games
 started with an older version keep their own rules, so old saves replay exactly as before.
 
+- **0.92.0 - saved games by name, and the Firmament's other side.** MENU > Saved games keeps a game under a name of its
+  own; load, rename, save over or delete it there, or with Load game on the title screen. The game under Continue is kept
+  in the list by itself when another one takes its place. The Firmament's faction overview turns over to the Obsidian
+  (Tab). With the mouse: the Faction Pieces corner takes a click, the component actions stay open, the objectives stay on
+  screen while you look at the map, and the Rules Reference scrolls the side the pointer is on.
 - **0.91.75 - the new look, and the GitHub reports #41-#51.** Every screen is new on Windows and the Steam Deck: the
   title, New Game, the Career, online games, the map, the strategy cards, voting, research, combat, negotiations, your
   cards, the faction overview, the Rules Codex, options and the end of the game. The Classic tileset's skies were painted

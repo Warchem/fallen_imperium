@@ -22,6 +22,14 @@ std::vector<Rect>& panels() {  // (0.61.2)
     static std::vector<Rect> v;
     return v;
 }
+struct Wheel {  // (0.91.77)
+    Rect r;
+    std::function<void(int)> turn;
+};
+std::vector<Wheel>& wheels() {
+    static std::vector<Wheel> v;
+    return v;
+}
 bool inside(const Rect& r, float x, float y) { return x >= float(r.x) && y >= float(r.y) && x < float(r.x + r.w) && y < float(r.y + r.h); }
 const Hit* at(float x, float y) {
     const auto& v = list();
@@ -35,6 +43,13 @@ const Hit* at(float x, float y) {
 void clear() {
     list().clear();
     panels().clear();
+    wheels().clear();
+}
+void cover() {
+    for (const Hit& h : list())
+        if (h.kind != 3) panels().push_back(h.r);
+    list().clear();
+    wheels().clear();
 }
 void rescale(float k) {
     auto sc = [k](Rect r) {
@@ -44,6 +59,7 @@ void rescale(float k) {
     };
     for (Hit& h : list()) h.r = sc(h.r);
     for (Rect& r : panels()) r = sc(r);
+    for (Wheel& w : wheels()) w.r = sc(w.r);
 }
 int& origin() {
     static int x = 0;
@@ -87,6 +103,22 @@ bool hover(float x, float y) {
     if (!h) return false;
     if (h->kind == 0 && h->fn) h->fn();
     return true;
+}
+
+void addWheel(Rect r, std::function<void(int)> turn) { wheels().push_back({moved(r), std::move(turn)}); }
+bool onWheel(float x, float y) {
+    for (const Wheel& w : wheels())
+        if (inside(w.r, x, y)) return true;
+    return false;
+}
+void turnWheel(float x, float y, int dir) {
+    const auto& v = wheels();
+    for (size_t i = v.size(); i-- > 0;)
+        if (inside(v[i].r, x, y)) {
+            const std::function<void(int)> turn = v[i].turn;
+            if (turn) turn(dir);
+            return;
+        }
 }
 
 bool any(float x, float y) { return at(x, y) != nullptr; }

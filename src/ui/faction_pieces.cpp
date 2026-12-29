@@ -69,7 +69,7 @@ void unitsLine(const Force& f, int sys, const Game& g, Group& gr, const char* wh
 
 }  // namespace
 
-std::vector<Group> of(const Game& g, int p, int viewer) {
+std::vector<Group> of(const Game& g, int p, int viewer, bool plotsDown) {
     std::vector<Group> out;
     if (p < 0 || p >= g.numPlayers) return out;
     const Player& pl = g.players[size_t(p)];
@@ -102,7 +102,7 @@ std::vector<Group> of(const Game& g, int p, int viewer) {
 
     // ---- the Firmament / the Obsidian: plot cards with their puppets' control tokens
     if (te && (is("firmament") || is("obsidian"))) {
-        const bool obs = is("obsidian"), open = obs || p == viewer;
+        const bool obs = is("obsidian"), open = (obs && !plotsDown) || p == viewer;
         Group gr;
         gr.title = "Plots";
         gr.note = obs ? "Revealed plots: the players whose control tokens are on a plot are its puppets and suffer it."

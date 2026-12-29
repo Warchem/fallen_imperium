@@ -232,6 +232,33 @@ std::string shownDir() {
 const std::string& importedFrom() { return g_imported; }
 int importedCount() { return g_count; }
 
+bool ensure(const std::string& dir) {
+    std::string d = dir;
+    while (d.size() > 1 && (d.back() == '/' || d.back() == '\\')) d.pop_back();
+    return exists(d) || makeDirs(d);
+}
+std::vector<std::string> files(const std::string& dir, const std::string& ending) {
+    std::vector<std::string> v;
+    auto take = [&](const std::string& n) {
+        if (n.size() > ending.size() && n.compare(n.size() - ending.size(), ending.size(), ending) == 0) v.push_back(n);
+    };
+#ifdef _WIN32
+    _finddata_t fd;
+    const intptr_t h = _findfirst((dir + "*").c_str(), &fd);
+    if (h == -1) return v;
+    do {
+        if (!(fd.attrib & _A_SUBDIR)) take(fd.name);
+    } while (_findnext(h, &fd) == 0);
+    _findclose(h);
+#else
+    DIR* d = opendir(dir.c_str());
+    if (!d) return v;
+    while (dirent* e = readdir(d)) take(e->d_name);
+    closedir(d);
+#endif
+    return v;
+}
+
 bool openFolder() {
 #ifdef _WIN32
     typedef HINSTANCE(WINAPI * Shell)(HWND, LPCSTR, LPCSTR, LPCSTR, LPCSTR, INT);

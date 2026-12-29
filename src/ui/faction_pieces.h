@@ -42,7 +42,8 @@ struct Group {
 };
 
 // Player p's faction pieces, as `viewer` may see them (empty: the faction has none).
-std::vector<Group> of(const ti::Game& g, int p, int viewer);
+// plotsDown (0.92): the Obsidian side of a Firmament player shown before they turn: another player's plots stay face down
+std::vector<Group> of(const ti::Game& g, int p, int viewer, bool plotsDown = false);
 
 void drawPiece(Canvas& c, const Piece& pc, float cx, float cy, float size, uint32_t now, int alpha = 255);
 // The tray in the bottom right of the faction sheet.

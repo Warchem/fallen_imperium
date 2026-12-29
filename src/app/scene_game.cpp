@@ -17,6 +17,7 @@
 #include "app/keyboard.h"
 #include "app/recap.h"
 #include "app/rules_ref.h"
+#include "app/saves_ui.h"
 #include "audio/audio.h"
 #include "core/log.h"
 #include "engine/query.h"
@@ -68,6 +69,8 @@ using namespace ti;
 // (test only, TI4_FTSPLIT=1 with TI4_UITEST_ONLY=frametimes) where a game frame's time goes: 0 background, 1 map, 2 combat tile,
 // 3 side panel, 4 feed + question, 5 upper layer
 double g_ftSplit[8];
+std::unique_ptr<Scene> makeGameScene(std::unique_ptr<GameSession> session);  // (below; 0.92: a loaded game takes this one's place)
+
 namespace {
 struct FtLap {
     bool on;
@@ -482,7 +485,8 @@ public:
                     return;
                 }
                 browseMap(in, now);
-                if (in.pressed(Btn::R2) || in.pressed(Btn::B)) aside_ = false;
+                if (in.pressed(Btn::X)) overlay_ = Overlay::Objectives;  // (0.91.77)
+                else if (in.pressed(Btn::R2) || in.pressed(Btn::B)) aside_ = false;
                 else if (in.pressed(Btn::A) && !clickOnUi(in)) openAtCursor(g);
                 return;
             }
@@ -569,7 +573,8 @@ public:
             ui_->ageError(now);
             if (peek_) {
                 browseMap(in, now);
-                if (in.pressed(Btn::A) && !clickOnUi(in)) openAtCursor(g);  // the tile, large / a faction's info (0.20.0)
+                if (in.pressed(Btn::X)) overlay_ = Overlay::Objectives;  // (0.91.77: here too)
+                else if (in.pressed(Btn::A) && !clickOnUi(in)) openAtCursor(g);  // the tile, large / a faction's info (0.20.0)
                 else if (in.pressed(Btn::R2) || in.pressed(Btn::B)) peek_ = false;
                 return;
             }
@@ -633,7 +638,8 @@ public:
         // Browsing the map while the computer players act. R2: the map view, where A opens a tile.
         if (peek_) {
             browseMap(in, now);
-            if (in.pressed(Btn::A) && !clickOnUi(in)) openAtCursor(g);
+            if (in.pressed(Btn::X)) overlay_ = Overlay::Objectives;
+            else if (in.pressed(Btn::A) && !clickOnUi(in)) openAtCursor(g);
             else if (in.pressed(Btn::R2) || in.pressed(Btn::B)) peek_ = false;
             return;
         }
@@ -920,6 +926,7 @@ public:
         if (pcHud() && showUi && ui_->ownsConsole()) feedRight_ = std::max(200, consoleRect().x + (consoleRect().w - std::min(620, consoleRect().w - 60)) / 2 - 10);  // (left of the turn's prompt)
         const bool stage = cardOnStage();
         if (pcHud() && !stage) drawPinned(c, g, showUi);
+        else pinNoRoom_ = true;
         if (stage) feedRight_ = 0;
         else if (!talking && pcHud()) drawFeedPc(c, now, showUi && !ui_->ownsConsole());
         else if (!talking) drawFeed(c, now, showUi);
@@ -982,10 +989,10 @@ public:
         std::vector<std::pair<std::string, std::string>> hints;
         if (holding || combatHold) {
             hints = {{"A", "Continue"}, {"D-PAD", "Look"}, {"L2", "Panel"}, {"MENU", "Menu"}};
-            if (cardAside()) drawTextShadow(c, FONT_MDB, 10, underStrip(), keyText("Looking at the map - press R2 to go back to the card"), theme::cyan);
+            if (cardAside()) drawTextShadow(c, FONT_MDB, besidePinned(), underStrip(), keyText("Looking at the map - press R2 to go back to the card"), theme::cyan);
         } else if (peek_) {
             hints = {{"D-PAD", "Look"}, {"L1/R1", "Zoom"}, {"L2", "Panel"}, {"R2", "Back to decision"}};
-            drawTextShadow(c, FONT_MDB, 10, underStrip(), keyText("Looking at the map - press R2 to return"), theme::cyan);  // (under the screen buttons)
+            drawTextShadow(c, FONT_MDB, besidePinned(), underStrip(), keyText("Looking at the map - press R2 to return"), theme::cyan);  // (under the screen buttons)
         } else if (ui_) {
             hints = ui_->hints();
             if (choiceHere && agendaPanel) hints.push_back({"L2", tab_ == 0 ? "Card" : "Votes"});  // (0.91.0)
@@ -1026,9 +1033,9 @@ public:
         }
         const char* openWhat = map_.playPlayer() >= 0 ? "Cards in play" : map_.infoPlayer() >= 0 ? (factable::available() ? "Faction overview" : "Faction sheet")
                                                                                                     : "Open the tile";
-        if (cardAside()) hints = {{"D-PAD", "Look"}, {"A", openWhat}, {"L1/R1", "Zoom"}, {"L2", "Panel"}, {"R2", "Back to the card"}};
-        else if (peek_ && !ui_) hints = {{"D-PAD", "Look"}, {"A", openWhat}, {"L1/R1", "Zoom"}, {"R2", "Back"}};
-        else if (peek_) hints = {{"D-PAD", "Look"}, {"A", openWhat}, {"L1/R1", "Zoom"}, {"R2", "Back to decision"}};
+        if (cardAside()) hints = {{"D-PAD", "Look"}, {"A", openWhat}, {"L1/R1", "Zoom"}, {"X", "Objectives"}, {"L2", "Panel"}, {"R2", "Back to the card"}};
+        else if (peek_ && !ui_) hints = {{"D-PAD", "Look"}, {"A", openWhat}, {"L1/R1", "Zoom"}, {"X", "Objectives"}, {"R2", "Back"}};
+        else if (peek_) hints = {{"D-PAD", "Look"}, {"A", openWhat}, {"L1/R1", "Zoom"}, {"X", "Objectives"}, {"R2", "Back to decision"}};
         else if (!ui_ && !holding && !combatHold && map_.infoPlayer() >= 0 && !hints.empty() && hints.back().first == "MENU")
             hints.insert(hints.begin() + 1, {"A", openWhat});  // (watching: A on the info tiles / play area opens them)
         if (!warSunShown && pcHud() && !inLegacy_ && overlay_ == Overlay::None && !info_) drawConsole(c, hints, now);
@@ -1065,6 +1072,8 @@ public:
             drawGuards(c);
         }
         if (lesson_ > 0 && overlay_ == Overlay::None && !info_) drawLesson(c, g, now);  // (0.91.45) over everything in the game
+        if (info_ && info_->wide()) hits::clear();  // (0.91.77: it covers everything - the console and side column under it caught the clicks)
+        else if (overlay_ != Overlay::None || info_) hits::cover();
         if (info_ && info_->wide()) {  // (0.88.2) the faction overview uses the whole width
             info_->draw(c, now);
             CentredView v(c);
@@ -1302,7 +1311,7 @@ public:
     }
 
 private:
-    enum class Overlay { None, Menu, Players, Objectives, Log, GameOver, Chat, Recap, Replay, Summary, Lessons, Rules };  // (0.91.37: Recap ..
+    enum class Overlay { None, Menu, Players, Objectives, Log, GameOver, Chat, Recap, Replay, Summary, Lessons, Rules, Saves };  // (0.91.37: Recap ..
                                                                                                               // Summary; 0.91.45: Lessons)
 
     void browseMap(const Input& in, uint32_t now) {
@@ -3786,10 +3795,14 @@ private:
         c.pxCopy(*m, c.X(x), c.Y(y));
     }
     Rect pinRect_{};
+    int besidePinned() const { return pinRect_.w > 0 ? pinRect_.x + pinRect_.w + 10 : 10; }  // (0.91.77: a line at the top left, clear of them)
     void drawPinned(Canvas& c, const Game& g, bool showUi) {
         pinRect_ = Rect{};
-        if (!pinned_ || g.draft.active || g.phase == Phase::Setup || peek_ || pop_.on || session_->holding() || combat_.open || expanded_ >= 0) return;
-        if (showUi && !(ui_->ownsConsole() && !ui_->backAvailable())) return;  // (a question's own panel is there)
+        // (0.91.77, owner: "I can't access the objectives menu when I'm "Tab to view map" on other players' turns") the map view shows them too;
+        // where they have no room, their button opens the full screen (it only pinned them, and nothing was seen)
+        pinNoRoom_ = g.draft.active || g.phase == Phase::Setup || pop_.on || (session_->holding() && !cardAside()) || combat_.open || expanded_ >= 0 ||
+                     (showUi && !(ui_->ownsConsole() && !ui_->backAvailable()));  // (a question's own panel is there)
+        if (!pinned_ || pinNoRoom_) return;
         std::vector<ObjSlot> v;
         for (int row = 0; row < 2; ++row)
             for (const ObjSlot& s : objectiveRow(g, row))
@@ -3849,7 +3862,7 @@ private:
         hits::addAction(Rect{r.x + 6, r.y + r.h - 19, 200, 18}, [this] { objWanted_ = true; });
     }
     bool pinned_ = true, objWanted_ = false;
-    bool pinLoaded_ = false;
+    bool pinLoaded_ = false, pinNoRoom_ = false;
     int pinWanted_ = -1;  // 0 unpin, 1 pin (the next update keeps the setting)
 
     // The game's last lines, bottom left.
@@ -4087,6 +4100,8 @@ private:
     bool barDrag_ = false, barMin_ = false, barLoaded_ = false, barShown_ = false, mouseSeen_ = false;
     std::unique_ptr<Canvas> popCanvas_;
     // (0.82.0) the game menu's items in row order: 0..17 (cases in updateOverlay), 18 = Monuments after Laws in Monuments+ games
+    // (0.92) named saves: casual games and Twilight's Fall on this computer (a league, the tutorial and an online game keep their own save)
+    bool savesAvailable() const { return pcHud() && session_ && !session_->online() && !tutorial_ && session_->league().empty(); }
     std::vector<int> menuIds() const {
         std::vector<int> v;
         for (int i = 0; i < 18; ++i) {
@@ -4099,6 +4114,7 @@ private:
             if (i == 3 && session_ && (session_->game().modules & kModMonuments)) v.push_back(18);
             if (i == 10 && recapAvailable()) v.push_back(20);  // (0.91.37) Since your last turn, after Game log
             if (i == 10) v.push_back(22);                      // (0.91.49) the Rules Reference, after those
+            if (i == 10 && savesAvailable()) v.push_back(23);  // (0.92) Saved games
         }
         return v;
     }
@@ -4223,7 +4239,11 @@ private:
                 continue;
             }
             drawScreenIcon(c, events ? -1 : i, cx, cy, b.h - 5, ink);
-            if (pcHud() && i == 0) hits::addAction(b, [this] { pinWanted_ = pinned_ ? 0 : 1; });  // (Objectives: pinned on the map)
+            if (pcHud() && i == 0)
+                hits::addAction(b, [this] {  // (Objectives: pinned on the map - or the full screen)
+                    if (pinNoRoom_) objWanted_ = true;
+                    else pinWanted_ = pinned_ ? 0 : 1;
+                });
             else if (!events) hits::addAction(b, [this, i] { togglePop(i); });  // (Galactic Events: drawEvents, eventsBtn_)
         }
         if (hover != stripHover_) {
@@ -5855,10 +5875,25 @@ private:
                                       Overlay::None);
                             fromMenu_ = true;
                             break;
+                        case 23:  // (0.92)
+                            saves_.reset(new savesui::Panel(session_.get()));
+                            overlay_ = Overlay::Saves;
+                            break;
                     }
                 }
                 break;
             }
+            case Overlay::Saves:  // (0.92)
+                if (!saves_ || !saves_->update(app, in, lastNow_)) {
+                    std::unique_ptr<GameSession> other = saves_ ? saves_->takeLoaded() : nullptr;
+                    saves_.reset();
+                    overlay_ = Overlay::Menu;
+                    if (other) {  // another game: this one was kept in the list
+                        app.pop();
+                        app.push(makeGameScene(std::move(other)));
+                    }
+                }
+                break;
             case Overlay::Rules:  // (0.91.49)
                 if (!rules_ || !rules_->update(app, in, lastNow_)) {
                     rules_.reset();
@@ -6450,6 +6485,9 @@ private:
             case Overlay::Rules:  // (0.91.49)
                 if (rules_) rules_->draw(c, lastNow_);
                 break;
+            case Overlay::Saves:  // (0.92)
+                if (saves_) saves_->draw(c, lastNow_);
+                break;
             case Overlay::GameOver: drawGameOver(c, g); break;
             case Overlay::Chat: drawChatOverlay(c, lastNow_); break;
             default: break;
@@ -6702,7 +6740,9 @@ private:
                                        // (0.91.45) id 21, the tutorial: after Resume
                                        {"Lessons", "Every lesson you have met so far, to read again"},
                                        // (0.91.49) id 22, after Game log
-                                       {"Rules Reference", "Every rule in short and in full - it opens at the question you are answering"}};
+                                       {"Rules Reference", "Every rule in short and in full - it opens at the question you are answering"},
+                                       // (0.92) id 23, after the Rules Reference
+                                       {"Saved games", "Save this game under a name, or load another one"}};
         {  // the rows in menuIds order
             std::vector<MenuItem> rows;
             for (int id : menuIds()) rows.push_back(items[size_t(id)]);
@@ -8233,6 +8273,7 @@ private:
     int lesson_ = 0;            // the card on screen (1 .. 24), 0 none
     uint32_t lessonAt_ = 0, lessonClosedAt_ = 0;
     int lessonsSel_ = 0, lessonRead_ = 0;  // MENU > Lessons: the row, the one being read again (0 the list)
+    std::unique_ptr<savesui::Panel> saves_;  // (0.92) the Saved games screen over the game
     std::unique_ptr<rulesref::Reader> rules_;  // (0.91.49) the Rules Reference over the game, the window to go back to
     Overlay rulesBack_ = Overlay::None;
     mutable int whyClick_ = -1;  // ("Why?" on the goal panel, clicked: its topic)

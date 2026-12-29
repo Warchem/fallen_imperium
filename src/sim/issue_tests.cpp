@@ -23,7 +23,18 @@
 #include "game/session.h"
 #include "gfx/canvas.h"
 #include "platform/platform.h"
+#include "ui/hits.h"
+#include "ui/holo.h"
 #include "ui/retro.h"
+#include "ui/turn_ui.h"
+#include "ui/faction_pieces.h"
+#include "ui/firmament_side.h"
+#include "game/saves.h"
+#include "core/paths.h"
+#include <algorithm>
+#include <cstring>
+#include <fstream>
+#include <set>
 
 std::unique_ptr<Scene> makeGameScene(std::unique_ptr<GameSession> session);
 bool openTileOfGameScene(Scene* s, int sys);  // app/scene_game.cpp
@@ -933,6 +944,251 @@ int issues67() {
     return problems;
 }
 
+// (0.91.77, owner: "component actions, when clicked on, closes immediately when I move the mouse away from the component action button") the
+// turn's row of buttons with the mouse: the window opens with a click, stays open wherever the pointer goes, and a click on another button works
+int turnMouse() {
+    using namespace ti;
+    int bad = 0, tried = 0;
+    Setup s;
+    s.players = 4;
+    s.human = 0;
+    s.seed = 78;
+    s.draft = 0;
+    s.modules |= kModThundersEdge;
+    Engine e;
+    e.start(s);
+    Rng rng(9);
+    for (int step = 0; step < 30000 && e.waiting() && tried < 5; ++step) {
+        const Decision d = e.decision();
+        int comps = 0;
+        for (const Option& o : d.options) comps += o.id >= 1000 && o.enabled;
+        if (d.player == 0 && d.tag == Tag::ActionChoice && comps > 0 && turnui::fits(d)) {
+            std::unique_ptr<DecisionUI> ui = turnui::make(e.game(), d, {});
+            Canvas c(1068, 600, 1.f);
+            const Rect r{100, 560, 868, 40};
+            auto draw = [&] {
+                hits::clear();
+                ui->draw(c, 1000);
+                ui->drawConsole(c, r, false, 1000);
+            };
+            auto click = [&](int x) {  // a click as the app makes it: what is under it, then A if it asks for it
+                const Btn b = hits::any(float(x), 581.f) ? hits::press(float(x), 581.f) : Btn::None;
+                Input in;
+                in.beginFrame();
+                if (b != Btn::None) in.handle(b, true, 1000);
+                const bool done = ui->update(in, 1000);
+                draw();
+                return done;
+            };
+            draw();
+            int at = -1;
+            for (int x = r.x; x < r.x + r.w / 2 && at < 0; x += 6) {  // the button that opens the window
+                std::unique_ptr<DecisionUI> fresh = turnui::make(e.game(), d, {});
+                ui.swap(fresh);
+                draw();
+                if (!click(x) && ui->backAvailable() && ui->area().h > 100) at = x;
+            }
+            ++tried;
+            if (at < 0) {
+                ++bad;
+                std::printf("turnmouse: WRONG - no click opens the component actions\n");
+                continue;
+            }
+            bool stays = true, works = false;
+            for (int x = r.x; x < r.x + r.w; x += 5) {
+                hits::hover(float(x), 581.f);
+                Input in;
+                in.beginFrame();
+                ui->update(in, 1000);
+                draw();
+                stays = stays && ui->backAvailable();
+            }
+            for (int x = r.x; x < at && !works; x += 6) works = click(x) || !ui->backAvailable();  // (Tactical action, left of it)
+            if (!stays || !works) {
+                ++bad;
+                std::printf("turnmouse: WRONG - pointing %s it, another button %s\n", stays ? "keeps" : "CLOSES", works ? "works" : "does NOTHING");
+            }
+        }
+        if (!e.answer(aiAnswer(e.game(), d, rng))) break;
+    }
+    hits::clear();
+    // a screen over the game: what was under it takes no click
+    hits::addAction(Rect{10, 10, 50, 50}, [&] { ++bad; });
+    hits::cover();
+    if (hits::any(20.f, 20.f) || !hits::onPanel(20.f, 20.f)) ++bad;
+    hits::clear();
+    std::printf("turnmouse: %d turns, %d wrong\n", tried, bad);
+    return tried ? bad : 1;
+}
+
+// (0.92) the Firmament's other side: a real game played until they are the Obsidian; the view of the other side before that is what they
+// become, the view back is what they were, and another player's face-down plots stay face down in it
+int firmamentSides(const std::string& outDir) {
+    using namespace ti;
+    int bad = 0;
+    auto wrong = [&](const char* what) {
+        ++bad;
+        std::printf("firmament: WRONG - %s\n", what);
+    };
+    Setup s;
+    s.players = 6;
+    s.human = 0;
+    s.seed = 1300u;
+    s.modules = kModCodex | kModThundersEdge;
+    s.factions = {findFaction("firmament"), findFaction("hacan"), findFaction("sol"), findFaction("deepwrought"), findFaction("crimson"), findFaction("bastion")};
+    Engine e;
+    e.start(s);
+    Rng rng(5);
+    std::unique_ptr<Game> before;
+    std::string beforeText;
+    for (int step = 0; e.waiting() && step < 90000; ++step) {
+        const Game& g = e.game();
+        if (isFaction(g, 0, "obsidian")) break;
+        if (g.phase == Phase::Action && e.decision().player == 0 && e.decision().tag == Tag::ActionChoice && g.players[0].plotsIn) {
+            before.reset(new Game(g));
+            beforeText = e.saveText();
+        }
+        if (!e.answer(aiAnswer(g, e.decision(), rng))) break;
+    }
+    if (!before || !isFaction(e.game(), 0, "obsidian")) {
+        std::printf("firmament: the game never came to the Obsidian\n");
+        return 1;
+    }
+    auto write = [&](const char* f, const std::string& t) { std::ofstream(outDir + "/" + f, std::ios::binary) << t; };
+    write("firmament_before.ti4", beforeText);
+    const Game& now = e.game();
+    Game a, b, back;
+    firmside::view(*before, 0, a);
+    firmside::view(a, 0, back);
+    firmside::view(now, 0, b);
+    if (!firmside::has(*before, 0) || firmside::has(*before, 1) || firmside::turned(*before, 0) || !firmside::turned(a, 0)) wrong("who has another side");
+    const Player &pa = a.players[0], &pn = now.players[0], &pf = before->players[0], &pk = back.players[0];
+    if (pa.faction != pn.faction || b.players[0].faction != pf.faction || pk.faction != pf.faction) wrong("the faction");
+    auto same = [](const Player& x, const Player& y) {
+        std::set<int> l, m;
+        for (const LeaderState& q : x.leaders) l.insert(q.leader);
+        for (const LeaderState& q : y.leaders) m.insert(q.leader);
+        return l == m && x.unit[int(UnitType::Mech)] == y.unit[int(UnitType::Mech)] && x.unit[int(UnitType::Flagship)] == y.unit[int(UnitType::Flagship)];
+    };
+    if (!same(pa, pn)) wrong("the Obsidian's leaders and units before they turn");
+    if (!same(pk, pf) || !same(b.players[0], pf)) wrong("the Firmament's leaders and units");
+    if (pa.vp != pf.vp || pa.techs.size() != pf.techs.size() || pa.plotsIn != pf.plotsIn) wrong("something else changed");
+    const int home = pf.homeSystem;
+    if (home < 0 || a.systems[size_t(home)].def != now.systems[size_t(home)].def || back.systems[size_t(home)].def != before->systems[size_t(home)].def) wrong("the home system");
+    for (int16_t x : before->systems[size_t(home)].planets)
+        if (a.planets[size_t(x)].def != now.planets[size_t(x)].def || back.planets[size_t(x)].def != before->planets[size_t(x)].def) wrong("the home planets");
+    int hidden = 0, mine = 0;
+    for (const auto& gr : pieces::of(a, 0, 1, true))
+        for (const auto& pc : gr.pieces) {
+            hidden += pc.hidden;
+            if (!pc.hidden || pc.name != "A face-down plot") wrong("another player can read a plot");
+        }
+    for (const auto& gr : pieces::of(a, 0, 0, true))
+        for (const auto& pc : gr.pieces) mine += !pc.hidden;
+    if (!hidden || !mine) wrong("the plots aren't there");
+    std::printf("firmament: turned in round %d, %d plots face down for the others, %d wrong\n", int(now.round), hidden, bad);
+    return bad;
+}
+
+// (0.92) named saves: written, listed, renamed, saved over, loaded (the game under Continue kept by itself), deleted
+int namedSaves(const std::string& outDir) {
+    using namespace ti;
+    int bad = 0;
+    auto check = [&](bool ok, const char* what) {
+        if (ok) return;
+        ++bad;
+        std::printf("saves: WRONG - %s\n", what);
+    };
+    const std::string was = GameSession::savePath();
+    GameSession::savePath() = outDir + "/savestest/savegame.ti4";
+    paths::ensure(outDir + "/savestest");
+    for (const std::string& f : paths::files(saves::folder(), ".ti4")) saves::remove(f);
+    std::remove(GameSession::savePath().c_str());
+    std::remove(GameSession::twilightPath().c_str());
+    check(!saves::any() && saves::list().empty(), "an empty list");
+    auto play = [&](GameSession& gs, uint32_t seed, int answers, int modules) {
+        Setup s;
+        s.players = 4;
+        s.human = 0;
+        s.seed = seed;
+        s.modules |= modules;
+        if (!(modules & kModTwilight)) s.factions = {findFaction("sol"), -1, -1, -1};
+        gs.startNew(s);
+        Rng rng(3);
+        for (int k = 0; k < answers && gs.engine().waiting(); ++k) gs.engine().answer(aiAnswer(gs.game(), gs.engine().decision(), rng));
+        gs.save();
+    };
+    GameSession a;
+    play(a, 41, 260, 0);
+    const std::string textA = a.engine().saveText();
+    saves::Info live;
+    check(saves::read(GameSession::savePath(), live) && live.you() && live.you()->faction == "sol" && live.round == a.game().round && live.answers == a.engine().answerCount() &&
+              int(live.seats.size()) == 4 && live.goal == a.game().vpGoal,
+          "what the live save says about itself");
+    {  // the engine reads the file with the lines after the answers
+        Engine e;
+        std::ifstream in(GameSession::savePath());
+        std::string t((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()), err;
+        check(e.loadText(t, &err) && e.saveText() == textA, "the engine reads it");
+    }
+    check(saves::write(a, "Big war", ""), "writing");
+    std::vector<saves::Slot> l = saves::list();
+    check(l.size() == 1 && l[0].info.name == "Big war" && !l[0].kept, "the list");
+    saves::keepLive(false);
+    check(saves::list().size() == 1, "the same position isn't kept twice");
+    if (l.size() == 1) {
+        check(saves::rename(l[0].file, "Bigger war") && saves::list()[0].info.name == "Bigger war", "renaming");
+        // the game goes on, then the named save is loaded: the later game is kept by itself
+        Rng rng(8);
+        for (int k = 0; k < 60 && a.engine().waiting(); ++k) a.engine().answer(aiAnswer(a.game(), a.engine().decision(), rng));
+        a.save();
+        const std::string later = a.engine().saveText();
+        std::string err;
+        std::unique_ptr<GameSession> b = saves::load(l[0].file, &err);
+        check(b && b->engine().saveText() == textA, "loading");
+        check(b && b->path() == GameSession::savePath() && b->continued(), "it plays on in the live save");
+        l = saves::list();
+        check(l.size() == 2 && std::count_if(l.begin(), l.end(), [](const saves::Slot& x) { return x.kept; }) == 1, "the game it replaced is kept");
+        for (const saves::Slot& x : l)
+            if (x.kept) {
+                GameSession k;
+                k.setSavePath(saves::folder() + x.file);
+                check(k.loadSaved(&err) && k.engine().saveText() == later, "the kept game is the later one");
+                check(saves::rename(x.file, "Kept war"), "naming a kept one");
+            }
+        l = saves::list();
+        check(l.size() == 2 && std::none_of(l.begin(), l.end(), [](const saves::Slot& x) { return x.kept; }), "a kept one with a name is yours");
+        for (const saves::Slot& x : l)
+            if (x.info.name == "Bigger war") check(saves::write(a, "Bigger war", x.file) && saves::list().size() == 2, "saving over");
+    }
+    // more games than are kept: the oldest go, the named ones stay
+    for (uint32_t k = 0; k < 5; ++k) {
+        GameSession g;
+        saves::keepLive(false);
+        play(g, 100 + k, 200 + int(k), 0);
+    }
+    saves::keepLive(false);
+    l = saves::list();
+    check(std::count_if(l.begin(), l.end(), [](const saves::Slot& x) { return x.kept; }) == saves::kKeptMost, "how many are kept");
+    check(std::count_if(l.begin(), l.end(), [](const saves::Slot& x) { return !x.kept; }) == 2, "the named ones stay");
+    // a save without the lines (an earlier version), and a damaged file
+    std::ofstream(saves::folder() + "save-900.ti4", std::ios::binary) << textA;
+    std::ofstream(saves::folder() + "save-901.ti4", std::ios::binary) << "nonsense";
+    l = saves::list();
+    check(std::count_if(l.begin(), l.end(), [](const saves::Slot& x) { return x.file == "save-900.ti4" && x.info.seats.empty(); }) == 1, "an earlier version's save");
+    check(std::none_of(l.begin(), l.end(), [](const saves::Slot& x) { return x.file == "save-901.ti4"; }), "a damaged file isn't listed");
+    std::string err;
+    check(!saves::load("save-901.ti4", &err) && !err.empty(), "a damaged file isn't loaded");
+    check(!saves::load("save-999.ti4", &err) && !err.empty(), "a missing file isn't loaded");
+    for (const saves::Slot& x : l) saves::remove(x.file);
+    std::remove((saves::folder() + "save-901.ti4").c_str());
+    check(!saves::any(), "deleting");
+    std::remove(GameSession::savePath().c_str());
+    GameSession::savePath() = was;
+    std::printf("saves: %d wrong\n", bad);
+    return bad;
+}
+
 int issueTests(const std::string& outDir) {
     if (std::getenv("TI4_STALLME")) return stallMine(outDir) ? 0 : 1;
     if (const char* n = std::getenv("TI4_STALLWIDE")) return stallWide(outDir, std::atoi(n)) ? 0 : 1;
@@ -1092,6 +1348,9 @@ int issueTests(const std::string& outDir) {
     }
     problems += issues66();
     problems += issues67();
+    problems += turnMouse();
+    problems += firmamentSides(outDir);
+    problems += namedSaves(outDir);
     std::printf("issues: %d problems\n", problems);
     return problems == 0 ? 1 : 0;
 }

@@ -81,6 +81,8 @@ private:
     int section() const;
     void openTopic(int t, bool remember);
     void buildRows();
+    void scrollText(int d);  // (0.91.77: the wheel over the page / over the list, their scroll bars)
+    void scrollList(int d);
     void drawIndex(Canvas& c, uint32_t now);
     void drawTopic(Canvas& c, uint32_t now);
     void drawPc(Canvas& c, uint32_t now);  // (the PC interface: the list at the left, the page beside it)
@@ -100,6 +102,8 @@ private:
     std::vector<Row> rows_;
     // (the mouse) a click this frame
     int clickTab_ = -1, clickLink_ = -1, clickBook_ = -1, clickTopic_ = -1;
+    bool clickSearch_ = false;
+    bool listFree_ = false;  // (0.91.77) the wheel moved the list: it no longer follows the chosen topic (until a key moves that)
 };
 
 // the title screen's: the reader as a screen of its own

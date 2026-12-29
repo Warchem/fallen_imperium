@@ -15,6 +15,7 @@
 #include "ai/ai.h"
 #include "engine/deal.h"
 #include "engine/query.h"
+#include "game/saves.h"
 #include "audio/audio.h"
 #include "core/log.h"
 #include "net/online.h"
@@ -225,7 +226,7 @@ bool GameSession::save() {
     {
         std::ofstream out(tmp, std::ios::trunc | std::ios::binary);
         if (!out) return false;
-        out << engine_.saveText();
+        out << engine_.saveText() << saves::trailer(*this);  // (0.92: and what is in it, for the list of saved games)
         if (!out) return false;
     }
     if (!replaceFile(tmp, path())) {

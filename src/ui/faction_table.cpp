@@ -1,5 +1,6 @@
 // The faction overview (0.88.2; the faction sheet redesign - see faction_table.h).
 #include "ui/faction_table.h"
+#include "audio/audio.h"
 
 #include <algorithm>
 #include <cmath>
@@ -20,6 +21,7 @@
 #include "ui/breakthrough_card.h"
 #include "ui/cards.h"
 #include "ui/faction_pieces.h"
+#include "ui/firmament_side.h"
 #include "ui/hits.h"
 #include "ui/holo.h"
 #include "ui/icons.h"
@@ -969,11 +971,13 @@ Homog toPixels(const Canvas& dst, const Homog& h, double srcScale) {
     return r;
 }
 // ------------------------------------------------------------------ the flat table, drawn once per player shown
+// (0.92) the Obsidian side of a Firmament player who has not turned: their plots stay face down for everyone else
+bool plotsDown = false;
 // (0.91.21) whether p's table has the Faction pieces corner: tokens, dice or cards of their own (as the abilities' card), or a
 // Blue Reverie superweapon's cards
 bool piecesShown(const Game& g, int p, int viewer) {
     const Player& pl = g.players[size_t(p)];
-    return !pieces::of(g, p, viewer).empty() || brBelkosea(g, p) || pl.swCards || pl.swPurged;
+    return !pieces::of(g, p, viewer, plotsDown).empty() || brBelkosea(g, p) || pl.swCards || pl.swPurged;
 }
 
 // (0.91.21, owner 2026-12-13) the faction pieces on the table, as the pieces themselves (the tray of the faction sheet)
@@ -981,7 +985,7 @@ void drawPiecesZone(Canvas& c, const Game& g, int p, int viewer, uint32_t pc, ui
     if (!piecesShown(g, p, viewer)) return;
     const Rect r = zoneRect(kZPieces);
     zoneFrame(c, r, "FACTION PIECES", pc);
-    const std::vector<pieces::Group> pcs = pieces::of(g, p, viewer);
+    const std::vector<pieces::Group> pcs = pieces::of(g, p, viewer, plotsDown);
     const Rect t{r.x + 8, r.y + 22, r.w - 16, r.h - 28};
     if (!pcs.empty()) pieces::drawTray(c, pcs, t, now, false, "");
     else {  // (a superweapon's cards: no pieces to draw, the large view has them)
@@ -1015,7 +1019,7 @@ std::unique_ptr<Canvas> renderFlat(const Canvas& screen, const Game& g, int p, i
 }
 
 // ------------------------------------------------------------------ the screen around the table
-void drawHeader(Canvas& c, const Game& g, int p, int viewer, uint32_t now, int* playerHit) {
+void drawHeader(Canvas& c, const Game& g, int p, int viewer, uint32_t now, int* playerHit, const std::string& side = "") {
     const int W = c.width();
     const Player& pl = g.players[size_t(p)];
     const uint32_t pc = colOf(g, p);
@@ -1038,7 +1042,8 @@ void drawHeader(Canvas& c, const Game& g, int p, int viewer, uint32_t now, int* 
     if (p == g.speaker) who += " \xC2\xB7 speaker";
     if (tfOn(g) && p == g.tf.tyrant) who += " \xC2\xB7 tyrant";  // (0.89.0) Twilight's Fall
     if (pl.eliminated) who += " \xC2\xB7 eliminated";
-    drawText(c, FONT_SM, 63, 30, who, mix(theme::dim, pc, 60));
+    if (!side.empty()) who += " \xC2\xB7 " + side;  // (0.92) the Firmament's other side
+    drawText(c, FONT_SM, 63, 30, who, side.empty() ? mix(theme::dim, pc, 60) : theme::gold);
     // the strategy cards held this round (used ones dimmed)
     int sx = 62 + std::max(nameW, textWidth(FONT_SM, who)) + 18;
     for (int8_t cd : pl.cards) {
@@ -1315,7 +1320,7 @@ std::vector<Item> buildItems(const Game& g, int p, int viewer, int zone) {
             if (!label.empty() || !ev.empty())
                 v.push_back(Item{kItSpecial, -1, label.empty() ? std::string("Galactic events") : label, "On this faction's sheet",
                                  value + (ev.empty() ? "" : (value.empty() ? "" : "  \xC2\xB7  ") + ev)});
-            if (!pieces::of(g, p, viewer).empty() || brBelkosea(g, p) || pl.swCards || pl.swPurged)
+            if (!pieces::of(g, p, viewer, plotsDown).empty() || brBelkosea(g, p) || pl.swCards || pl.swPurged)
                 v.push_back(Item{kItPieces, -1, "Faction pieces", keyText("A: see them large"), "This faction's own tokens and cards."});
             break;
         }
@@ -1548,6 +1553,12 @@ public:
                 if (order_[size_t(i)] == pickPlayer_) switchTo(i);
             pickPlayer_ = -1;
         }
+        if ((in.pressed(Btn::R2) || clickSide_) && canTurn()) {
+            clickSide_ = false;
+            turnOver();
+            return true;
+        }
+        clickSide_ = false;
         if (in.pressed(Btn::R1)) switchTo((sel_ + 1) % n);
         if (in.pressed(Btn::L1)) switchTo((sel_ + n - 1) % n);
         if (bigOpen_) {  // the breakthrough, the faction pieces or a card, large
@@ -1576,7 +1587,7 @@ public:
             return true;
         }
         if (!open_) {
-            const bool pcs = piecesShown(g_, order_[size_t(sel_)], viewer_);
+            const bool pcs = piecesShown(G(), order_[size_t(sel_)], viewer_);
             if (m.active && m.moved && quadsOk_) {  // the pointer picks the zone under it
                 for (int z = 0; z < kZoneCount; ++z)
                     if ((z != kZPieces || pcs) && inQuad(qx_[z], qy_[z], m.x, m.y) && z != zone_) setZone(z);
@@ -1616,16 +1627,16 @@ public:
         }
         const int p = order_[size_t(sel_)];
         if (in.pressed(Btn::X)) {  // deeper screens that are only yours
-            if (zone_ == kZTech && tfOn(g_)) sub_ = makeFactionSheet(g_, viewer_, p, false);  // (0.89.2) the kings' sheet: every card large
-            else if (zone_ == kZTech && p == viewer_) sub_ = makeTechScreen(g_, viewer_);
-            if (zone_ == kZPlanets && p == viewer_) sub_ = makePlanetScreen(g_, viewer_);
+            if (zone_ == kZTech && tfOn(G())) sub_ = makeFactionSheet(G(), viewer_, p, false);  // (0.89.2) the kings' sheet: every card large
+            else if (zone_ == kZTech && p == viewer_) sub_ = makeTechScreen(G(), viewer_);
+            if (zone_ == kZPlanets && p == viewer_) sub_ = makePlanetScreen(G(), viewer_);
             return true;
         }
         if (in.pressed(Btn::A) && item_ >= 0 && item_ < int(items_.size())) {
             const Item& it = items_[size_t(item_)];
             if (it.kind == kItBreak) bigOpen_ = 1;
             else if (it.kind == kItPieces) bigOpen_ = 2, bigScroll_ = 0;
-            else if (it.kind == kItPlay) sub_ = makePlayAreaScreen(g_, viewer_, p);
+            else if (it.kind == kItPlay) sub_ = makePlayAreaScreen(G(), viewer_, p);
             else if (looksCloser(it.kind)) bigOpen_ = 3;  // (0.88.5, owner) any other card: large, with all its text
             return true;
         }
@@ -1636,12 +1647,16 @@ public:
     }
 
     void draw(Canvas& c, uint32_t now) override {
+        refreshSide();
+        struct Down {
+            ~Down() { plotsDown = false; }
+        } down;
         const int p = order_[size_t(sel_)];
-        const uint32_t pc = holo::on() ? holo::tint() : colOf(g_, p);  // (the hologram's light; the player's colour is in the header)
+        const uint32_t pc = holo::on() ? holo::tint() : colOf(G(), p);  // (the hologram's light; the player's colour is in the header)
         // the table, drawn once per player and size (the background and the table don't move)
-        const uint64_t key = (uint64_t(p) << 48) ^ (uint64_t(c.pw()) << 24) ^ uint64_t(c.ph()) ^ (uint64_t(Canvas::scaleGeneration()) << 40);
+        const uint64_t key = (uint64_t(p) << 48) ^ (uint64_t(c.pw()) << 24) ^ uint64_t(c.ph()) ^ (uint64_t(Canvas::scaleGeneration()) << 40) ^ (other_ ? uint64_t(1) << 60 : 0);
         if (!base_ || key != baseKey_) {
-            flat_ = renderFlat(c, g_, p, viewer_, now, flatScale_);
+            flat_ = renderFlat(c, G(), p, viewer_, now, flatScale_);
             base_.reset(new Canvas(c.fullWidth(), c.height(), c.scale()));
             drawBackground(*base_);
             paintTable(*base_, *flat_, flatScale_, pc);
@@ -1650,7 +1665,7 @@ public:
             for (int z = 0; z < kZoneCount; ++z) quadOf(h, zoneRect(z), qx_[z], qy_[z]);
             quadsOk_ = true;
             items_.clear();
-            if (open_) items_ = buildItems(g_, p, viewer_, zone_);
+            if (open_) items_ = buildItems(G(), p, viewer_, zone_);
         }
         c.pxCopy(*base_, 0, 0);
         if (sub_) {
@@ -1664,12 +1679,13 @@ public:
             float k = std::min(1.f, float(now - liftT0_) / 160.f);
             k = k * k * (3.f - 2.f * k);
             paintLift(c, *flat_, flatScale_, pc, zone_, k, now);
-            drawHeader(c, g_, p, viewer_, now, &pickPlayer_);
-            drawHintBar(c, {{"D-PAD", "Move"}, {"A", std::string("Open ") + zoneName(g_, zone_)}, {"L1/R1", "Other players"}, {"B", "Back"}});
+            drawHeader(c, G(), p, viewer_, now, &pickPlayer_, sideNote());
+            if (canTurn()) sideSwitch(c);
+            hintBar(c, {{"D-PAD", "Move"}, {"A", std::string("Open ") + zoneName(G(), zone_)}, {"L1/R1", "Other players"}, {"B", "Back"}});
             return;
         }
         c.fillRect(0, 0, c.width(), c.height(), rgb(2, 3, 8), 175);
-        drawHeader(c, g_, p, viewer_, now, &pickPlayer_);
+        drawHeader(c, G(), p, viewer_, now, &pickPlayer_, sideNote());
         if (bigOpen_ == 3) {
             drawLook(c, p, pc);
             return;
@@ -1682,15 +1698,43 @@ public:
     }
 
 private:
+    // the two sides in the free corner at the table's lower left: the one shown is lit, a click (or the key) turns the sheet over
+    void sideSwitch(Canvas& c) {
+        const bool obs = firmside::turned(G(), order_[size_t(sel_)]);
+        const char* const names[2] = {"Firmament", "Obsidian"};
+        const bool slim = c.width() < 700;  // (4:3: the play area starts sooner; the key is in the hint bar)
+        const float gap = slim ? 0.4f : 1.2f;
+        const int w = std::max(capsWidth(FONT_CAPB, names[0], gap), capsWidth(FONT_CAPB, names[1], gap)) + 22 + (slim ? 0 : holo::keyWidth("R2") + 8);
+        int y = 372;
+        holo::label(c, 14, y - 16, "Their two sides", true);
+        for (int k = 0; k < 2; ++k) {
+            const bool on = (k == 1) == obs;
+            const Rect b{14, y, w, 24};
+            c.fillRect(b.x, b.y, b.w, b.h, on ? mix(rgb(8, 12, 20), holo::tint(), 90) : rgb(8, 12, 20), 235);
+            c.frameRect(b.x, b.y, b.w, b.h, on ? holo::tint() : theme::border, 1, on ? 255 : 200);
+            drawCaps(c, FONT_CAPB, b.x + 11, b.y + (b.h - FONT_CAPB.lineHeight) / 2, names[k], on ? rgb(255, 255, 255) : theme::dim, gap);
+            if (!on) {
+                if (!slim) holo::key(c, b.x + b.w - holo::keyWidth("R2") - 7, b.y + 5, "R2");
+                hits::addAction(b, [this] { clickSide_ = true; }, hits::Light::Box);
+            }
+            y += 28;
+        }
+    }
+    std::string sideNote() const {
+        if (!other_) return "";
+        return firmside::turned(g_, order_[size_t(sel_)]) ? "the side they have left" : "the side they can turn to";
+    }
     void switchTo(int i) {
         if (i == sel_) return;
         sel_ = i;
+        other_ = false;  // (0.92: every table opens on the side in play)
+        plotsDown = false;
         base_.reset();  // drawn again for that player
         item_ = 0;
         bigOpen_ = 0;
         liftT0_ = 0;
         if (zone_ == kZPieces) {  // (0.91.21) the next player's pieces, large - or, with none, their command sheet on the table
-            if (piecesShown(g_, order_[size_t(sel_)], viewer_)) {
+            if (piecesShown(G(), order_[size_t(sel_)], viewer_)) {
                 if (open_) bigOpen_ = 2, bigScroll_ = 0;
             } else {
                 zone_ = kZTokens;
@@ -1710,7 +1754,7 @@ private:
             bigOpen_ = 2;
             bigScroll_ = 0;
         }
-        items_ = buildItems(g_, order_[size_t(sel_)], viewer_, zone_);
+        items_ = buildItems(G(), order_[size_t(sel_)], viewer_, zone_);
         rects_.clear();
     }
     // the nearest card in a direction
@@ -1744,20 +1788,20 @@ private:
         // 640 x 480 picture) the tabs take short names, and the title a smaller font when it would run into them.
         static const char* const kShortBase[kZPieces] = {"Tech", "Planets", "Leaders", "Units", "Abilities", "Sheet", "Play area"};
         static const char* const kShortTf[kZPieces] = {"Abilities", "Planets", "Genomes", "Units", "King", "Sheet", "Play area"};
-        const char* const* kShort = tfOn(g_) ? kShortTf : kShortBase;
+        const char* const* kShort = tfOn(G()) ? kShortTf : kShortBase;
         auto stripWidth = [&](bool brief) {
             int w = 0;
-            for (int z = 0; z < kZPieces; ++z) w += textWidth(FONT_XS, brief ? kShort[z] : zoneName(g_, z)) + 16;
+            for (int z = 0; z < kZPieces; ++z) w += textWidth(FONT_XS, brief ? kShort[z] : zoneName(G(), z)) + 16;
             return w;
         };
-        const std::string title = upper(zoneName(g_, zone_));
+        const std::string title = upper(zoneName(G(), zone_));
         const bool brief = P.w - 36 - stripWidth(false) < textWidth(FONT_LG, title) + 12;
         const int room = P.w - 36 - stripWidth(brief);
         const FontData& tf = textWidth(FONT_LG, title) + 12 <= room ? FONT_LG : FONT_MDB;
         drawText(c, tf, P.x + 20, P.y + (&tf == &FONT_LG ? 12 : 16), fitText(tf, title, room - 12), rgb(255, 255, 255));
         int x = P.x + P.w - 16;
         for (int z = kZPieces - 1; z >= 0; --z) {  // (the strip: the seven areas; the pieces open large from the table)
-            const std::string s = brief ? kShort[z] : zoneName(g_, z);
+            const std::string s = brief ? kShort[z] : zoneName(G(), z);
             const int w = textWidth(FONT_XS, s) + 12;
             x -= w;
             if (z == zone_) c.fillRoundRect(x, P.y + 16, w, 16, 4, pc, 150);
@@ -1779,7 +1823,7 @@ private:
             drawItems(c, p, pc, now, L);
             if (L.strip && item_ >= 0) {
                 Item it = items_[size_t(item_)];
-                if (it.kind == kItUnit) it.text = unitDetail(g_, p, UnitType(it.id)), it.sub = unitStats(p, UnitType(it.id));
+                if (it.kind == kItUnit) it.text = unitDetail(G(), p, UnitType(it.id)), it.sub = unitStats(p, UnitType(it.id));
                 if (it.kind == kItForces) it.text = forcesText(p);
                 detailStrip(c, L.stripR, it, pc);
             }
@@ -1787,15 +1831,15 @@ private:
         std::vector<std::pair<std::string, std::string>> hints = {{"D-PAD", "Choose"}, {"Y", "Next area"}, {"L1/R1", "Other players"}};
         const int kind = item_ >= 0 && item_ < int(items_.size()) ? items_[size_t(item_)].kind : -1;
         if (kind == kItBreak || kind == kItPieces || kind == kItPlay || looksCloser(kind)) hints.insert(hints.begin() + 1, {"A", "Look closer"});
-        if (zone_ == kZTech && tfOn(g_)) hints.push_back({"X", "Every card"});
+        if (zone_ == kZTech && tfOn(G())) hints.push_back({"X", "Every card"});
         else if ((zone_ == kZTech || zone_ == kZPlanets) && p == viewer_) hints.push_back({"X", zone_ == kZTech ? "All technology" : "Planet cards"});
         hints.push_back({"B", "Back to the table"});
-        drawHintBar(c, hints);
+        hintBar(c, hints);
     }
 
     void drawItems(Canvas& c, int p, uint32_t pc, uint32_t now, const OpenLayout& L) {
-        const std::vector<LeaderView> ls = zone_ == kZLeaders ? leadersOf(g_, p) : std::vector<LeaderView>();
-        const std::vector<PlayItem> play = zone_ == kZPlay ? playItems(g_, p, viewer_) : std::vector<PlayItem>();
+        const std::vector<LeaderView> ls = zone_ == kZLeaders ? leadersOf(G(), p) : std::vector<LeaderView>();
+        const std::vector<PlayItem> play = zone_ == kZPlay ? playItems(G(), p, viewer_) : std::vector<PlayItem>();
         bool objHead = false;
         for (int i = 0; i < int(items_.size()); ++i) {
             const Item& it = items_[size_t(i)];
@@ -1808,13 +1852,13 @@ private:
                 case kItLeader:
                     if (i < int(ls.size())) leaderCard(c, r, ls[size_t(i)], pc, sel);
                     break;
-                case kItUnit: unitCard(c, r, g_, p, UnitType(it.id), pc, true, sel); break;
+                case kItUnit: unitCard(c, r, G(), p, UnitType(it.id), pc, true, sel); break;
                 case kItForces:
-                    forcesCard(c, r, g_, p, pc);
+                    forcesCard(c, r, G(), p, pc);
                     if (sel) cutPanel(c, r, 8, 0, 0, mix(pc, rgb(255, 255, 255), 90), 255, 2.f);
                     break;
                 case kItBreak:
-                    btcard::draw(c, g_.players[size_t(p)].faction, r, btcard::stateOf(g_, p), sel, now);
+                    btcard::draw(c, G().players[size_t(p)].faction, r, btcard::stateOf(G(), p), sel, now);
                     break;
                 case kItTech:
                 case kItTechLater: techCard(c, it.id, r, it.kind == kItTechLater ? 120 : 255, it.kind == kItTech && it.dim, sel); break;
@@ -1826,7 +1870,7 @@ private:
                     // (0.91.21, owner's photo: the card's line "This faction's own tokens and cards." ran into the tray's title) with
                     // the tray drawn, the card keeps only its title
                     const std::vector<pieces::Group> pcs =
-                        it.kind == kItPieces && r.h >= 60 ? pieces::of(g_, p, viewer_) : std::vector<pieces::Group>();
+                        it.kind == kItPieces && r.h >= 60 ? pieces::of(G(), p, viewer_, plotsDown) : std::vector<pieces::Group>();
                     if (pcs.empty()) textCard(c, r, it, pc, mix(theme::border, theme::gold, 120), sel);
                     else {
                         Item bare = it;
@@ -1873,7 +1917,7 @@ private:
         wrapped(c, FONT_XS, r.x + 12, r.y + 24, r.w - 20, it.sub, theme::faint, std::max(1, (r.h - 28) / 14));
     }
     void planetCard(Canvas& c, Rect r, const Item& it, bool sel) {
-        const PlanetState& st = g_.planets[size_t(it.id)];
+        const PlanetState& st = G().planets[size_t(it.id)];
         const PlanetDef& d = kPlanets[st.def];
         const uint32_t tc = d.trait == Trait::Cultural ? theme::cultural : d.trait == Trait::Hazardous ? theme::hazardous
                             : d.trait == Trait::Industrial                                     ? theme::industrial
@@ -1884,12 +1928,12 @@ private:
         const int cy = r.y + r.h / 2;
         c.fillCircle(float(r.x + 24), float(cy), 12.f, mix(rgb(20, 24, 36), tc, 120), a);
         c.ring(float(r.x + 24), float(cy), 12.f, 1.2f, tc, a);
-        if (isLegendaryPlanet(g_, it.id)) c.ring(float(r.x + 24), float(cy), 15.f, 1.4f, theme::gold, a);
+        if (isLegendaryPlanet(G(), it.id)) c.ring(float(r.x + 24), float(cy), 15.f, 1.4f, theme::gold, a);
         drawText(c, FONT_SMB, r.x + 44, r.y + 6, fitText(FONT_SMB, d.name, r.w - 100), st.exhausted ? theme::faint : theme::text);
         drawText(c, FONT_XS, r.x + 44, r.y + 23, st.exhausted ? "exhausted" : "ready", st.exhausted ? rgb(240, 160, 60) : theme::green);
-        drawResourceIcon(c, r.x + r.w - 46, cy, 22, planetResources(g_, it.id), FONT_SMB, false);
-        drawResourceIcon(c, r.x + r.w - 20, cy, 22, planetInfluence(g_, it.id), FONT_SMB, true);
-        const int sk = planetSkips(g_, it.id);
+        drawResourceIcon(c, r.x + r.w - 46, cy, 22, planetResources(G(), it.id), FONT_SMB, false);
+        drawResourceIcon(c, r.x + r.w - 20, cy, 22, planetInfluence(G(), it.id), FONT_SMB, true);
+        const int sk = planetSkips(G(), it.id);
         int sx = r.x + 44;
         for (int k = 0; k < 4; ++k)
             if ((sk >> k) & 1) {
@@ -1920,7 +1964,7 @@ private:
         drawText(c, FONT_XS, r.x + 30, r.y + r.h - 16, fitText(FONT_XS, it.sub, r.w - 38), theme::faint);
     }
     std::string unitStats(int p, UnitType t) const {
-        const UnitDef& u = shownUnit(g_, p, t);
+        const UnitDef& u = shownUnit(G(), p, t);
         if (t == UnitType::PDS || t == UnitType::SpaceDock) return std::string(unitTypeName(t)) + " \xC2\xB7 structure";
         return std::string(unitTypeName(t)) + " \xC2\xB7 cost " + costText(u) + " \xC2\xB7 combat " + rollText(u.combat, u.combatDice) + " \xC2\xB7 move " +
                unitMoveText(u) + " \xC2\xB7 capacity " + std::to_string(u.capacity);
@@ -1929,24 +1973,24 @@ private:
         std::string s;
         for (UnitType t : kGrid) {
             if (t == UnitType::Count) continue;
-            const int n = unitsOnBoard(g_, p, t);
+            const int n = unitsOnBoard(G(), p, t);
             if (n) s += (s.empty() ? "" : ", ") + std::to_string(n) + " " + unitTypeName(t, n > 1);
         }
         std::string label, value;
-        factionSpecialLine(g_, p, viewer_, label, value);
+        factionSpecialLine(G(), p, viewer_, label, value);
         if (!label.empty()) s += (s.empty() ? "" : ".  ") + label + ": " + value;
         return s.empty() ? std::string("Nothing on the board.") : s + ".";
     }
 
     // the command sheet, opened: the pools with their tokens, reinforcements, trade goods and commodities, the hand
     void drawTokensOpen(Canvas& c, Rect P, int p, uint32_t pc) {
-        const Player& pl = g_.players[size_t(p)];
+        const Player& pl = G().players[size_t(p)];
         int onBoard = 0;
-        for (const SystemState& s : g_.systems)
+        for (const SystemState& s : G().systems)
             if (s.hasToken(p)) ++onBoard;
-        const int reinf = std::max(0, kCommandTokens - pl.tactic - pl.fleet - pl.strategy - onBoard - edictTokensOf(g_, p));
+        const int reinf = std::max(0, kCommandTokens - pl.tactic - pl.fleet - pl.strategy - onBoard - edictTokensOf(G(), p));
         int edict = 0;
-        for (int q = 0; q < g_.numPlayers; ++q)
+        for (int q = 0; q < G().numPlayers; ++q)
             if ((pl.edict >> q) & 1) ++edict;
         struct Pool {
             const char* name;
@@ -1970,9 +2014,9 @@ private:
                 uint32_t col = pc;
                 if (po.ship && i >= pl.fleet) {  // Edict tokens in their owners' colours
                     int e = i - pl.fleet;
-                    for (int q = 0; q < g_.numPlayers; ++q)
+                    for (int q = 0; q < G().numPlayers; ++q)
                         if ((pl.edict >> q) & 1) {
-                            if (e-- == 0) fac = g_.players[size_t(q)].faction, col = colOf(g_, q);
+                            if (e-- == 0) fac = G().players[size_t(q)].faction, col = colOf(G(), q);
                         }
                 }
                 cards::commandToken(c, fac, col, int(tx), int(ty), 26, 255, po.ship && i < pl.fleet);
@@ -2000,11 +2044,11 @@ private:
         icons::draw(c, "trade_good", T.x + 14, T.y + 34, 34);
         icons::draw(c, "commodity", M.x + 14, M.y + 34, 34);
         drawTextAligned(c, FONT_XL, T.x, T.y + 34, T.w - 16, Align::Right, std::to_string(pl.tradeGoods), rgb(255, 230, 170));
-        drawTextAligned(c, FONT_XL, M.x, M.y + 34, M.w - 16, Align::Right, std::to_string(pl.commodities) + " / " + std::to_string(commodityValue(g_, p)),
+        drawTextAligned(c, FONT_XL, M.x, M.y + 34, M.w - 16, Align::Right, std::to_string(pl.commodities) + " / " + std::to_string(commodityValue(G(), p)),
                         rgb(190, 230, 250));
         // the hand and the rest, in words (other players: counts only)
         y += 96;
-        const int frags = fragmentCount(g_, p), charts = starChartCount(g_, p);
+        const int frags = fragmentCount(G(), p), charts = starChartCount(G(), p);
         std::string rel = std::to_string(pl.relics.size()) + (pl.relics.size() == 1 ? " relic" : " relics") + " \xC2\xB7 " + std::to_string(frags) +
                           (frags == 1 ? " relic fragment" : " relic fragments");
         if (charts) rel += " \xC2\xB7 " + std::to_string(charts) + (charts == 1 ? " star chart" : " star charts");
@@ -2018,11 +2062,11 @@ private:
         icons::draw(c, "relic", H.x + 12, H.y + 36, 18);
         drawText(c, FONT_SM, H.x + 36, H.y + 36, rel, pl.relics.empty() ? theme::dim : theme::gold);
         std::string label, value;
-        factionSpecialLine(g_, p, viewer_, label, value);
+        factionSpecialLine(G(), p, viewer_, label, value);
         if (!label.empty()) drawTextAligned(c, FONT_SM, H.x, H.y + 10, H.w - 14, Align::Right, fitText(FONT_SM, label + ": " + value, H.w / 2), theme::dim);
-        const std::string ev = factionEventsLine(g_, p);
+        const std::string ev = factionEventsLine(G(), p);
         if (!ev.empty()) drawTextAligned(c, FONT_SM, H.x, H.y + 36, H.w - 14, Align::Right, fitText(FONT_SM, ev, H.w / 2 - 20), theme::faint);
-        drawHintBar(c, {{"Y", "Next area"}, {"L1/R1", "Other players"}, {"B", "Back to the table"}});
+        hintBar(c, {{"Y", "Next area"}, {"L1/R1", "Other players"}, {"B", "Back to the table"}});
     }
 
     // the breakthrough (1) or the faction pieces (2), large
@@ -2038,7 +2082,7 @@ private:
         CentredView v(c);
         if (item_ < 0 || item_ >= int(items_.size())) return;
         Item it = items_[size_t(item_)];
-        if (it.kind == kItUnit) it.text = unitDetail(g_, p, UnitType(it.id)), it.sub = unitStats(p, UnitType(it.id));
+        if (it.kind == kItUnit) it.text = unitDetail(G(), p, UnitType(it.id)), it.sub = unitStats(p, UnitType(it.id));
         if (it.kind == kItForces) it.text = forcesText(p);
         const Rect r{10, 58, 620, 388};
         cutPanel(c, r, 12, rgb(10, 14, 26), 250, pc, 230, 1.6f);
@@ -2063,7 +2107,7 @@ private:
                 break;
             }
             case kItLeader: {  // the leader's own card, as big as the window
-                const std::vector<LeaderView> ls = leadersOf(g_, p);
+                const std::vector<LeaderView> ls = leadersOf(G(), p);
                 for (const LeaderView& lv : ls)
                     if (lv.leader == it.id) leaderCard(c, Rect{r.x + 16, r.y + 16, r.w - 32, r.h - 32}, lv, pc, false);
                 text = false;
@@ -2086,11 +2130,11 @@ private:
                 break;
             }
             case kItUnit:
-                unitCard(c, pic, g_, p, UnitType(it.id), pc, true, false);
+                unitCard(c, pic, G(), p, UnitType(it.id), pc, true, false);
                 tx = pic.x + pic.w + 18;
                 break;
             case kItForces:
-                forcesCard(c, pic, g_, p, pc);
+                forcesCard(c, pic, G(), p, pc);
                 tx = pic.x + pic.w + 18;
                 break;
             case kItSecret:
@@ -2114,25 +2158,60 @@ private:
             }
             wrapped(c, *f, tx, ty, tw, it.text.empty() ? std::string(" ") : it.text, rgb(226, 230, 240), std::max(1, room / f->lineHeight));
         }
-        drawHintBar(c, {{"\xE2\x97\x80\xE2\x96\xB6", "Previous / next"}, {"A", "Close"}, {"L1/R1", "Other players"}, {"B", "Back"}});
+        hintBar(c, {{"\xE2\x97\x80\xE2\x96\xB6", "Previous / next"}, {"A", "Close"}, {"L1/R1", "Other players"}, {"B", "Back"}});
     }
 
     void drawBig(Canvas& c, int p, uint32_t now) {
         CentredView v(c);
         if (bigOpen_ == 1) {
-            btcard::drawLarge(c, g_, p, viewer_, Rect{30, 60, 580, 380}, now);
-        } else if (brBelkosea(g_, p) || g_.players[size_t(p)].swCards || g_.players[size_t(p)].swPurged) {
-            superweapon::drawWindow(c, g_, p, now);
+            btcard::drawLarge(c, G(), p, viewer_, Rect{30, 60, 580, 380}, now);
+        } else if (brBelkosea(G(), p) || G().players[size_t(p)].swCards || G().players[size_t(p)].swPurged) {
+            superweapon::drawWindow(c, G(), p, now);
         } else {
             const Rect r{10, 58, 620, 388};
-            drawPanel(c, r, theme::panel, colOf(g_, p), 12);
-            drawText(c, FONT_LG, r.x + 14, r.y + 10, std::string(factionShortName(g_.players[size_t(p)].faction)) + " - faction pieces", colOf(g_, p));
-            bigH_ = pieces::drawDetail(c, g_, p, pieces::of(g_, p, viewer_), r, now, bigScroll_);
+            drawPanel(c, r, theme::panel, colOf(G(), p), 12);
+            drawText(c, FONT_LG, r.x + 14, r.y + 10, std::string(factionShortName(G().players[size_t(p)].faction)) + " - faction pieces", colOf(G(), p));
+            bigH_ = pieces::drawDetail(c, G(), p, pieces::of(G(), p, viewer_, plotsDown), r, now, bigScroll_);
         }
-        drawHintBar(c, {{"A", "Close"}, {"L1/R1", "Other players"}, {"B", "Back"}});
+        hintBar(c, {{"A", "Close"}, {"L1/R1", "Other players"}, {"B", "Back"}});
     }
 
     const Game& g_;
+    // (0.92, owner) the Firmament's other side: `alt_` is the game with the shown player's sheet turned over, drawn in its place
+    const Game& G() const { return other_ && alt_ ? *alt_ : g_; }
+    bool canTurn() const { return firmside::has(g_, order_[size_t(sel_)]); }
+    std::string sideHint() const { return firmside::turned(G(), order_[size_t(sel_)]) ? "The Firmament side" : "The Obsidian side"; }
+    void refreshSide() {
+        const int p = order_[size_t(sel_)];
+        if (other_ && !firmside::has(g_, p)) other_ = false;
+        plotsDown = other_ && !firmside::turned(g_, p);
+        if (!other_) return;
+        const size_t key = (g_.log.size() << 4) ^ size_t(p);
+        if (alt_ && key == altKey_) return;
+        if (!alt_) alt_.reset(new Game());
+        firmside::view(g_, p, *alt_);
+        altKey_ = key;
+    }
+    void turnOver() {
+        if (!canTurn()) return;
+        other_ = !other_;
+        altKey_ = ~size_t(0);
+        refreshSide();
+        audio::play(audio::Sfx::Toggle);
+        base_.reset();
+        if (open_) {
+            items_ = buildItems(G(), order_[size_t(sel_)], viewer_, zone_);
+            rects_.clear();
+            if (item_ >= int(items_.size())) item_ = 0;
+        }
+    }
+    void hintBar(Canvas& c, std::vector<std::pair<std::string, std::string>> h) {
+        if (canTurn()) h.insert(h.end() - 1, {"R2", sideHint()});
+        drawHintBar(c, h);
+    }
+    bool other_ = false, clickSide_ = false;
+    std::unique_ptr<Game> alt_;
+    size_t altKey_ = ~size_t(0);
     int viewer_;
     std::vector<int> order_;
     int sel_ = 0, zone_ = kZUnits, item_ = 0;
