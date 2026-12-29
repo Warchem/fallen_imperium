@@ -1,7 +1,17 @@
 FALLEN IMPERIUM - for Windows, the Steam Deck and the Miyoo Mini Plus
 (an unofficial fan project of Twilight Imperium)
 Not affiliated with or endorsed by Asmodee or Fantasy Flight Games.
-Version 0.92.0 - Beta
+Version 0.92.01 - Beta
+
+NEW IN 0.92.01 - the Monuments screen
+  - Monuments (Monuments+): the right side of the screen was a jumble, the
+    wide card squeezed into a narrow column. The card now stands upright
+    there: its picture, where it may stand and all of its text, with whose
+    it is and where it stands below. The list shows the whole names.
+  - The same fault with breakthroughs, in Technology & Breakthroughs and in
+    Your cards: the card fills the column and shows all of its text.
+  - Your cards: a stray character in the kind line of the plots, the
+    Olradin policies and the Oceanbound cards is gone.
 
 NEW IN 0.92.0 - saved games by name, and the Firmament's other side
   (0.92.0 also brings everything of 0.91.73 - 0.91.77 below: the new look

@@ -1665,7 +1665,7 @@ protected:
         } else if (id >= kOceanBase) {
             const int k = id - kOceanBase;
             f.name = "Ocean card";
-            f.kind = "OCEANBOUND Â· 1 resource or 1 influence";
+            f.kind = "OCEANBOUND \xC2\xB7 1 resource or 1 influence";
             f.col = rgb(70, 150, 230);
             f.dim = k < p.oceansExhausted;
             f.status = f.dim ? "Exhausted - readied in the status phase" : "Ready to spend";
@@ -1685,7 +1685,7 @@ protected:
             const int k = id - kPolicyBase;
             const bool minus = (p.dsPolicy >> k) & 1;
             f.name = std::string(kCard[k]) + ": " + (minus ? kMinus[k] : kPlus[k]);
-            f.kind = minus ? "POLICY Â· - side" : "POLICY Â· + side";
+            f.kind = minus ? "POLICY \xC2\xB7 - side" : "POLICY \xC2\xB7 + side";
             f.col = minus ? rgb(220, 90, 80) : rgb(90, 200, 120);
             f.status = minus ? "On its - side" : "On its + side";
             f.text = olradinPolicyText(k, minus);
@@ -1708,7 +1708,7 @@ protected:
             const int k = id - kPlotBase;
             const bool in = (p.plotsIn >> k) & 1, obs = isFaction(g_, human_, "obsidian");
             f.name = plotName(k);
-            f.kind = obs ? "PLOT Â· the Obsidian" : "PLOT Â· the Firmament";
+            f.kind = obs ? "PLOT \xC2\xB7 the Obsidian" : "PLOT \xC2\xB7 the Firmament";
             f.col = rgb(150, 90, 210);
             f.dim = !in;
             const std::string who = names(p.plotTok[size_t(k)]);
@@ -1751,12 +1751,18 @@ protected:
             drawFactionIcon(c, f.faction, r.x + r.w - 62, r.y + 18, 42);
             iw = 48;
         }
-        int y = drawWrapped(c, FONT_XL, x, r.y + 20, w - iw, f.name, theme::text);
+        const FontData* nf = &FONT_XL;  // (0.92.01: a narrow column - a long word ran into the emblem)
+        for (const std::string& l : wrapText(FONT_XL, f.name, w - iw))
+            if (textWidth(FONT_XL, l) > w - iw) nf = &FONT_LG;
+        int y = drawWrapped(c, *nf, x, r.y + 20, w - iw, f.name, theme::text);
         drawText(c, FONT_SMB, x, y + 4, f.kind, shade(f.col, 1.3f));
         y += 26;
         y = drawWrapped(c, FONT_SM, x, y, w, f.status, f.dim ? theme::dim : theme::gold) + 10;
         drawWrapped(c, FONT_MD, x, y, w, f.text, theme::text);
-        if (!f.use.empty()) drawWrapped(c, FONT_SM, x, r.y + r.h - 60, w, f.use, theme::dim);
+        if (!f.use.empty()) {
+            const int uh = int(wrapText(FONT_SM, f.use, w).size()) * FONT_SM.lineHeight;
+            drawWrapped(c, FONT_SM, x, r.y + r.h - std::max(60, uh + 10), w, f.use, theme::dim);
+        }
     }
     static const char* fragmentIcon(int card) {
         static const char* k[4] = {"cultural", "hazardous", "industrial", "frontier"};
@@ -3156,7 +3162,8 @@ public:
         tabs_ = {"Everyone's"};
         if (human >= 0) tabs_.push_back("Yours");
         cols_ = 2;
-        cardH_ = 116;
+        cardH_ = look::pc() ? 108 : 116;  // (three whole rows)
+        cellMin_ = 212;  // (0.92.01, the PC interface: room for the monuments' names)
         rebuild();
     }
 
@@ -3215,13 +3222,16 @@ protected:
         cardFrame(c, r, sel, pcol(g_, e.seat), now);
         drawFactionIcon(c, pl.faction, r.x + 14, r.y + 8, 22);
         const int u = unitByKey(m.unit);
-        const int iconsLeft = monumentcard::placeIcons(c, e.card, r.x + r.w - 10, r.y + 8, 18, 3);
-        drawText(c, FONT_SMB, r.x + 42, r.y + 7, fitText(FONT_SMB, u >= 0 ? kUnits[u].name : m.subtitle, iconsLeft - r.x - 48), theme::text);
+        const bool pc = look::pc();  // (the PC interface: the name has the first line to itself)
+        const int iconsLeft = monumentcard::placeIcons(c, e.card, r.x + r.w - 10, r.y + (pc ? 22 : 8), pc ? 14 : 18, 3);
+        drawText(c, FONT_SMB, r.x + 42, r.y + 7, fitText(FONT_SMB, u >= 0 ? kUnits[u].name : m.subtitle, (pc ? r.x + r.w - 6 : iconsLeft) - r.x - 48), theme::text);
         const std::string sub = e.copied ? std::string(m.subtitle) + " \xC2\xB7 copied by the " + factionShortName(pl.faction)
-                                         : std::string(factionShortName(pl.faction)) + " monument \xC2\xB7 " + playerName(g_, e.seat);
+                                         : (pc && e.seat == human_ ? std::string("Your") : std::string(factionShortName(pl.faction))) + " monument" +
+                                               (pc && e.seat == human_ ? std::string()
+                                                : pc && playerName(g_, e.seat) == factionShortName(pl.faction) ? std::string() : " \xC2\xB7 " + playerName(g_, e.seat));
         drawText(c, FONT_XS, r.x + 42, r.y + 24, fitText(FONT_XS, sub, iconsLeft - r.x - 48), pcolours::readable(pcol(g_, e.seat)));
         // the animated picture in place of the ability text (the full card: A); tiles start at different frames
-        const Rect ar{r.x + 14, r.y + 38, r.w - 50, 58};
+        const Rect ar{r.x + 14, r.y + 38, r.w - 50, r.h - 58};
         c.fillRect(ar.x - 1, ar.y - 1, ar.w + 2, ar.h + 2, sel ? theme::gold : theme::border);
         monumentcard::art(c, e.card, ar, now + uint32_t(i) * 1300, true, focusOf(e.card));
         // the monument itself, small, in its owner's colour; and where it is
@@ -3245,6 +3255,19 @@ protected:
         int w = r.w, h = int(float(w) / aspect);
         if (h > r.h) h = r.h, w = int(float(h) * aspect);
         monumentcard::draw(c, list_[size_t(i)].card, Rect{r.x + (r.w - w) / 2, r.y + (r.h - h) / 2, w, h}, now_);
+    }
+    // (0.92.01) the right column: the card upright, and whose it is and where it stands under it (the wide card squeezed in there was a
+    // jumble: its parts have fixed sizes)
+    void drawSide(Canvas& c, int i, Rect r) override {
+        const Entry& e = list_[size_t(i)];
+        const std::string at = where(e.seat);
+        const bool on = !at.empty();
+        monumentcard::upright(c, e.card, Rect{r.x, r.y, r.w, r.h - 24}, now_, focusOf(e.card));
+        const int y = r.y + r.h - 18;
+        drawFactionIcon(c, g_.players[size_t(e.seat)].faction, r.x + 2, y, 16);
+        const std::string who = playerName(g_, e.seat) + (e.copied ? " (copied)" : "");
+        const int x = r.x + 24 + drawText(c, FONT_SMB, r.x + 24, y + 1, fitText(FONT_SMB, who, r.w * 45 / 100), pcolours::readable(pcol(g_, e.seat))) + 10;
+        drawTextAligned(c, FONT_SM, x, y + 1, r.x + r.w - 2 - x, Align::Right, fitText(FONT_SM, on ? at : "Not on the board", r.x + r.w - 2 - x), on ? theme::green : theme::dim);
     }
 };
 

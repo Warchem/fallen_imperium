@@ -29,6 +29,9 @@
 #include "ui/turn_ui.h"
 #include "ui/faction_pieces.h"
 #include "ui/firmament_side.h"
+#include "ui/monument_card.h"
+#include "engine/breakthroughs.h"
+#include "ui/breakthrough_card.h"
 #include "game/saves.h"
 #include "core/paths.h"
 #include <algorithm>
@@ -1189,6 +1192,55 @@ int namedSaves(const std::string& outDir) {
     return bad;
 }
 
+// (0.92.01, owner: "the monuments popout screen. The right side of the screen shows a jumbled mess of graphics") every monument's card
+// upright in the right column's three widths (16:9, the Deck, 4:3): all its words fit; TI4_ISSUEMON=1: only this, with contact sheets
+int monumentCards(const std::string& outDir) {
+    using namespace ti;
+    int bad = 0;
+    auto picture = [&](const Canvas& c, const std::string& name) {
+        FILE* fp = std::getenv("TI4_ISSUEMON") ? std::fopen((outDir + "/" + name + ".ppm").c_str(), "wb") : nullptr;
+        if (!fp) return;
+        std::fprintf(fp, "P6\n%d %d\n255\n", c.pw(), c.ph());
+        for (int i = 0; i < c.pw() * c.ph(); ++i) {
+            const uint32_t v = c.pixels()[i];
+            const unsigned char b[3] = {(unsigned char)(v >> 16), (unsigned char)(v >> 8), (unsigned char)v};
+            std::fwrite(b, 1, 3, fp);
+        }
+        std::fclose(fp);
+    };
+    for (const int w : {290, 262, 224}) {
+        const int cols = 10, rows = (kMonumentCount + cols - 1) / cols, h = 343;
+        std::unique_ptr<Canvas> c(new Canvas(cols * (w + 8), rows * (h + 8), 1.f));
+        c->clear(rgb(14, 22, 34));
+        for (int m = 0; m < kMonumentCount; ++m)
+            if (!monumentcard::upright(*c, m, Rect{m % cols * (w + 8) + 4, m / cols * (h + 8) + 4, w, h}, 0)) {
+                ++bad;
+                std::printf("monuments: WRONG - %s: its words don't fit %d wide\n", kMonuments[m].key, w);
+            }
+        picture(*c, "monuments_" + std::to_string(w));
+    }
+    // ... and every breakthrough in the same column (the second screen with the fault)
+    int bts = 0;
+    for (const int w : {290, 262, 224}) {
+        const int cols = 10, h = 367, n = kFactionCount;
+        std::unique_ptr<Canvas> c(new Canvas(cols * (w + 8), (n + cols - 1) / cols * (h + 8), 1.f));
+        c->clear(rgb(14, 22, 34));
+        int at = 0;
+        for (int f = 0; f < n; ++f) {
+            if (!breakthroughOf(kFactions[f].key)) continue;
+            const Rect r{at % cols * (w + 8) + 4, at / cols * (h + 8) + 4, w, h};
+            ++at, ++bts;
+            if (!btcard::column(*c, f, at % 3 == 0 ? btcard::Ready : at % 3 == 1 ? btcard::NotGained : btcard::Exhausted, r, 0)) {
+                ++bad;
+                std::printf("breakthroughs: WRONG - %s: its words don't fit %d wide\n", kFactions[f].key, w);
+            }
+        }
+        picture(*c, "breakthroughs_" + std::to_string(w));
+    }
+    std::printf("monuments: %d cards upright in 3 widths, %d breakthroughs, %d wrong\n", kMonumentCount, bts / 3, bad);
+    return bad;
+}
+
 int issueTests(const std::string& outDir) {
     if (std::getenv("TI4_STALLME")) return stallMine(outDir) ? 0 : 1;
     if (const char* n = std::getenv("TI4_STALLWIDE")) return stallWide(outDir, std::atoi(n)) ? 0 : 1;
@@ -1348,6 +1400,8 @@ int issueTests(const std::string& outDir) {
     }
     problems += issues66();
     problems += issues67();
+    problems += monumentCards(outDir);
+    if (std::getenv("TI4_ISSUEMON")) return problems == 0 ? 1 : 0;  // (only this one)
     problems += turnMouse();
     problems += firmamentSides(outDir);
     problems += namedSaves(outDir);

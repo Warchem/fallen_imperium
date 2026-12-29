@@ -15,6 +15,10 @@ constexpr int kArtW = 160, kArtH = 120, kArtFrames = 64;
 // The card (monument = kMonuments index) in r. 574 x 388 game units is the size it was laid out for; it scales its text to fit.
 void draw(Canvas& c, int monument, Rect r, uint32_t now);
 
+// (0.92.01, owner: "The right side of the screen shows a jumbled mess of graphics") The same card standing upright, for a narrow column
+// (from 200 wide): the name, the picture as high as the words leave room, where it may stand, the text. false: its words didn't all fit.
+bool upright(Canvas& c, int monument, Rect r, uint32_t now, float focusY = 0.45f);
+
 // One frame of the animated picture: contain = the whole picture (whole-number enlargement from 2x), cover = the box filled,
 // cut top and bottom around focusY (0 top .. 1 bottom). Draws a dark box when the picture is missing.
 void art(Canvas& c, int monument, Rect box, uint32_t now, bool cover = false, float focusY = 0.45f);

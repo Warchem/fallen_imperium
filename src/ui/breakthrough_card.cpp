@@ -141,7 +141,8 @@ int layout(const std::vector<Word>& ws, const FontData& f, const FontData& fb, i
     }
     return int(lines.size()) * f.lineHeight;
 }
-void abilityText(Canvas& c, const std::string& text, Rect r, int alpha, int first) {
+// c nullptr: only measured. false: it was cut.
+bool abilityText(Canvas* c, const std::string& text, Rect r, int alpha, int first) {
     std::vector<Word> ws;
     size_t i = 0;
     while (i < text.size()) {
@@ -166,17 +167,30 @@ void abilityText(Canvas& c, const std::string& text, Rect r, int alpha, int firs
     const int sp = textWidth(f, " ");
     int y = r.y;
     for (const auto& ln : lines) {
-        if (y + f.lineHeight > r.y + r.h + f.lineHeight / 3) break;
+        if (y + f.lineHeight > r.y + r.h + f.lineHeight / 3) return false;
         int x = r.x;
+        if (!c) {
+            y += f.lineHeight;
+            continue;
+        }
         for (int wi : ln) {
             const Word& w = ws[size_t(wi)];
             const FontData& ff = w.bold ? fb : f;
-            drawText(c, ff, x, y + (w.bold ? f.ascent - ff.ascent : 0), w.s, kInk, alpha);
+            drawText(*c, ff, x, y + (w.bold ? f.ascent - ff.ascent : 0), w.s, kInk, alpha);
             x += textWidth(ff, w.s) + sp;
         }
         y += f.lineHeight;
     }
+    return true;
 }
+// where the ability goes on a card of that size (the state's band across its foot keeps clear)
+Rect abilityRect(Rect r, State st) {
+    const int W = r.w, H = r.h, bw = std::max(2, W * 22 / 1000), topL = r.y + H * 235 / 1000;
+    const int by0 = r.y + H - bw - std::max(14, H * 95 / 1000);
+    const int ribH = (H >= 300 ? FONT_SMB : FONT_XS).lineHeight + 4, ribY = by0 - ribH - 3, ty = topL + H * 3 / 100;
+    return {r.x + bw + W * 6 / 100, ty, W - 2 * bw - W * 12 / 100, (st == Ready ? by0 - H * 2 / 100 : ribY - 2) - ty};
+}
+int abilitySize(int W) { return W >= 260 ? 0 : W >= 140 ? 1 : 2; }  // (the largest font, abilityText's kF)
 
 void selFrame(Canvas& c, Rect r, int rad, uint32_t now) {
     const float pulse = 0.5f + 0.5f * std::sin(float(now % 1500) / 1500.f * 6.2831853f);
@@ -257,8 +271,7 @@ void drawFull(Canvas& c, int faction, const BreakthroughDef& b, Rect r, State st
     const FontData& pf = H >= 300 ? FONT_SMB : FONT_XS;
     const int ribH = st == Ready ? 0 : pf.lineHeight + 4, ribY = by0 - ribH - 3;
     // the ability
-    const int tx = in.x + W * 6 / 100, tw = in.w - W * 12 / 100, ty = topL + H * 3 / 100;
-    abilityText(c, b.text, {tx, ty, tw, (st == Ready ? by0 - H * 2 / 100 : ribY - 2) - ty}, 255, W >= 260 ? 0 : W >= 140 ? 1 : 2);
+    abilityText(&c, b.text, abilityRect(r, st), 255, abilitySize(W));
     if (st != Ready) {
         c.fillRoundRect(r.x, r.y, r.w, r.h, rad, rgb(0, 0, 0), st == Exhausted ? 100 : 50);
         c.fillRect(in.x, ribY, in.w, ribH, rgb(24, 28, 36), 230);
@@ -362,6 +375,36 @@ std::string synergyLine(int faction) {
            " technologies stand in for each other as prerequisites.";
 }
 
+// (0.92.01) the card in a narrow column (the right side of Technology and of Your cards), as wide as the column; how it is gained and what
+// its synergy does under it - fewer of those words when the ability needs the room. The two-part large view was squeezed in there.
+bool column(Canvas& c, int faction, State st, Rect r, uint32_t now) {
+    const BreakthroughDef* b = defOf(faction);
+    if (!b) return true;
+    const bool synergy = b->a != TechColor::None && b->b != TechColor::None;
+    std::vector<std::pair<std::string, uint32_t>> lines;
+    auto add = [&](const std::string& s, uint32_t col) {
+        for (const std::string& l : wrapText(FONT_XS, s, r.w)) lines.push_back({l, col});
+    };
+    if (st == NotGained) add("Gained with the first slice of the expedition to Thunder's Edge.", theme::gold);
+    else if (exhausts(*b)) add(st == Exhausted ? "It readies again in the status phase." : "Ready to use.", st == Exhausted ? theme::old::dim : theme::green);
+    else add("In effect.", theme::green);
+    if (synergy) add(std::string("Synergy: ") + colorName(left(*b)) + " and " + colorName(right(*b)) + " technologies stand in for each other as prerequisites.", theme::text);
+    const int lh = FONT_XS.lineHeight;
+    int n = int(lines.size()), ch = 0;
+    bool fits = false;
+    for (;; --n) {
+        ch = std::min(r.h - (n > 0 ? n * lh + 7 : 0), n < 0 ? r.h : r.w * 1000 / 716);  // (n -1: taller than the card is, for the longest)
+        const Rect card{r.x, r.y, r.w, std::max(ch, r.w)};
+        fits = abilityText(nullptr, b->text, abilityRect(card, st), 255, abilitySize(card.w));
+        if (fits || n < 0) break;
+    }
+    const Rect card{r.x, r.y, r.w, std::max(ch, r.w)};
+    draw(c, faction, card, st, false, now);
+    int y = card.y + card.h + 7;
+    for (int k = 0; k < n && y + lh <= r.y + r.h + 3; ++k, y += lh) drawText(c, FONT_XS, r.x, y, lines[size_t(k)].first, lines[size_t(k)].second);
+    return fits;
+}
+
 void drawLarge(Canvas& c, const Game& g, int p, int viewer, Rect r, uint32_t now) {
     const look::Classic classic;  // (our own design, whatever the interface looks like)
     if (p < 0 || p >= g.numPlayers) return;
@@ -369,6 +412,10 @@ void drawLarge(Canvas& c, const Game& g, int p, int viewer, Rect r, uint32_t now
     const BreakthroughDef* b = defOf(f);
     if (!b) return;
     const uint32_t pc = pcolours::base(g.players[size_t(p)].color);
+    if (r.w < 420) {
+        column(c, f, stateOf(g, p), r, now);
+        return;
+    }
     drawPanel(c, r, rgb(10, 14, 26), pc, 12);
     const int ch = r.h - 20, cw = std::min(ch * 716 / 1000, r.w / 2);
     const Rect card{r.x + 10, r.y + 10, cw, ch};

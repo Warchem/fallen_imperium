@@ -23,6 +23,8 @@ bool has(const ti::Game& g, int p);
 // What it means for the player now: gained / how it is gained, the synergy, exhausted (for the large view).
 std::string statusLine(const ti::Game& g, int p, int viewer);
 std::string synergyLine(int faction);
+// (0.92.01) The card in a narrow column (drawLarge does this by itself under 420 wide). false: its ability didn't all fit.
+bool column(Canvas& c, int faction, State st, Rect r, uint32_t now);
 // The large view: the card at full height on the left, what it means now on the right (a panel filling r).
 void drawLarge(Canvas& c, const ti::Game& g, int p, int viewer, Rect r, uint32_t now);
 

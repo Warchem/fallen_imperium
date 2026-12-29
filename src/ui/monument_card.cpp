@@ -406,4 +406,119 @@ void draw(Canvas& c, int monument, Rect r, uint32_t now) {
     }
 }
 
+bool upright(Canvas& c, int monument, Rect r, uint32_t now, float focusY) {
+    const look::Classic classic;  // (our own design, whatever the interface looks like)
+    if (monument < 0 || monument >= kMonumentCount) return true;
+    const MonumentDef& m = kMonuments[monument];
+    const uint32_t frame = hex(m.frame), sub = hex(m.sub);
+    const int unit = unitByKey(m.unit);
+    c.frameRoundRect(r.x, r.y, r.w, r.h, 13, frame, 3, 70);
+    c.fillRoundRect(r.x + 2, r.y + 2, r.w - 4, r.h - 4, 11, rgb(8, 10, 18));
+    c.frameRoundRect(r.x + 4, r.y + 4, r.w - 8, r.h - 8, 9, frame, 2, 235);
+    // the emblem and the name (two lines when it is long), "+ temple", the subtitle's tab
+    const Rect h{r.x + 8, r.y + 8, r.w - 16, 42};
+    c.fillRoundRect(h.x, h.y, h.w, h.h, 7, shade(frame, 0.2f));
+    c.fillRect(h.x + 5, h.y + h.h - 2, h.w - 10, 2, frame, 200);
+    const float ecx = float(h.x + 23), ecy = float(h.y + 21);
+    c.fillCircle(ecx, ecy, 17.f, rgb(10, 12, 20));
+    c.ring(ecx, ecy, 17.f, 1.6f, shade(frame, 1.3f));
+    const int fi = findFaction(m.faction);
+    if (fi >= 0) drawFactionIcon(c, fi, int(ecx) - 13, int(ecy) - 13, 26);
+    temple(c, float(h.x + h.w - 14), float(h.y + 13), 9.f, rgb(240, 244, 250));
+    const std::string title = upper(unit >= 0 ? kUnits[unit].name : m.subtitle);
+    const int nx = h.x + 47, nw = h.w - 47 - 28;
+    const FontData* tf = nullptr;
+    for (const FontData* f : {&FONT_LG, &FONT_MDB, &FONT_SMB})
+        if (!tf && textWidth(*f, title) <= nw) tf = f;
+    if (tf) drawText(c, *tf, nx, h.y + (h.h - tf->lineHeight) / 2, title, rgb(246, 248, 252));
+    else {
+        const std::vector<std::string> two = wrapText(FONT_SMB, title, nw);
+        for (size_t k = 0; k < two.size() && k < 2; ++k) drawText(c, FONT_SMB, nx, h.y + 5 + int(k) * 16, two[k], rgb(246, 248, 252));
+    }
+    {
+        const std::string st = upper(m.subtitle);
+        const int tw = textWidth(FONT_XS, st) + 24;
+        const float tx = float(h.x + 40), ty = float(h.y + h.h - 1);
+        float xs[4] = {tx, tx + float(tw), tx + float(tw) - 9.f, tx}, ys[4] = {ty, ty, ty + 15.f, ty + 15.f};
+        c.fillPolygon(xs, ys, 4, shade(frame, 0.16f));
+        drawText(c, FONT_XS, int(tx) + 7, int(ty) + 1, st, mix(sub, rgb(255, 255, 255), 80));
+    }
+    // the words: how much room they want decides how high the picture is
+    const int x = r.x + 12, w = r.w - 24, top = h.y + h.h + 18, bottom = r.y + r.h - 12;
+    std::vector<std::string> paras, stats;
+    auto split = [](const char* q, std::vector<std::string>& out) {
+        std::string cur;
+        for (; *q; ++q)
+            if (*q == '\n') out.push_back(cur), cur.clear();
+            else cur += *q;
+        if (!cur.empty()) out.push_back(cur);
+    };
+    split(m.text, paras);
+    split(m.stats, stats);
+    int kinds = 0;
+    for (uint16_t b = 1; b && b <= kMonSupernova; b = uint16_t(b << 1)) kinds += ((m.notPlaces | m.places) & b) != 0;
+    kinds += (m.places & kMonSpaceOwned) != 0 && kMonSpaceOwned > kMonSupernova;
+    const int is = 18, iconsW = kinds * (is + 4);
+    const std::vector<std::string> where = wrapText(FONT_XS, m.where, w - iconsW - 6);
+    const int whereH = std::max(is + 2, int(where.size()) * 13), full = w * kArtH / kArtW;
+    auto textH = [&](const FontData& f) {
+        int hgt = int(stats.size()) * 17;
+        for (const std::string& pr : paras) hgt += int(wrapText(f, pr, w).size()) * (f.lineHeight + 1) + 4;
+        return hgt;
+    };
+    const int room = bottom - top - whereH - 12;
+    const FontData* af = &FONT_XS;
+    for (const FontData* f : {&FONT_MD, &FONT_SM, &FONT_XS}) {
+        af = f;
+        if (textH(*f) <= room - std::min(full, 84)) break;
+    }
+    const int artH = std::max(48, std::min(full, room - textH(*af)));
+    const Rect a{x, top, w, artH};
+    c.fillRect(a.x - 1, a.y - 1, a.w + 2, a.h + 2, shade(frame, 0.9f));
+    art(c, monument, a, now, true, focusY);
+    int y = a.y + a.h + 6;
+    placeIcons(c, monument, x + w, y, is);
+    for (size_t k = 0; k < where.size(); ++k) drawText(c, FONT_XS, x, y + (whereH - int(where.size()) * 13) / 2 + int(k) * 13, where[k], rgb(190, 198, 214));
+    y += whereH + 3;
+    c.fillRect(x, y, w, 1, shade(frame, 0.8f), 180);
+    y += 5;
+    bool all = true;
+    for (const std::string& pr : paras) {
+        const auto lines = wrapText(*af, pr, w);
+        for (size_t l = 0; l < lines.size(); ++l) {
+            if (y + af->lineHeight > bottom + 3) {
+                all = false;
+                break;
+            }
+            drawText(c, *af, x, y, lines[l], rgb(242, 244, 248));
+            if (l == 0) {  // ACTION: / DEPLOY: in gold
+                const size_t colon = lines[l].find(':');
+                if (colon != std::string::npos && colon < 10 && upper(lines[l].substr(0, colon)) == lines[l].substr(0, colon))
+                    drawText(c, *af, x, y, lines[l].substr(0, colon + 1), theme::gold);
+            }
+            y += af->lineHeight + 1;
+        }
+        y += 4;
+    }
+    for (const std::string& st : stats) {
+        if (y + 14 > bottom + 3) {
+            all = false;
+            break;
+        }
+        statStar(c, float(x + 6), float(y + 7), 5.f, rgb(240, 244, 250));
+        drawText(c, FONT_SMB, x + 16, y, st, rgb(240, 244, 250));
+        y += 17;
+    }
+    // the flavour, when there is room for it
+    if (m.flavour[0]) {
+        const auto flav = wrapText(FONT_XS, m.flavour, w - 10);
+        const int fy = bottom - int(flav.size()) * 13;
+        if (fy - 12 > y) {
+            c.fillRect(x + w / 6, fy - 7, w * 2 / 3, 1, rgb(220, 226, 236), 160);
+            for (size_t k = 0; k < flav.size(); ++k) drawTextAligned(c, FONT_XS, x, fy + int(k) * 13, w, Align::Center, flav[k], rgb(196, 204, 218));
+        }
+    }
+    return all;
+}
+
 }  // namespace monumentcard

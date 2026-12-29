@@ -4,7 +4,7 @@ An unofficial fan-made digital version of **Twilight Imperium 4th Edition** for 
 (Linux), played against computer opponents (3 to 8 players, or hot-seat with friends). It began on the Miyoo Mini
 Plus handheld, which still gets a build now and then (the latest: **0.91.69**).
 
-**Current version: 0.92.0 (Beta).** Downloads are on the [Releases](../../releases) page.
+**Current version: 0.92.01 (Beta).** Downloads are on the [Releases](../../releases) page.
 
 > Unofficial fan project. Twilight Imperium is a trademark of Fantasy Flight Games; this project is not
 > affiliated with or endorsed by Fantasy Flight Games or Asmodee. It is free and not for sale.
@@ -63,6 +63,8 @@ Plus handheld, which still gets a build now and then (the latest: **0.91.69**).
 The full list, version by version, is in `GUIDE.txt` (in the download, and `package/README.txt` here). Games
 started with an older version keep their own rules, so old saves replay exactly as before.
 
+- **0.92.01 - the Monuments screen.** The chosen monument stands upright beside the list as a whole card, with all of its
+  text; breakthrough cards do the same in Technology & Breakthroughs and in Your cards.
 - **0.92.0 - saved games by name, and the Firmament's other side.** MENU > Saved games keeps a game under a name of its
   own; load, rename, save over or delete it there, or with Load game on the title screen. The game under Continue is kept
   in the list by itself when another one takes its place. The Firmament's faction overview turns over to the Obsidian
